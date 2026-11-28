@@ -24,7 +24,7 @@ describe("verdict d'un NAS", () => {
   it("dit « Tout va bien » quand tout ce qu'on suit est vert", () => {
     const v = nasVerdict(nas("atelier"), NOW, TZ, "en");
     expect(v).toMatchObject({ tone: "ok", title: "All good", ring: true });
-    expect(v.sub).toBe("All 44 followed checks are green.");
+    expect(v.sub).toBe("All 45 followed checks are green.");
     expect(nasVerdict(nas("atelier", "fr"), NOW, TZ, "fr").title).toBe(
       "Tout va bien",
     );
@@ -46,7 +46,7 @@ describe("verdict d'un NAS", () => {
     expect(nasVerdict(nas("cabinet", "fr"), NOW, TZ, "fr")).toMatchObject({
       tone: "warn",
       title: "2 points à surveiller",
-      sub: "42 contrôles verts sur 44 suivis.",
+      sub: "43 contrôles verts sur 45 suivis.",
     });
     const one = withChecks(nas("cabinet", "fr"), (c) =>
       c.status === "warning" && c.id !== "certificates.validity"
@@ -66,17 +66,12 @@ describe("verdict d'un NAS", () => {
     );
   });
 
-  it("dit qu'un NAS sans agent n'a pas de contrôles", () => {
-    const v = nasVerdict(nas("bz-demo-cave"), NOW, TZ, "fr");
-    expect(v).toMatchObject({ tone: "off", ring: false, title: "Sans agent" });
-  });
-
   it("signale les contrôles qu'on ne suit plus", () => {
     const muted = withChecks(nas("atelier", "fr"), (c) =>
       c.id === "access.ssh" ? { followed: false } : {},
     );
     expect(nasVerdict(muted, NOW, TZ, "fr").sub).toBe(
-      "Les 43 contrôles suivis sont verts · 1 contrôle n'est plus suivi.",
+      "Les 44 contrôles suivis sont verts · 1 contrôle n'est plus suivi.",
     );
   });
 });
@@ -89,13 +84,6 @@ describe("tuiles de la fiche en bref", () => {
       "updates",
       "security",
       "ups",
-      "machine",
-    ]);
-  });
-
-  it("ne garde que le stockage et la machine sans agent", () => {
-    expect(tiles(nas("bz-demo-cave")).map((t) => t.id)).toEqual([
-      "storage",
       "machine",
     ]);
   });

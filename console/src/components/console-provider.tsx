@@ -98,7 +98,7 @@ export function ConsoleProvider({
   const [announce, setAnnounce] = useState("");
   const lang = useLocale();
 
-  // Relire : le serveur oublie ses lectures et la page relit les agents et Beszel.
+  // Relire : le serveur oublie ses lectures et la page relit les agents.
   const reload = useCallback(() => {
     window.clearTimeout(timer.current);
     startedAt.current = Date.now();

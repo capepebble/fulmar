@@ -8,7 +8,6 @@ import {
   formatDay,
   formatDayTitle,
   formatInt,
-  instantFromBeszel,
   instantFromNasLocal,
   nasLocalDay,
   tzOffsetMinutes,
@@ -30,10 +29,6 @@ describe("instants", () => {
     expect(instantFromNasLocal(null, 60)).toBeNull();
     expect(instantFromNasLocal("?", 60)).toBeNull();
   });
-  test("une heure de Beszel devient un instant ISO", () =>
-    expect(instantFromBeszel("2026-11-21 05:59:48.377Z")).toBe(
-      "2026-11-21T05:59:48.377Z",
-    ));
   test("jour du NAS", () =>
     expect(nasLocalDay("2026-11-20T20:00:00Z", 420)).toBe("2026-11-21"));
 });

@@ -1,6 +1,6 @@
 // Phrase d'état et chiffres du parc (conception, § 6), en anglais ou en français (vouvoiement,
-// conception du moteur en anglais). Les NAS sans agent ne demandent pas d'attention tant que
-// Beszel les voit ; les contrôles et les sauvegardes ne portent que sur les NAS qui ont un agent.
+// conception du moteur en anglais). Les contrôles et les sauvegardes ne portent que sur les NAS
+// dont l'agent répond.
 
 import { type Locale, tr } from "@/i18n";
 import { NAS_STATE_ORDER, type NasState, nasState } from "./state";
@@ -40,24 +40,17 @@ export function fleetSentence(fleet: Nas[], lang: Locale): string {
   );
   // Un NAS à l'état inconnu n'a pas de point à traiter : il se dit à part.
   const unknown = count("unknown");
-  const beszelOnly = count("beszel_only");
-  const tail = beszelOnly
-    ? tr(lang, {
-        en: ` · ${beszelOnly} followed by Beszel only`,
-        fr: ` · ${beszelOnly} ${beszelOnly > 1 ? "suivis" : "suivi"} par Beszel seulement`,
-      })
-    : "";
   if (attention === 0 && unknown === 0)
     return total === 1
-      ? tr(lang, { en: `The NAS is fine${tail}`, fr: `Le NAS va bien${tail}` })
+      ? tr(lang, { en: "The NAS is fine", fr: "Le NAS va bien" })
       : tr(lang, {
-          en: `All ${total} NAS are fine${tail}`,
-          fr: `Les ${total} NAS vont bien${tail}`,
+          en: `All ${total} NAS are fine`,
+          fr: `Les ${total} NAS vont bien`,
         });
   if (attention === 0)
     return tr(lang, {
-      en: `Nothing to handle · ${unknown} NAS in an unknown state${tail}`,
-      fr: `Aucun point à traiter · ${unknown} NAS à l'état inconnu${tail}`,
+      en: `Nothing to handle · ${unknown} NAS in an unknown state`,
+      fr: `Aucun point à traiter · ${unknown} NAS à l'état inconnu`,
     });
   const unknownPart = unknown
     ? tr(lang, {
@@ -66,8 +59,8 @@ export function fleetSentence(fleet: Nas[], lang: Locale): string {
       })
     : "";
   return tr(lang, {
-    en: `${attention} of ${total} NAS ${attention === 1 ? "needs" : "need"} your attention · ${parts.join(", ")}${unknownPart}${tail}`,
-    fr: `${attention} NAS sur ${total} ${attention > 1 ? "demandent" : "demande"} votre attention · ${parts.join(", ")}${unknownPart}${tail}`,
+    en: `${attention} of ${total} NAS ${attention === 1 ? "needs" : "need"} your attention · ${parts.join(", ")}${unknownPart}`,
+    fr: `${attention} NAS sur ${total} ${attention > 1 ? "demandent" : "demande"} votre attention · ${parts.join(", ")}${unknownPart}`,
   });
 }
 

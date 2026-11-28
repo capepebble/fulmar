@@ -139,7 +139,7 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
     return () => clearTimeout(t);
   });
 
-  // « / » ouvre la recherche, comme dans Beszel ; Échap la vide.
+  // « / » ouvre la recherche ; Échap la vide.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;

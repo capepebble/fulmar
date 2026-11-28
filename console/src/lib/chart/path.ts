@@ -1,5 +1,5 @@
 // Tracés SVG des courbes : le temps de gauche à droite, la valeur de bas en haut. Un trou
-// (`null`) coupe le tracé : jamais de trait tiré par-dessus un NAS éteint ou un Beszel muet.
+// (`null`) coupe le tracé : jamais de trait tiré par-dessus un NAS éteint ou un agent muet.
 
 import type { Point } from "@/lib/fleet/series";
 

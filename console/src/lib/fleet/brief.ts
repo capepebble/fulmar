@@ -32,7 +32,6 @@ const STATE_TITLE: Partial<Record<NasState, Texts>> = {
   denied: { en: "Access denied", fr: "Accès refusé" },
   agent_down: { en: "Agent unreachable", fr: "Agent injoignable" },
   unknown: { en: "Unknown state", fr: "État inconnu" },
-  beszel_only: { en: "No agent", fr: "Sans agent" },
 };
 
 const STATE_TONE: Record<NasState, BriefTone> = {
@@ -42,7 +41,6 @@ const STATE_TONE: Record<NasState, BriefTone> = {
   agent_down: "warn",
   warning: "warn",
   unknown: "off",
-  beszel_only: "off",
   ok: "ok",
 };
 
@@ -74,12 +72,7 @@ export function nasVerdict(
           `Last checks read ${formatDateTime(last, now, tz, lang)}.`,
           `Derniers contrôles lus ${formatDateTime(last, now, tz, lang)}.`,
         )
-      : nas.agent.kind === "none"
-        ? t(
-            "Followed by Beszel only, which no longer sees it.",
-            "Suivi par Beszel seulement, qui ne le voit plus.",
-          )
-        : t("No check read yet.", "Aucun contrôle lu.");
+      : t("No check read yet.", "Aucun contrôle lu.");
     const title = (STATE_TITLE[state] as Texts)[lang];
     return {
       state,
@@ -89,17 +82,6 @@ export function nasVerdict(
       ring: false,
     };
   }
-  if (state === "beszel_only")
-    return {
-      state,
-      tone,
-      title: (STATE_TITLE.beszel_only as Texts)[lang],
-      sub: t(
-        "Followed by Beszel: vitals and disks, no checks.",
-        "Suivi par Beszel : constantes et disques, sans contrôles.",
-      ),
-      ring: false,
-    };
 
   const { failed, warning, unknown, muted } = checkCounts(nas);
   const { ok, total } = greenShare(nas);

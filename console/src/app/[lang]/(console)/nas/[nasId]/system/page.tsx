@@ -1,7 +1,6 @@
 import { SystemSection } from "@/components/nas/system";
 import { WithNas } from "@/components/with-nas";
 import type { Locale } from "@/i18n";
-import { nasBeszel, nasContainers } from "@/lib/fleet/curves";
 import { tabMetadata } from "@/lib/fleet/page";
 import type { Nas } from "@/lib/fleet/types";
 
@@ -19,18 +18,6 @@ export default function SystemPage({
   );
 }
 
-async function System({ nas, lang }: { nas: Nas; lang: Locale }) {
-  const [bz, containers] = await Promise.all([
-    nasBeszel(nas),
-    nasContainers(nas),
-  ]);
-  return (
-    <SystemSection
-      lang={lang}
-      nas={nas}
-      details={bz.details}
-      containers={containers}
-      now={new Date()}
-    />
-  );
+function System({ nas, lang }: { nas: Nas; lang: Locale }) {
+  return <SystemSection lang={lang} nas={nas} now={new Date()} />;
 }

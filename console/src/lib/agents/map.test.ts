@@ -122,8 +122,8 @@ describe("mapNas", () => {
     expect(bare.disks[0].hours).toBeNull();
   });
 
-  it("garde les 47 contrôles de l'agent, avec leur libellé court", () => {
-    expect(nas.checks).toHaveLength(47);
+  it("garde les 48 contrôles de l'agent, avec leur libellé court", () => {
+    expect(nas.checks).toHaveLength(48);
     const twoFactor = nas.checks.find(
       (c) => c.id === "accounts.admin_two_factor",
     );
@@ -391,7 +391,7 @@ describe("mapNas", () => {
     reads["users.list"] = { ok: false, reason: { en: "403", fr: "403" } };
     const partial = mapNas(AGENT, reads, NOW, "Europe/Paris", "fr");
     expect(partial.reachable).toBe(true);
-    expect(partial.checks).toHaveLength(47);
+    expect(partial.checks).toHaveLength(48);
     expect(partial.checks.every((c) => c.status === "unknown")).toBe(true);
     expect(partial.checks[0].observed).toBe(
       "Lecture impossible : 403 : droit audit:checks manquant",
@@ -422,7 +422,6 @@ describe("mapNas", () => {
 
   it("modèle v2 : lien avec l'agent, fuseau, journal des sauvegardes, instants et octets", () => {
     expect(nas.agent).toEqual({ kind: "ok", readAt: nas.readAt });
-    expect(nas.beszel).toEqual({ kind: "none" });
     expect(nas.tzOffsetMin).toBe(60);
     expect(nas.vitals).toMatchObject({ netBps: 154_646, source: "agent" });
     expect(nas.backupLog).toEqual([

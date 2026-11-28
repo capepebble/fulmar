@@ -75,10 +75,10 @@ export interface Disk {
   temp: number;
   smart: string;
   status: string;
-  /** Nom du disque pour DSM et Beszel (« sata1 »). */
+  /** Nom du disque pour DSM (« sata1 »). */
   device: string | null;
   model: string | null;
-  /** Heures de marche, lues dans SMART par l'agent, sinon dans Beszel. */
+  /** Heures de marche, lues dans SMART par l'agent. */
   hours: number | null;
   sizeBytes: number | null;
   /** Ce que SMART dit de l'usure (agent, 2026-11-26) ; absent sans lecture. */
@@ -198,20 +198,6 @@ export type AgentLink =
   | { kind: "none" }
   | { kind: "down" | "denied"; reason: string; lastReadAt: string | null };
 
-/** Lien avec Beszel. « missing » : le système désigné n'est pas vu par le compte de la console. */
-export type BeszelLink =
-  | { kind: "ok"; systemId: string; lastAt: string }
-  | { kind: "none" }
-  | {
-      kind: "down";
-      systemId: string;
-      lastAt: string | null;
-      reason: string;
-      /** Le hub lui-même ne répond pas (et non le NAS qu'il ne voit plus). */
-      hub?: boolean;
-    }
-  | { kind: "missing"; systemId: string };
-
 export type BackupOutcome = "success" | "failure" | "partial";
 
 /** Une ligne du journal de Hyper Backup, comprise par l'agent. */
@@ -256,7 +242,7 @@ export interface Nas {
     /** Réseau, envoyé plus reçu, en octets par seconde. */
     netBps: number | null;
     /** D'où viennent les constantes : une information, une source. */
-    source: "beszel" | "agent" | null;
+    source: "agent" | null;
   };
   volumes: Volume[];
   pools: Pool[];
@@ -279,9 +265,8 @@ export interface Nas {
   agent: AgentLink;
   /** L'agent tient l'historique des constantes (`metrics.history`) et l'a rendu à la
    * dernière lecture : ses courbes, sa valeur du moment et le remplissage de ses volumes
-   * viennent de lui, pas de Beszel. */
+   * viennent de lui. */
   agentHistory: boolean;
-  beszel: BeszelLink;
   /** Décalage du NAS sur UTC, en minutes, quand l'agent l'a lu. */
   tzOffsetMin: number | null;
   /** Journal de Hyper Backup, du plus récent au plus ancien. */

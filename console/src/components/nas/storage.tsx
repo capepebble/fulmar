@@ -1,6 +1,6 @@
 import { HardDrive } from "lucide-react";
 import { type Locale, type Texts, tr } from "@/i18n";
-import { type DiskPair, diskVerdict, wearText } from "@/lib/fleet/disks";
+import { diskVerdict, wearText } from "@/lib/fleet/disks";
 import type { FillForecast } from "@/lib/fleet/forecast";
 import {
   formatMonthDay,
@@ -9,7 +9,7 @@ import {
   volumeTone,
 } from "@/lib/fleet/present";
 import type { Point } from "@/lib/fleet/series";
-import type { Nas, Volume } from "@/lib/fleet/types";
+import type { Disk, Nas, Volume } from "@/lib/fleet/types";
 import { formatPct, formatTemp } from "@/lib/format";
 import { ToneBadge } from "../ui/badge";
 import { FillBar } from "../ui/bar";
@@ -113,44 +113,28 @@ export function VolumeLine({
   );
 }
 
-export function DiskLine({ pair, lang }: { pair: DiskPair; lang: Locale }) {
-  const { agent, beszel } = pair;
-  const verdict = diskVerdict(pair, lang);
-  const disk = tr(lang, { en: "Disk", fr: "Disque" });
+export function DiskLine({ disk, lang }: { disk: Disk; lang: Locale }) {
+  const verdict = diskVerdict(disk, lang);
   const title = [
-    agent ? `${disk} ${agent.bay}` : disk,
-    agent?.model ?? beszel?.model,
-    agent?.size,
+    `${tr(lang, { en: "Disk", fr: "Disque" })} ${disk.bay}`,
+    disk.model,
+    disk.size,
   ]
     .filter(Boolean)
     .join(" · ");
-  const temp = beszel?.temp ?? agent?.temp ?? null;
-  const wear = agent?.wear ? wearText(agent.wear, lang) : null;
+  const wear = disk.wear ? wearText(disk.wear, lang) : null;
   const meta = [
-    temp != null ? formatTemp(temp, lang) : null,
-    formatPowerOn(agent?.hours ?? beszel?.hours ?? null, lang) || null,
+    disk.temp != null ? formatTemp(disk.temp, lang) : null,
+    formatPowerOn(disk.hours, lang) || null,
     wear,
-    agent?.wear && !wear
-      ? agent.wear.lastTest === "completed"
+    disk.wear && !wear
+      ? disk.wear.lastTest === "completed"
         ? tr(lang, {
             en: "S.M.A.R.T. test passed",
             fr: "test S.M.A.R.T. réussi",
           })
         : tr(lang, { en: "no sign of wear", fr: "aucun signe d'usure" })
-      : beszel?.state
-        ? beszel.state === "PASSED"
-          ? tr(lang, {
-              en: "S.M.A.R.T. test passed",
-              fr: "test S.M.A.R.T. réussi",
-            })
-          : tr(lang, {
-              en: `S.M.A.R.T. test: ${beszel.state}`,
-              fr: `test S.M.A.R.T. : ${beszel.state}`,
-            })
-        : agent
-          ? `S.M.A.R.T. ${agent.smart}`
-          : null,
-    agent ? null : tr(lang, { en: "seen by Beszel", fr: "vu par Beszel" }),
+      : `S.M.A.R.T. ${disk.smart}`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -170,7 +154,6 @@ export function DiskLine({ pair, lang }: { pair: DiskPair; lang: Locale }) {
 export function StorageSection({
   lang,
   nas,
-  pairs,
   forecasts,
   histories,
   now,
@@ -178,7 +161,6 @@ export function StorageSection({
 }: {
   lang: Locale;
   nas: Nas;
-  pairs: DiskPair[];
   forecasts: Map<string, FillForecast>;
   histories: Map<string, Point[]>;
   now: Date;
@@ -230,26 +212,11 @@ export function StorageSection({
         </Card>
       ) : null}
       <Card labelledBy="disques">
-        <CardHeader
-          id="disques"
-          title={t("Disks", "Disques")}
-          meta={
-            pairs.some((p) => p.beszel)
-              ? t(
-                  "power-on hours and S.M.A.R.T. test by Beszel",
-                  "heures de marche et test S.M.A.R.T. par Beszel",
-                )
-              : undefined
-          }
-        />
-        {pairs.length ? (
+        <CardHeader id="disques" title={t("Disks", "Disques")} />
+        {nas.disks.length ? (
           <div className="flex flex-col gap-3.5 px-[18px] py-4">
-            {pairs.map((p, i) => (
-              <DiskLine
-                key={p.agent?.device ?? p.beszel?.device ?? i}
-                pair={p}
-                lang={lang}
-              />
+            {nas.disks.map((d) => (
+              <DiskLine key={d.device ?? d.bay} disk={d} lang={lang} />
             ))}
           </div>
         ) : (

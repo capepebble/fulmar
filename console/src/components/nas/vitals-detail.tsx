@@ -4,7 +4,7 @@ import { seriesSummary } from "@/lib/fleet/present";
 import { formatPct, formatRate, number } from "@/lib/format";
 import { MetricCard } from "./metric-card";
 
-// Les constantes en détail, à la manière de Beszel (2026-11-26) : charge, swap, réseau par
+// Les constantes en détail (2026-11-26) : charge, swap, réseau par
 // interface et débit de chaque disque, chacune sa carte et sa courbe de 24 h. Rien sans
 // historique de l'agent.
 

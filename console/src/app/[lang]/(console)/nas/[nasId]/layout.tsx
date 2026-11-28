@@ -87,12 +87,7 @@ async function NasHeader({ params }: { params: NasParams }) {
   ]
     .filter((x) => x && x !== "–")
     .join(" · ");
-  const readAt =
-    nas.agent.kind === "ok"
-      ? nas.agent.readAt
-      : nas.beszel.kind === "ok"
-        ? nas.beszel.lastAt
-        : null;
+  const readAt = nas.agent.kind === "ok" ? nas.agent.readAt : null;
   return (
     <div className="flex flex-col gap-3.5">
       <nav

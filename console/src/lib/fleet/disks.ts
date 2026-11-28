@@ -1,53 +1,18 @@
 import { type Locale, tr } from "@/i18n";
-// Disques vus par l'agent (état, verdict de santé) et par Beszel (heures de marche, test
-// S.M.A.R.T.) : rapprochés par le nom du périphérique, puis par modèle et capacité. Un disque
-// que seul Beszel voit reste affiché.
+// Disques lus par l'agent : état, verdict de santé, usure lue dans SMART.
 
-import type { BeszelDisk } from "@/lib/beszel/map";
 import type { Disk, DiskWear } from "./types";
 
-export interface DiskPair {
-  agent: Disk | null;
-  beszel: BeszelDisk | null;
-}
-
-function sameModelAndSize(a: Disk, b: BeszelDisk): boolean {
-  if (!a.model || !b.model || a.model !== b.model) return false;
-  if (a.sizeBytes == null || b.capacityBytes == null) return false;
-  return Math.abs(a.sizeBytes - b.capacityBytes) / a.sizeBytes <= 0.01;
-}
-
-export function matchDisks(agent: Disk[], beszel: BeszelDisk[]): DiskPair[] {
-  const free = [...beszel];
-  const take = (pred: (b: BeszelDisk) => boolean) => {
-    const i = free.findIndex(pred);
-    return i < 0 ? null : free.splice(i, 1)[0];
-  };
-  const pairs: DiskPair[] = agent.map((d) => ({
-    agent: d,
-    beszel: d.device ? take((b) => b.device === d.device) : null,
-  }));
-  for (const p of pairs) {
-    if (!p.beszel && p.agent) {
-      const d = p.agent;
-      p.beszel = take((b) => sameModelAndSize(d, b));
-    }
-  }
-  return [...pairs, ...free.map((b) => ({ agent: null, beszel: b }))];
-}
-
-/** Verdict d'un disque : celui de l'agent quand il le lit ; vu par Beszel seul, rouge
- * seulement si le test S.M.A.R.T. échoue, gris s'il n'en dit rien. */
+/** Verdict d'un disque, d'après l'agent : son contrôle d'usure d'abord, puis l'état de DSM. */
 export function diskVerdict(
-  pair: DiskPair,
+  disk: Disk,
   lang: Locale,
 ): {
   tone: "ok" | "warn" | "crit" | "off";
   label: string;
 } {
-  const healthy = tr(lang, { en: "Healthy", fr: "Sain" });
   // Le contrôle « Disques qui faiblissent » de l'agent nomme le disque : son verdict d'abord.
-  const wear = pair.agent?.wear?.status;
+  const wear = disk.wear?.status;
   if (wear === "failed")
     return {
       tone: "crit",
@@ -58,24 +23,12 @@ export function diskVerdict(
       tone: "warn",
       label: tr(lang, { en: "Watch", fr: "À surveiller" }),
     };
-  if (pair.agent)
-    return pair.agent.healthy
-      ? { tone: "ok", label: healthy }
-      : {
-          tone: "crit",
-          label: tr(lang, { en: "In bad health", fr: "En mauvais état" }),
-        };
-  const state = pair.beszel?.state?.toUpperCase();
-  if (state === "PASSED") return { tone: "ok", label: healthy };
-  if (state === "FAILED")
-    return {
-      tone: "crit",
-      label: tr(lang, {
-        en: "S.M.A.R.T. test failed",
-        fr: "Test S.M.A.R.T. échoué",
-      }),
-    };
-  return { tone: "off", label: tr(lang, { en: "Unknown", fr: "Inconnu" }) };
+  return disk.healthy
+    ? { tone: "ok", label: tr(lang, { en: "Healthy", fr: "Sain" }) }
+    : {
+        tone: "crit",
+        label: tr(lang, { en: "In bad health", fr: "En mauvais état" }),
+      };
 }
 
 const TEST_RESULT: Record<string, { en: string; fr: string }> = {

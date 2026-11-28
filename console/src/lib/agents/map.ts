@@ -654,7 +654,6 @@ function base(agent: AgentConfig, lang: Locale): Omit<Nas, "checks" | "agent"> {
     activity: [],
     fileLogs: "unknown",
     agentHistory: false,
-    beszel: { kind: "none" },
     tzOffsetMin: null,
     backupLog: [],
     backupLogFrom: null,

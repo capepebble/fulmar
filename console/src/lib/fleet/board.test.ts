@@ -11,7 +11,6 @@ describe("la vue du parc", () => {
     expect(stateGroup("agent_down")).toBe("unreachable");
     expect(stateGroup("denied")).toBe("unreachable");
     expect(stateGroup("ok")).toBe("ok");
-    expect(stateGroup("beszel_only")).toBe("ok");
   });
 
   test("une ligne : état, voyants, anneau et constantes, sans texte venu du NAS en plus", () => {

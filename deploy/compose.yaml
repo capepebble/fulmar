@@ -1,5 +1,6 @@
 # Le moteur : l'agent et la console d'un NAS, en un seul projet (Container Manager ou
-# `docker compose up -d`). Mode d'emploi : INSTALL.md, à côté.
+# `docker compose up -d`). Mode d'emploi : INSTALL.md, à côté. Les images sont tirées de
+# ghcr.io/capepebble ; pour les construire depuis un clone du dépôt, ajouter compose.build.yaml.
 #
 # Seule la console est publiée, sur le port 3410 du NAS ; l'agent n'est joint que par elle, sur
 # le réseau du projet. Au premier lancement, ouvrir http://<adresse du NAS>:3410 : la console
@@ -10,9 +11,6 @@ name: nas-agent
 services:
   agent:
     image: ghcr.io/capepebble/nas-agent:${NAS_VERSION:-latest}
-    build:
-      context: ../agent
-      dockerfile: deploy/Dockerfile
     environment:
       # Sur le réseau du projet seulement (aucun port publié) : la console est ailleurs.
       NAS_AGENT_BIND_HOST: 0.0.0.0
@@ -49,9 +47,6 @@ services:
 
   console:
     image: ghcr.io/capepebble/nas-console:${NAS_VERSION:-latest}
-    build:
-      context: ../console
-      dockerfile: deploy/Dockerfile
     depends_on:
       - agent
     ports:

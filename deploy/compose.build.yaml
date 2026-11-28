@@ -1,0 +1,12 @@
+# Construire les images depuis un clone du dépôt plutôt que les tirer de ghcr.io/capepebble :
+#   docker compose -f deploy/compose.yaml -f deploy/compose.build.yaml up -d --build
+# Container Manager n'en a pas besoin : on y colle compose.yaml seul.
+services:
+  agent:
+    build:
+      context: ../agent
+      dockerfile: deploy/Dockerfile
+  console:
+    build:
+      context: ../console
+      dockerfile: deploy/Dockerfile

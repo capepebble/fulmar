@@ -1,8 +1,7 @@
-// Courbes, quelle que soit leur source (historique de l'agent, Beszel, démonstration) :
+// Courbes, quelle que soit leur source (historique de l'agent, démonstration) :
 // périodes, points et coupure des trous.
 
-/** Périodes des courbes et palier qui les sert. Les paliers portent les mêmes noms chez
- * l'agent (`metrics.history`) et chez Beszel. */
+/** Périodes des courbes et palier de l'historique de l'agent (`metrics.history`) qui les sert. */
 export const PERIODS = {
   "1h": { tier: "1m", ms: 3_600_000, stepMin: 1 },
   "24h": { tier: "20m", ms: 86_400_000, stepMin: 20 },

@@ -50,7 +50,6 @@ import {
   updateStatus,
 } from "@/lib/agents/updates-read";
 import { requireSession } from "@/lib/auth/guard";
-import { beszel } from "@/lib/beszel/client";
 import { listNasIds } from "@/lib/fleet";
 import {
   cleanFolderName,
@@ -64,12 +63,11 @@ import { memory } from "@/lib/store/memory";
 // la session dans la console du projet (requireSession : une action se joint par son identifiant
 // depuis n'importe quelle page, /connexion comprise). Les identifiants reçus sont revérifiés ici.
 
-/** « Relire » : oublie les lectures gardées en mémoire, celles des agents (historiques
- * compris) comme celles de Beszel ; la page relit alors les uns et l'autre. */
+/** « Relire » : oublie les lectures des agents gardées en mémoire (historiques compris) ;
+ * la page les relit. */
 export async function reread(): Promise<void> {
   await requireSession();
   forgetReads();
-  beszel()?.forget();
 }
 
 /** Ouvre un code d'appairage de 10 minutes sur l'agent du NAS (devices.pair). */

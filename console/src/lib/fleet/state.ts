@@ -11,7 +11,6 @@ export type NasState =
   | "agent_down"
   | "warning"
   | "unknown"
-  | "beszel_only"
   | "ok";
 
 /** Du pire au meilleur. */
@@ -22,7 +21,6 @@ export const NAS_STATE_ORDER: NasState[] = [
   "agent_down",
   "warning",
   "unknown",
-  "beszel_only",
   "ok",
 ];
 
@@ -33,7 +31,6 @@ export const NAS_STATE_LABEL: Record<NasState, Texts> = {
   agent_down: { en: "Agent unreachable", fr: "Agent injoignable" },
   warning: { en: "Warning", fr: "À surveiller" },
   unknown: { en: "Unknown", fr: "Inconnu" },
-  beszel_only: { en: "No agent", fr: "Sans agent" },
   ok: { en: "OK", fr: "OK" },
 };
 
@@ -64,14 +61,10 @@ export function checksStatus(nas: Nas): Status {
 }
 
 export function nasState(nas: Nas): NasState {
-  const seen = nas.beszel.kind === "ok";
   switch (nas.agent.kind) {
     case "none":
-      // Hub muet : on ne sait rien du NAS, ce n'est pas lui qui est hors ligne.
-      if (nas.beszel.kind === "down" && nas.beszel.hub) return "unknown";
-      return seen ? "beszel_only" : "offline";
     case "down":
-      return seen ? "agent_down" : "offline";
+      return "offline";
     case "denied":
       return "denied";
     case "ok":

@@ -17,9 +17,9 @@ The agent reads the NAS. It changes it only to update its packages or DSM, or to
 
 ## 2. The project
 
-In Container Manager: **Project**, **Create**, name `nas-agent`, path `/volume1/docker/nas-agent`, source "Create docker-compose.yml", and paste [`compose.yaml`](compose.yaml). Or, from a clone of the repository: `docker compose -f deploy/compose.yaml up -d --build`.
+In Container Manager: **Project**, **Create**, name `nas-agent`, path `/volume1/docker/nas-agent`, source "Create docker-compose.yml", and paste [`compose.yaml`](compose.yaml). Or on the command line, from a clone of the repository: `docker compose -f deploy/compose.yaml up -d`.
 
-Until the images are published, they are built from the repository (`--build`). The project creates two containers (`agent`, `console`), a private network and three volumes; it publishes only the console, on port 3410.
+The images are pulled from `ghcr.io/capepebble` (amd64 and arm64). To build them from the repository instead: `docker compose -f deploy/compose.yaml -f deploy/compose.build.yaml up -d --build`. The project creates two containers (`agent`, `console`), a private network and three volumes; it publishes only the console, on port 3410.
 
 If DSM's firewall is on: open port 3410 to your local network, and DSM's HTTPS port (5001) to the project's subnet (`172.29.54.0/24` by default), through which the agent reaches DSM.
 

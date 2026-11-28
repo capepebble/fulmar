@@ -71,6 +71,10 @@ function newOk(lang: Locale, model: string): Verdicts {
       "DSM redirects HTTP to HTTPS.",
       "DSM redirige HTTP vers HTTPS.",
     ),
+    "access.closing": ok(
+      "No open access under a closing rule.",
+      "Aucun accès ouvert sous une règle de fermeture.",
+    ),
     "access.logins": ok(
       "2 failed sign-ins in 24 h.",
       "2 échecs de connexion en 24 h.",
@@ -222,7 +226,6 @@ type V2Keys =
   | "network"
   | "agent"
   | "agentHistory"
-  | "beszel"
   | "tzOffsetMin"
   | "backupLog"
   | "backupLogFrom"
@@ -1543,48 +1546,6 @@ function base(lang: Locale): DemoBase[] {
         lang,
       ),
     },
-    {
-      id: "bz-demo-cave",
-      name: t({ en: "Basement", fr: "Cave" }),
-      model: "–",
-      dsm: "–",
-      timeZone: "–",
-      place: "",
-      readMinutesAgo: 0,
-      reachable: true,
-      real: false,
-      live: false,
-      readAt: null,
-      problem: null,
-      vitals: {
-        cpu: null,
-        ram: null,
-        temp: null,
-        uptime: t({ en: "12 d", fr: "12 j" }),
-      },
-      volumes: [],
-      pools: [],
-      disks: disks(lang, 2, "8 To", 35),
-      shares: [],
-      tasks: [],
-      security: [],
-      advisor: {
-        group: "–",
-        rules: 0,
-        passed: 0,
-        failed: 0,
-        skipped: 0,
-        lastRun: "–",
-        failedRules: [],
-      },
-      certificates: [],
-      accounts: [],
-      ups: t({ en: "Unknown", fr: "Inconnu" }),
-      connected: [],
-      activity: [],
-      fileLogs: "unknown",
-      checks: [],
-    },
   ];
 }
 
@@ -1603,9 +1564,7 @@ interface DemoTask {
 }
 
 interface DemoExtra {
-  agent: "ok" | "down" | "none";
-  /** Minutes depuis le dernier relevé de Beszel ; hors ligne au-delà de 5. */
-  beszelMin: number;
+  agent: "ok" | "down";
   vitals: {
     cpu: number | null;
     ram: number | null;
@@ -1619,7 +1578,6 @@ interface DemoExtra {
 const EXTRA: Record<string, DemoExtra> = {
   essai: {
     agent: "ok",
-    beszelMin: 1,
     vitals: { cpu: 4, ram: 31, temp: 40, netBps: 2_051 },
     tasks: [
       { runH: 18, successH: 66, fail: [0, 1, 2] },
@@ -1628,7 +1586,6 @@ const EXTRA: Record<string, DemoExtra> = {
   },
   cabinet: {
     agent: "ok",
-    beszelMin: 1,
     vitals: { cpu: 22, ram: 58, temp: 46, netBps: 1_850_000 },
     tasks: [
       { runH: 9, successH: 9, partial: [12], fail: [19] },
@@ -1637,21 +1594,13 @@ const EXTRA: Record<string, DemoExtra> = {
   },
   atelier: {
     agent: "ok",
-    beszelMin: 1,
     vitals: { cpu: 7, ram: 36, temp: 38, netBps: 420_000 },
     tasks: [{ runH: 8, successH: 8, skip: [23] }],
   },
   entrepot: {
     agent: "down",
-    beszelMin: 190,
     vitals: { cpu: null, ram: null, temp: 51, netBps: null },
     tasks: [{ runH: 48, successH: 48, weekday: 6 }],
-  },
-  "bz-demo-cave": {
-    agent: "none",
-    beszelMin: 1,
-    vitals: { cpu: 3, ram: 27, temp: 41, netBps: 12_000 },
-    tasks: [],
   },
 };
 
@@ -1697,8 +1646,6 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
   const t = now.getTime();
   const ago = (ms: number) => new Date(t - ms).toISOString();
   const readAt = ago(base.readMinutesAgo * 60_000);
-  const systemId = `demo${base.id.replace(/[^a-z0-9]/g, "")}`;
-  const beszelAt = ago(x.beszelMin * 60_000);
   const backupLog = demoLog(
     now,
     base.tasks.map((task, i) => [task.name, x.tasks[i]]),
@@ -1715,37 +1662,23 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
     agent:
       x.agent === "ok"
         ? { kind: "ok", readAt }
-        : x.agent === "down"
-          ? {
-              kind: "down",
-              reason: tr(lang, {
-                en: "agent unreachable",
-                fr: "agent injoignable",
-              }),
-              lastReadAt: readAt,
-            }
-          : { kind: "none" },
-    beszel:
-      x.beszelMin <= 5
-        ? { kind: "ok", systemId, lastAt: beszelAt }
         : {
             kind: "down",
-            systemId,
-            lastAt: beszelAt,
             reason: tr(lang, {
-              en: "Beszel no longer sees the NAS",
-              fr: "Beszel ne voit plus le NAS",
+              en: "agent unreachable",
+              fr: "agent injoignable",
             }),
+            lastReadAt: readAt,
           },
     readAt: x.agent === "ok" ? readAt : null,
-    // Comme un vrai NAS : l'agent qui répond tient ses constantes, sinon Beszel.
+    // Comme un vrai NAS : l'agent qui répond tient ses constantes et leur historique.
     agentHistory: x.agent === "ok",
     vitals: {
       ...base.vitals,
       ...x.vitals,
-      source: x.agent === "ok" ? "agent" : "beszel",
+      source: x.agent === "ok" ? "agent" : null,
     },
-    tzOffsetMin: x.agent === "none" ? null : OFFSET_MIN,
+    tzOffsetMin: OFFSET_MIN,
     volumes: base.volumes.map((v) => {
       const totalBytes = parseSize(v.total);
       const usedBytes = parseSize(v.used);
@@ -1798,34 +1731,31 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
             ],
           }
         : undefined,
-    synology:
-      x.agent === "none"
-        ? undefined
-        : {
-            read: true,
-            error: null,
-            readAt: ago(2 * HOUR),
-            known: 140,
-            lifecycle: {
-              model: base.model,
-              listed: true,
-              updates: "full",
-              warrantyYears: base.model === "DS224+" ? 2 : 3,
-            },
-            findings:
-              base.id === "entrepot"
-                ? WAREHOUSE_FLAWS.map(([id, severity, fixedIn, product]) => ({
-                    id,
-                    url: `https://www.synology.com/en-global/security/advisory/${id.replace("Synology-SA-", "Synology_SA_").replace(":", "_")}`,
-                    severity,
-                    product,
-                    state: "affected" as const,
-                    fixedIn,
-                    otherBranch: false,
-                    scheduledBy: null,
-                  }))
-                : [],
-          },
+    synology: {
+      read: true,
+      error: null,
+      readAt: ago(2 * HOUR),
+      known: 140,
+      lifecycle: {
+        model: base.model,
+        listed: true,
+        updates: "full",
+        warrantyYears: base.model === "DS224+" ? 2 : 3,
+      },
+      findings:
+        base.id === "entrepot"
+          ? WAREHOUSE_FLAWS.map(([id, severity, fixedIn, product]) => ({
+              id,
+              url: `https://www.synology.com/en-global/security/advisory/${id.replace("Synology-SA-", "Synology_SA_").replace(":", "_")}`,
+              severity,
+              product,
+              state: "affected" as const,
+              fixedIn,
+              otherBranch: false,
+              scheduledBy: null,
+            }))
+          : [],
+    },
   };
 }
 
@@ -1861,7 +1791,7 @@ function seed(text: string): number {
 }
 
 /** Courbe synthétique d'un NAS fictif : déterministe, autour de sa valeur du moment ; elle
- * s'arrête au dernier relevé d'un NAS que Beszel ne voit plus. */
+ * s'arrête à la dernière lecture d'un NAS dont l'agent ne répond plus. */
 export function demoSeries(
   nas: Nas,
   metric: Metric,
@@ -1876,14 +1806,13 @@ export function demoSeries(
         : metric === "temp"
           ? nas.vitals.temp
           : nas.vitals.netBps;
-  if (level == null && nas.beszel.kind === "ok") return [];
   const base =
     level ?? (metric === "temp" ? 50 : metric === "net" ? 1_000_000 : 20);
   const { ms, stepMin } = PERIODS[period];
   const step = stepMin * 60_000;
   const end =
-    nas.beszel.kind === "down" && nas.beszel.lastAt
-      ? Date.parse(nas.beszel.lastAt)
+    nas.agent.kind === "down" && nas.agent.lastReadAt
+      ? Date.parse(nas.agent.lastReadAt)
       : now.getTime();
   const s = seed(`${nas.id}:${metric}`);
   const points: Point[] = [];

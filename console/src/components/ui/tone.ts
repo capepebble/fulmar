@@ -11,6 +11,5 @@ export const STATE_TONE: Record<NasState | Status, Tone> = {
   agent_down: "warn",
   warning: "warn",
   unknown: "off",
-  beszel_only: "off",
   ok: "ok",
 };

@@ -17,12 +17,10 @@ export function agentsFile(): string {
 function isAgent(value: unknown): value is AgentConfig {
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
-  const optional = (k: string) =>
-    v[k] === undefined || (typeof v[k] === "string" && v[k] !== "");
-  return (
-    ["id", "name", "place", "url", "tokenEnv"].every(
-      (k) => typeof v[k] === "string" && v[k] !== "",
-    ) && optional("beszelSystem")
+  // Les autres clés sont ignorées, dont les champs abandonnés des anciens fichiers
+  // (`beszelSystem`, jusqu'au 2026-11-28).
+  return ["id", "name", "place", "url", "tokenEnv"].every(
+    (k) => typeof v[k] === "string" && v[k] !== "",
   );
 }
 

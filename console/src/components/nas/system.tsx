@@ -1,8 +1,6 @@
 import { type Locale, tr } from "@/i18n";
 import { bytes } from "@/lib/agents/time";
-import type { BzContainerRecord, BzDetails } from "@/lib/beszel/types";
 import type { Nas } from "@/lib/fleet/types";
-import { formatPct } from "@/lib/format";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
 import { ContainersCard } from "./containers";
@@ -21,26 +19,18 @@ function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
 }
 
 /** Onglet Système : matériel, DSM et ses mises à jour, paquets, onduleur, réseau, heure,
- * conteneurs lus par l'agent (sinon vus par Beszel). */
+ * conteneurs, tous lus par l'agent. */
 export function SystemSection({
   lang,
   nas,
-  details,
-  containers,
   now,
 }: {
   lang: Locale;
   nas: Nas;
-  details: BzDetails | null;
-  containers: BzContainerRecord | null;
   now: Date;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
-  const ram = nas.ramMb
-    ? bytes(nas.ramMb * 1024 * 1024, lang)
-    : details?.memory
-      ? bytes(details.memory, lang)
-      : "–";
+  const ram = nas.ramMb ? bytes(nas.ramMb * 1024 * 1024, lang) : "–";
   const upd = nas.dsmUpdate;
   const withAgent = nas.agent.kind !== "none";
   const updateText = !upd ? (
@@ -61,29 +51,13 @@ export function SystemSection({
   );
   return (
     <>
-      {nas.beszel.kind === "missing" ? (
-        <div className="card px-[18px] py-3.5 text-[13.5px] text-warn-text">
-          {t(
-            `System not found in Beszel: the console’s account doesn’t see the system “${nas.beszel.systemId}” named for this NAS. Check the sharing in Beszel or the beszelSystem field.`,
-            `Système introuvable dans Beszel : le compte de la console ne voit pas le système « ${nas.beszel.systemId} » désigné pour ce NAS. Vérifier le partage dans Beszel ou le champ beszelSystem.`,
-          )}
-        </div>
-      ) : null}
       <Card labelledBy="materiel">
         <CardHeader id="materiel" title={t("Hardware", "Matériel")} />
         <Facts
           rows={[
             [t("Model", "Modèle"), nas.model],
-            [
-              t("Processor", "Processeur"),
-              details?.cpu
-                ? `${details.cpu}${details.cores ? t(`, ${details.cores} cores`, `, ${details.cores} cœurs`) : ""}${details.threads && details.threads !== details.cores ? t(`, ${details.threads} threads`, `, ${details.threads} fils`) : ""}`
-                : "–",
-            ],
             [t("Memory", "Mémoire"), ram],
-            // Temps de marche de l'agent, sinon de Beszel (`vitals`).
             [t("Up for", "Allumé depuis"), nas.vitals.uptime],
-            ["Architecture", details?.arch ?? "–"],
           ]}
         />
       </Card>
@@ -198,36 +172,6 @@ export function SystemSection({
           checks={nas.checks}
           now={now}
         />
-      ) : containers?.stats.length ? (
-        <Card labelledBy="conteneurs">
-          <CardHeader
-            id="conteneurs"
-            title={t("Containers", "Conteneurs")}
-            meta={t("seen by Beszel", "vus par Beszel")}
-          />
-          <div className="overflow-x-auto">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th scope="col">{t("Container", "Conteneur")}</th>
-                  <th scope="col">{t("Processor", "Processeur")}</th>
-                  <th scope="col">{t("Memory", "Mémoire")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {containers.stats.map((c) => (
-                  <tr key={c.n}>
-                    <td className="font-medium">{c.n}</td>
-                    <td>{formatPct(c.c ?? null, lang, 1)}</td>
-                    <td>
-                      {c.m != null ? bytes(c.m * 1024 * 1024, lang) : "–"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
       ) : null}
     </>
   );

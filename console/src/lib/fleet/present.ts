@@ -89,8 +89,6 @@ export function formatSince(
 /** Pourquoi un NAS n'a pas de courbes, en clair ; `failure`, la raison d'une lecture ratée. */
 export function noCurvesReason(
   nas: Nas,
-  now: Date,
-  tz: string,
   lang: Locale,
   failure: Texts | null = null,
 ): string {
@@ -102,43 +100,15 @@ export function noCurvesReason(
         fr: "aucun relevé de l'agent sur la période",
       })
     );
-  switch (nas.beszel.kind) {
-    case "none":
-      return nas.agent.kind === "ok"
-        ? tr(lang, {
-            en: "this NAS’s agent keeps no history yet, and Beszel is not connected for this NAS",
-            fr: "l'agent de ce NAS ne tient pas encore d'historique et Beszel n'est pas branché pour ce NAS",
-          })
-        : tr(lang, {
-            en: "Beszel is not connected for this NAS",
-            fr: "Beszel n'est pas branché pour ce NAS",
-          });
-    case "missing":
-      return tr(lang, {
-        en: "system not found in Beszel (System tab)",
-        fr: "système introuvable dans Beszel (onglet Système)",
+  return nas.agent.kind === "ok"
+    ? tr(lang, {
+        en: "this NAS’s agent keeps no history yet",
+        fr: "l'agent de ce NAS ne tient pas encore d'historique",
+      })
+    : tr(lang, {
+        en: "this NAS’s agent doesn’t answer",
+        fr: "l'agent de ce NAS ne répond pas",
       });
-    case "down": {
-      const at = nas.beszel.lastAt;
-      if (!at) return nas.beszel.reason;
-      const when =
-        dayOf(at, now, tz) === "today"
-          ? formatClock(at, tz, lang)
-          : formatDate(at, now, tz, lang);
-      return tr(lang, {
-        en: `Beszel no longer sees this NAS since ${when}`,
-        fr: `Beszel ne voit plus ce NAS depuis ${when}`,
-      });
-    }
-    case "ok":
-      return (
-        failure?.[lang] ??
-        tr(lang, {
-          en: "no reading over the period",
-          fr: "aucun relevé sur la période",
-        })
-      );
-  }
 }
 
 /** Ce que la bande d'une sauvegarde dit de son journal quand il ne couvre aucun jour ; `null`

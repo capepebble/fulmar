@@ -47,7 +47,6 @@ export function makeNas(over: Partial<Nas> = {}): Nas {
     checks: [],
     agent: { kind: "ok", readAt: "2026-11-21T09:00:00.000Z" },
     agentHistory: false,
-    beszel: { kind: "none" },
     tzOffsetMin: 60,
     backupLog: [],
     backupLogFrom: null,

@@ -125,11 +125,6 @@ export function instantFromNasLocal(
   return new Date(w.getTime() - offsetMin * 60_000).toISOString();
 }
 
-/** « 2026-11-21 05:59:48.377Z » (Beszel, PocketBase) vers « 2026-11-21T05:59:48.377Z ». */
-export function instantFromBeszel(s: string): string {
-  return new Date(s.replace(" ", "T")).toISOString();
-}
-
 /** Jour du calendrier du NAS pour un instant : « 2026-11-21 ». */
 export function nasLocalDay(at: string, offsetMin: number): string {
   return new Date(new Date(at).getTime() + offsetMin * 60_000)

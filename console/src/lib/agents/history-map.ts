@@ -135,7 +135,7 @@ function last(points: Point[]): number | null {
   return finite(v) ? v : null;
 }
 
-/** Les constantes en détail (parité Beszel, 2026-11-26) : charge, swap, réseau par interface,
+/** Les constantes en détail (2026-11-26) : charge, swap, réseau par interface,
  * lectures et écritures de chaque disque. Une interface qui n'a jamais rien fait reste cachée. */
 export function historyDetail(
   h: MetricsHistory,

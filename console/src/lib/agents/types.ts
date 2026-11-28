@@ -7,8 +7,6 @@ export interface AgentConfig {
   id: string;
   name: string;
   place: string;
-  /** Identifiant de l'enregistrement `systems` du NAS dans Beszel. */
-  beszelSystem?: string;
   /** Adresse de l'agent, par exemple https://nas-agent-essai.tailnet.ts.net */
   url: string;
   /** Nom de la variable d'environnement qui porte le jeton. */

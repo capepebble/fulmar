@@ -43,8 +43,8 @@ export function NoAgent({ lang }: { lang: Locale }) {
   return (
     <div className="card px-[18px] py-4 text-fg-2">
       {tr(lang, {
-        en: "This NAS is followed by Beszel only: without an agent, no checks, no backups, no logs.",
-        fr: "Ce NAS n'est suivi que par Beszel : sans agent, ni contrôles, ni sauvegardes, ni journaux.",
+        en: "This NAS has no agent: no checks, no backups, no logs.",
+        fr: "Ce NAS n'a pas d'agent : ni contrôles, ni sauvegardes, ni journaux.",
       })}
     </div>
   );

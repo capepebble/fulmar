@@ -31,11 +31,6 @@ const LEVEL_ORDER: IssueLevel[] = [
 ];
 const SEVERITY_ORDER = { high: 0, medium: 1, info: 2 } as const;
 
-function latest(...at: (string | null | undefined)[]): string | null {
-  const known = at.filter((t): t is string => Boolean(t)).sort();
-  return known.at(-1) ?? null;
-}
-
 /** Point d'accessibilité d'un NAS, ou rien s'il répond. */
 function reachIssue(nas: Nas, lang: Locale): Issue | null {
   const site = tr(lang, {
@@ -47,29 +42,14 @@ function reachIssue(nas: Nas, lang: Locale): Issue | null {
     nas.agent.kind === "down" || nas.agent.kind === "denied"
       ? nas.agent.lastReadAt
       : null;
-  const beszelAt =
-    nas.beszel.kind === "ok" || nas.beszel.kind === "down"
-      ? nas.beszel.lastAt
-      : null;
   const since = (at: string | null) =>
     at ? { label: "depuis" as const, at } : null;
   const base = { nas, checkId: null };
   if (state === "offline") {
-    const todo =
-      nas.agent.kind === "none"
-        ? tr(lang, {
-            en: `Beszel no longer sees it. ${site}`,
-            fr: `Beszel ne le voit plus. ${site}`,
-          })
-        : nas.beszel.kind === "none" || nas.beszel.kind === "missing"
-          ? tr(lang, {
-              en: `The agent doesn’t answer. ${site}`,
-              fr: `L'agent ne répond pas. ${site}`,
-            })
-          : tr(lang, {
-              en: `Neither the agent nor Beszel answers. ${site}`,
-              fr: `Ni l'agent ni Beszel ne répondent. ${site}`,
-            });
+    const todo = tr(lang, {
+      en: `The agent doesn’t answer. ${site}`,
+      fr: `L'agent ne répond pas. ${site}`,
+    });
     return {
       ...base,
       level: "offline",
@@ -78,7 +58,7 @@ function reachIssue(nas: Nas, lang: Locale): Issue | null {
         fr: "Le NAS ne répond plus",
       }),
       todo,
-      since: since(latest(agentAt, beszelAt)),
+      since: since(agentAt),
     };
   }
   if (state === "denied")
@@ -104,8 +84,8 @@ function reachIssue(nas: Nas, lang: Locale): Issue | null {
         fr: "L'agent ne répond plus",
       }),
       todo: tr(lang, {
-        en: "The NAS is running (Beszel sees it), but its checks are not read. Check the agent’s container.",
-        fr: "Le NAS tourne (Beszel le voit), mais ses contrôles ne sont pas lus. Vérifier le conteneur de l'agent.",
+        en: "Its checks are not read. Check the agent’s container.",
+        fr: "Ses contrôles ne sont pas lus. Vérifier le conteneur de l'agent.",
       }),
       since: since(agentAt),
     };

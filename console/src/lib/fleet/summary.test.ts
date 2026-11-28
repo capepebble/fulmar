@@ -4,12 +4,6 @@ import type { NasState } from "./state";
 import { fleetSentence, fleetStats } from "./summary";
 import type { Nas } from "./types";
 
-const up = {
-  kind: "ok",
-  systemId: "s",
-  lastAt: "2026-11-21T09:00:00Z",
-} as const;
-
 function nasIn(state: NasState, i = 0): Nas {
   const id = `${state}-${i}`;
   switch (state) {
@@ -18,23 +12,20 @@ function nasIn(state: NasState, i = 0): Nas {
         id,
         agent: { kind: "down", reason: "x", lastReadAt: null },
       });
-    case "agent_down":
-      return makeNas({
-        id,
-        agent: { kind: "down", reason: "x", lastReadAt: null },
-        beszel: up,
-      });
     case "denied":
       return makeNas({
         id,
         agent: { kind: "denied", reason: "401", lastReadAt: null },
       });
-    case "beszel_only":
-      return makeNas({ id, agent: { kind: "none" }, beszel: up });
     case "ok":
       return makeNas({ id, checks: [makeCheck()] });
     default:
-      return makeNas({ id, checks: [makeCheck({ status: state })] });
+      return makeNas({
+        id,
+        checks: [
+          makeCheck({ status: state as "warning" | "failed" | "unknown" }),
+        ],
+      });
   }
 }
 
@@ -47,16 +38,8 @@ describe("phrase du parc", () => {
       "3 NAS sur 4 demandent votre attention · 1 hors ligne, 1 en échec, 1 à surveiller",
     ],
     [
-      ["failed", "ok", "beszel_only"],
-      "1 NAS sur 3 demande votre attention · 1 en échec · 1 suivi par Beszel seulement",
-    ],
-    [
-      ["ok", "beszel_only", "beszel_only"],
-      "Les 3 NAS vont bien · 2 suivis par Beszel seulement",
-    ],
-    [
-      ["denied", "agent_down", "agent_down", "unknown"],
-      "3 NAS sur 4 demandent votre attention · 1 accès refusé, 2 agents injoignables · 1 à l'état inconnu",
+      ["denied", "offline", "offline", "unknown"],
+      "3 NAS sur 4 demandent votre attention · 2 hors ligne, 1 accès refusé · 1 à l'état inconnu",
     ],
     [["ok", "unknown"], "Aucun point à traiter · 1 NAS à l'état inconnu"],
     [[], "Aucun NAS"],
@@ -74,7 +57,7 @@ describe("chiffres du parc", () => {
 
   test("NAS en ligne : tous les NAS", () => {
     const s = fleetStats(
-      ["ok", "offline", "beszel_only"].map((x, i) => nasIn(x as NasState, i)),
+      ["ok", "offline", "ok"].map((x, i) => nasIn(x as NasState, i)),
       NOW,
     );
     expect(s.online).toEqual({ n: 2, total: 3 });
@@ -90,7 +73,7 @@ describe("chiffres du parc", () => {
           makeCheck({ id: "c", status: "warning", severity: "info" }),
         ],
       }),
-      makeNas({ id: "z", agent: { kind: "none" }, beszel: up }),
+      makeNas({ id: "z", agent: { kind: "none" } }),
       makeNas({
         id: "d",
         agent: { kind: "down", reason: "x", lastReadAt: null },

@@ -17,12 +17,10 @@ import { type Locale, tr } from "@/i18n";
 import { bytes, consoleTimeZone } from "@/lib/agents/time";
 import {
   type NasCurves,
-  nasBeszel,
   readCurves,
   vitalsDetail,
   volumeForecast,
 } from "@/lib/fleet/curves";
-import { matchDisks } from "@/lib/fleet/disks";
 import { noCurvesReason, seriesSummary } from "@/lib/fleet/present";
 import { PERIODS, type Period, type Point } from "@/lib/fleet/series";
 import type { Nas } from "@/lib/fleet/types";
@@ -66,10 +64,9 @@ async function Overview({
   if (view === "brief")
     return <Brief nas={nas} view={view} now={now} tz={tz} lang={lang} />;
   const period = periodOf((await search).period);
-  const [day, chosen, bz, detail] = await Promise.all([
+  const [day, chosen, detail] = await Promise.all([
     readCurves([nas], "24h", now),
     period === "24h" ? null : readCurves([nas], period, now),
-    nasBeszel(nas),
     vitalsDetail(nas),
   ]);
   const c24 = day.curves.get(nas.id) ?? null;
@@ -79,7 +76,7 @@ async function Overview({
   const forecast = fullest
     ? await volumeForecast(nas, fullest, now)
     : undefined;
-  const reason = noCurvesReason(nas, now, tz, lang, shown.failure);
+  const reason = noCurvesReason(nas, lang, shown.failure);
 
   return (
     <>
@@ -148,17 +145,17 @@ async function Overview({
                   tz={tz}
                 />
               ) : null}
-              {matchDisks(nas.disks, bz.disks ?? []).map((p, i) => (
+              {nas.disks.map((d, i) => (
                 <div
-                  key={p.agent?.device ?? p.beszel?.device ?? i}
+                  key={d.device ?? d.bay}
                   className={
                     fullest || i ? "border-border border-t pt-3.5" : ""
                   }
                 >
-                  <DiskLine pair={p} lang={lang} />
+                  <DiskLine disk={d} lang={lang} />
                 </div>
               ))}
-              {!fullest && !nas.disks.length && !bz.disks?.length ? (
+              {!fullest && !nas.disks.length ? (
                 <p className="m-0 text-fg-2">
                   {t("Storage not read.", "Stockage non lu.")}
                 </p>
@@ -351,9 +348,7 @@ function MetricCards({
         label={t("Temperature", "Température")}
         value={deg(v.temp)}
         sub={[
-          v.source === "beszel"
-            ? t("Processor", "Processeur")
-            : t("System", "Système"),
+          t("System", "Système"),
           temp ? `max ${deg(temp.max)}` : null,
           diskTemps.length
             ? t(

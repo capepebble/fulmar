@@ -193,59 +193,25 @@ test("heures de marche d'un disque", () => {
 });
 
 describe("raison de l'absence de courbes", () => {
-  const now = new Date("2026-11-21T10:00:00Z");
-  const up = {
-    kind: "ok",
-    systemId: "a1",
-    lastAt: "2026-11-21T09:59:00Z",
-  } as const;
-
-  test("Beszel lu mais sans relevé : aucun relevé sur la période", () => {
-    expect(
-      noCurvesReason(makeNas({ beszel: up }), now, "Europe/Paris", "fr"),
-    ).toBe("aucun relevé sur la période");
-  });
-
-  test("lecture des courbes ratée : sa raison", () => {
-    expect(
-      noCurvesReason(makeNas({ beszel: up }), now, "Europe/Paris", "fr", {
-        en: "Beszel unreachable (timed out)",
-        fr: "Beszel injoignable (délai dépassé)",
-      }),
-    ).toBe("Beszel injoignable (délai dépassé)");
-  });
-
-  test("agent sans historique et Beszel pas branché", () => {
-    expect(
-      noCurvesReason(
-        makeNas({ beszel: { kind: "none" } }),
-        now,
-        "Europe/Paris",
-        "fr",
-      ),
-    ).toBe(
-      "l'agent de ce NAS ne tient pas encore d'historique et Beszel n'est pas branché pour ce NAS",
+  test("agent sans historique, ou qui ne répond pas", () => {
+    expect(noCurvesReason(makeNas({}), "fr")).toBe(
+      "l'agent de ce NAS ne tient pas encore d'historique",
     );
     expect(
       noCurvesReason(
-        makeNas({
-          beszel: { kind: "none" },
-          agent: { kind: "down", reason: "x", lastReadAt: null },
-        }),
-        now,
-        "Europe/Paris",
+        makeNas({ agent: { kind: "down", reason: "x", lastReadAt: null } }),
         "fr",
       ),
-    ).toBe("Beszel n'est pas branché pour ce NAS");
+    ).toBe("l'agent de ce NAS ne répond pas");
   });
 
-  test("historique de l'agent : sa raison, jamais celle de Beszel", () => {
-    const nas = makeNas({ agentHistory: true, beszel: { kind: "none" } });
-    expect(noCurvesReason(nas, now, "Europe/Paris", "fr")).toBe(
+  test("historique de l'agent : aucun relevé, ou la raison d'une lecture ratée", () => {
+    const nas = makeNas({ agentHistory: true });
+    expect(noCurvesReason(nas, "fr")).toBe(
       "aucun relevé de l'agent sur la période",
     );
     expect(
-      noCurvesReason(nas, now, "Europe/Paris", "fr", {
+      noCurvesReason(nas, "fr", {
         en: "history unreadable",
         fr: "historique illisible",
       }),

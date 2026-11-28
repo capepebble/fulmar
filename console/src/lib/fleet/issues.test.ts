@@ -2,11 +2,6 @@ import { describe, expect, test } from "vitest";
 import { makeCheck, makeNas, makeTask } from "@/test/nas";
 import { fleetIssues } from "./issues";
 
-const up = {
-  kind: "ok",
-  systemId: "s",
-  lastAt: "2026-11-21T09:00:00Z",
-} as const;
 const down = (lastReadAt: string | null = null) =>
   ({ kind: "down", reason: "agent injoignable", lastReadAt }) as const;
 
@@ -29,7 +24,6 @@ describe("points à traiter", () => {
           "h-old": "2026-11-09T10:00:00Z",
         },
       }),
-      makeNas({ id: "down", agent: down(), beszel: up }),
       makeNas({
         id: "denied",
         agent: { kind: "denied", reason: "401", lastReadAt: null },
@@ -40,7 +34,6 @@ describe("points à traiter", () => {
     expect(issues.map((i) => [i.nas.id, i.level, i.checkId])).toEqual([
       ["off", "offline", null],
       ["denied", "denied", null],
-      ["down", "agent_down", null],
       ["a", "failed", "h-old"],
       ["a", "failed", "h-new"],
       ["a", "failed", "m"],
@@ -51,31 +44,9 @@ describe("points à traiter", () => {
   test("textes exacts de l'accessibilité", () => {
     const byId = (id: string, nas: Parameters<typeof makeNas>[0]) =>
       fleetIssues([makeNas({ id, ...nas })], "fr")[0];
-    expect(
-      byId("a", {
-        agent: down(),
-        beszel: { kind: "down", systemId: "s", lastAt: null, reason: "x" },
-      }),
-    ).toMatchObject({
-      title: "Le NAS ne répond plus",
-      todo: "Ni l'agent ni Beszel ne répondent. Vérifier le courant et la connexion du site.",
-    });
-    expect(
-      byId("b", {
-        agent: { kind: "none" },
-        beszel: { kind: "down", systemId: "s", lastAt: null, reason: "x" },
-      }),
-    ).toMatchObject({
-      title: "Le NAS ne répond plus",
-      todo: "Beszel ne le voit plus. Vérifier le courant et la connexion du site.",
-    });
     expect(byId("c", { agent: down() })).toMatchObject({
       title: "Le NAS ne répond plus",
       todo: "L'agent ne répond pas. Vérifier le courant et la connexion du site.",
-    });
-    expect(byId("d", { agent: down(), beszel: up })).toMatchObject({
-      title: "L'agent ne répond plus",
-      todo: "Le NAS tourne (Beszel le voit), mais ses contrôles ne sont pas lus. Vérifier le conteneur de l'agent.",
     });
     expect(
       byId("e", { agent: { kind: "denied", reason: "401", lastReadAt: null } }),
@@ -85,24 +56,14 @@ describe("points à traiter", () => {
     });
   });
 
-  test("hors ligne depuis la dernière donnée reçue, la plus récente des deux sources", () => {
+  test("hors ligne depuis la dernière lecture de l'agent", () => {
     const [issue] = fleetIssues(
-      [
-        makeNas({
-          agent: down("2026-11-21T08:00:00Z"),
-          beszel: {
-            kind: "down",
-            systemId: "s",
-            lastAt: "2026-11-21T08:34:00Z",
-            reason: "x",
-          },
-        }),
-      ],
+      [makeNas({ agent: down("2026-11-21T08:00:00Z") })],
       "fr",
     );
     expect(issue.since).toEqual({
       label: "depuis",
-      at: "2026-11-21T08:34:00Z",
+      at: "2026-11-21T08:00:00Z",
     });
   });
 
@@ -157,11 +118,5 @@ describe("points à traiter", () => {
     );
     expect(seen.since).toEqual({ label: "vu le", at: "2026-11-09T10:00:00Z" });
     expect(unseen.since).toBeNull();
-  });
-
-  test("un NAS Sans agent ne crée aucun point tant que Beszel le voit", () => {
-    expect(
-      fleetIssues([makeNas({ agent: { kind: "none" }, beszel: up })], "fr"),
-    ).toEqual([]);
   });
 });

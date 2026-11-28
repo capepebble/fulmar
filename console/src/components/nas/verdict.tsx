@@ -1,5 +1,4 @@
 import {
-  Activity,
   CircleHelp,
   Lock,
   type LucideIcon,
@@ -35,7 +34,6 @@ const STATE_ICON: Partial<Record<NasState, LucideIcon>> = {
   offline: WifiOff,
   denied: Lock,
   agent_down: Unplug,
-  beszel_only: Activity,
 };
 
 /** Le haut de la synthèse, le même en bref et en détail : l'anneau (ou l'état quand les

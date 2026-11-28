@@ -4,7 +4,7 @@ import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import { cn, formatPct } from "@/lib/format";
 
-/** Une jauge à la manière de Beszel : la barre et son pourcentage ; jaune puis rouge aux seuils. */
+/** Une jauge : la barre et son pourcentage ; jaune puis rouge aux seuils. */
 export function Meter({
   value,
   label,

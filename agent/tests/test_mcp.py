@@ -107,3 +107,11 @@ async def test_public_host_accepted(stack, tokens):
     async with client(stack, host="nas-agent-test.example.ts.net") as c:
         r = await c.post("/mcp", headers=h, json=INIT)
     assert r.status_code == 200
+
+
+def test_instructions_do_not_claim_read_only():
+    """Un jeton qui en a le droit voit aussi les écritures : les consignes ne disent pas « Read-only »."""
+    from nas_agent.mcp_server import INSTRUCTIONS
+
+    assert "read-only" not in INSTRUCTIONS.lower()
+    assert "only with a token granted" in INSTRUCTIONS

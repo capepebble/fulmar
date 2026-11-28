@@ -8,7 +8,7 @@ import { Ring } from "@/components/ui/ring";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
 import { localSetupStatus } from "@/lib/agents/setup";
-import { beszelTrouble, getFleet, type Nas } from "@/lib/fleet";
+import { getFleet, type Nas } from "@/lib/fleet";
 import { boardItem } from "@/lib/fleet/board";
 import { greenSentence } from "@/lib/fleet/lights";
 import { byState, nasState } from "@/lib/fleet/state";
@@ -61,10 +61,7 @@ async function Fleet({ lang }: { lang: Locale }) {
   // L'agent du projet attend d'être relié à DSM : l'installation d'abord.
   const setup = await localSetupStatus();
   if (setup.kind === "waiting") redirect("/setup");
-  const [fleet, trouble] = await Promise.all([
-    getFleet(lang),
-    beszelTrouble(lang),
-  ]);
+  const fleet = await getFleet(lang);
   const now = new Date();
   const sorted = [...fleet].sort(byState);
   const items = sorted.map((nas) => boardItem(nas, lang));
@@ -95,14 +92,6 @@ async function Fleet({ lang }: { lang: Locale }) {
           <Ring ok={ok} total={total} size={40} />
           <span className="meta">{greenSentence(ok, total, lang)}</span>
         </span>
-        {trouble ? (
-          <p className="meta m-0">
-            {tr(lang, {
-              en: `Charts and NAS without an agent unavailable: ${trouble}.`,
-              fr: `Courbes et NAS sans agent indisponibles : ${trouble}.`,
-            })}
-          </p>
-        ) : null}
       </PageHeader>
       <Suspense fallback={<div className="card h-[420px] animate-pulse" />}>
         <FleetBoard items={items} />
