@@ -30,7 +30,8 @@ export interface PhonesOk {
 
 export type PhonesView =
   | PhonesOk
-  | { kind: "denied" | "old" | "down" | "demo" | "absent"; reason: string };
+  | { kind: "denied" | "old" | "down" | "demo"; reason: string }
+  | { kind: "absent"; reason: string; link: { href: string; label: string } };
 
 export interface PairingOffer {
   /** Contenu du QR code, avec le code : n'est montré qu'ici, jamais gardé. */
@@ -107,6 +108,8 @@ export function phonesError(
     };
   // Moteur publié sans le chiffrement du relais (en attendant le classement de l'ANSSI) :
   // devices.* répond 501.
+  // Le seul pont entre le moteur, qui n'appelle jamais chez l'éditeur, et la liste d'attente du site :
+  // un lien que l'administrateur choisit de suivre (« source » dit d'où il vient, rien d'autre).
   if (status === 501)
     return {
       kind: "absent",
@@ -114,6 +117,16 @@ export function phonesError(
         en: "Phones come with the Fulmar app, coming soon to the App Store and Google Play. This engine already sends its alerts by email, ntfy or webhook.",
         fr: "Les téléphones arrivent avec l'appli Fulmar, bientôt sur l'App Store et Google Play. Ce moteur envoie déjà ses alertes par courriel, ntfy ou webhook.",
       }),
+      link: {
+        href:
+          lang === "fr"
+            ? "https://fulmar.watch/fr?source=console#liste"
+            : "https://fulmar.watch/en?source=console#waitlist",
+        label: tr(lang, {
+          en: "Get told when the app is out",
+          fr: "Être prévenu de la sortie de l'appli",
+        }),
+      },
     };
   if (status === 404)
     return {

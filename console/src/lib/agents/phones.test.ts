@@ -94,6 +94,22 @@ describe("phonesError", () => {
     expect(fr.kind !== "ok" && fr.reason).toContain("appli Fulmar");
     expect(en.kind !== "ok" && en.reason).toContain("Fulmar app");
   });
+
+  test("sans téléphones, un lien vers la liste d'attente du site, dans la langue de la console", () => {
+    const fr = phonesError(501, "501", "fr");
+    const en = phonesError(501, "501", "en");
+    expect(fr.kind === "absent" && fr.link).toEqual({
+      href: "https://fulmar.watch/fr?source=console#liste",
+      label: "Être prévenu de la sortie de l'appli",
+    });
+    expect(en.kind === "absent" && en.link).toEqual({
+      href: "https://fulmar.watch/en?source=console#waitlist",
+      label: "Get told when the app is out",
+    });
+    // Les autres cas n'en ont pas.
+    const denied = phonesError(403, "403", "fr");
+    expect("link" in denied).toBe(false);
+  });
 });
 
 describe("mapOffer", () => {

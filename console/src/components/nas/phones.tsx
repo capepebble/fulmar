@@ -143,6 +143,18 @@ export function PhonesSection({
       <Card labelledBy="telephones">
         <CardHeader id="telephones" title={t("Phones", "Téléphones")} />
         <p className="m-0 px-[18px] py-4 text-fg-2">{view.reason}</p>
+        {view.kind === "absent" ? (
+          <p className="m-0 px-[18px] pb-4">
+            <a
+              className="text-accent underline-offset-2 hover:underline"
+              href={view.link.href}
+              rel="noopener"
+              target="_blank"
+            >
+              {view.link.label}
+            </a>
+          </p>
+        ) : null}
       </Card>
     );
   }

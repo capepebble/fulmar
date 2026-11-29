@@ -22,6 +22,8 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=10001:10001 /app/.next/standalone ./
 COPY --from=build --chown=10001:10001 /app/.next/static ./.next/static
 COPY --from=build --chown=10001:10001 /app/public ./public
+# Frontal HTTPS (NAS_CONSOLE_TLS=1, projet du moteur) ; sans lui, Next.js démarre seul.
+COPY --chown=10001:10001 front/cert.mjs front/front.mjs ./front/
 USER 10001
 VOLUME ["/data"]
-CMD ["node", "server.js"]
+CMD ["node", "front/front.mjs"]

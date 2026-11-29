@@ -2,10 +2,12 @@
 # `docker compose up -d`). Mode d'emploi : INSTALL.md, à côté. Les images sont tirées de
 # ghcr.io/capepebble ; pour les construire depuis un clone du dépôt, ajouter compose.build.yaml.
 #
-# Seule la console est publiée, sur le port 3410 du NAS ; l'agent n'est joint que par elle, sur
-# le réseau du projet. Au premier lancement, ouvrir http://<adresse du NAS>:3410 : la console
-# demande le code d'installation écrit dans son journal, puis un mot de passe, puis le compte
-# de service DSM de l'agent. Rien n'est ouvert sur Internet.
+# Seule la console est publiée, sur le port 3410 du NAS, en HTTPS seulement (certificat créé au
+# premier lancement, empreinte dans son journal ; une adresse en http:// renvoie vers https://).
+# L'agent n'est joint que par elle, sur le réseau du projet. Au premier lancement, ouvrir
+# https://<adresse du NAS>:3410 : la console demande le code d'installation écrit dans son
+# journal, puis un mot de passe, puis le compte de service DSM de l'agent. Rien n'est ouvert
+# sur Internet.
 name: nas-agent
 
 services:
@@ -53,6 +55,8 @@ services:
       - "${CONSOLE_PORT:-3410}:3000"
     environment:
       NAS_CONSOLE_AUTH: password
+      # HTTPS seulement : le mot de passe ne passe jamais en clair.
+      NAS_CONSOLE_TLS: "1"
       NAS_CONSOLE_DATA_DIR: /data
       NAS_CONSOLE_MEMORY_FILE: /data/memory.sqlite
       NAS_CONSOLE_AGENTS_FILE: /data/agents.json

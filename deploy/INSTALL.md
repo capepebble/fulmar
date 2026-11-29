@@ -25,8 +25,9 @@ If DSM's firewall is on: open port 3410 to your local network, and DSM's HTTPS p
 
 ## 3. First launch
 
-Open `http://<NAS address>:3410`.
+Open `https://<NAS address>:3410` (an `http://` address redirects there).
 
+0. **The browser's warning**: the console is read over HTTPS only, with a certificate it created itself on first launch, as DSM does on its port 5001. Your browser does not know it and warns ("Your connection is not private"): compare the SHA-256 fingerprint it shows with the one in the console's log ("Console certificate SHA-256"), then proceed to the site. Firefox and Safari remember your choice; Chrome may ask again after a few days.
 1. **The installation code** is in the console's log (Container Manager, Project, `nas-agent`, Log; or `docker compose logs console`). It proves you administer the NAS: without it, any device on the network could claim the console before you.
 2. **The console's password**, 12 characters or more.
 3. **DSM**: the address is already filled in (this NAS, as seen from the project). The console shows the fingerprint of DSM's certificate; the agent will talk to that certificate only. Then the account from step 1, its password, and the two-factor code if DSM asks for one.
@@ -35,7 +36,9 @@ The fleet opens on your NAS.
 
 ## HTTPS
 
-By default the console is read over HTTP on your local network: the password travels in clear text, as with most self-hosted tools. To read it over HTTPS with DSM's certificate: Control Panel, Login Portal, Advanced, **Reverse Proxy**, a rule from `HTTPS, <NAS name>, 3411` to `HTTP, localhost, 3410`. The console then recognizes HTTPS and sets its cookie on encrypted connections only.
+The console is read over HTTPS only: the password never travels in clear text, even on your local network. Its certificate is created on first launch, kept in its volume (`console-data`, folder `tls`) and renewed on its own before it expires (about two years); its fingerprint is written to the log at every start. A renewed certificate brings the warning back once.
+
+For a padlock without a warning, with DSM's certificate (Let's Encrypt, for instance): Control Panel, Login Portal, Advanced, **Reverse Proxy**, a rule from `HTTPS, <NAS name>, 3411` to `HTTPS, localhost, 3410`. Then open `https://<NAS name>:3411`.
 
 ## Settings
 

@@ -36,7 +36,7 @@ You need DSM 7.2 or later and the Container Manager package.
 
 1. **A DSM account for Fulmar**, named `fulmar`, in the administrators group. Fulmar uses it to read the NAS and nothing else.
 2. **A Container Manager project**: Project, Create, paste [`deploy/compose.yaml`](deploy/compose.yaml). Or, from a clone: `docker compose -f deploy/compose.yaml up -d`.
-3. **Open `http://<your NAS>:3410`**: enter the installation code printed in the console's log, choose a password, then connect DSM with the `fulmar` account.
+3. **Open `https://<your NAS>:3410`**: the console is served over HTTPS only, with its own certificate (your browser warns once; the fingerprint is in the console's log). Enter the installation code printed in the same log, choose a password, then connect DSM with the `fulmar` account.
 
 The step-by-step guide, with HTTPS, settings and day-to-day tasks, is in [`deploy/INSTALL.md`](deploy/INSTALL.md).
 

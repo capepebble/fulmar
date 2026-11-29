@@ -23,6 +23,7 @@ import { folderSections } from "@/lib/fleet/folders";
 import { PRODUCT_NAME } from "@/lib/product";
 import { useConsole, useFleet, useIssues } from "../console-provider";
 import { Dot } from "../ui/dot";
+import { LegalLine } from "./legal-line";
 import { Logo } from "./logo";
 import { FLEET_PAGES, nasHref } from "./nav";
 
@@ -156,6 +157,7 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
             </button>
           </form>
         ) : null}
+        <LegalLine />
       </div>
     </aside>
   );

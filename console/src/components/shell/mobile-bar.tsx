@@ -19,6 +19,7 @@ import { cn } from "@/lib/format";
 import { PRODUCT_NAME } from "@/lib/product";
 import { useConsole, useFleet, useIssues } from "../console-provider";
 import { Dot } from "../ui/dot";
+import { LegalLine } from "./legal-line";
 import { Logo } from "./logo";
 import { nasHref } from "./nav";
 import { LanguageChoice, ThemeChoice } from "./sidebar";
@@ -122,6 +123,7 @@ export function MobileBars({ canSignOut = false }: { canSignOut?: boolean }) {
               <ThemeChoice />
               <LanguageChoice />
             </div>
+            <LegalLine className="px-4 pt-3" />
           </section>
         </div>
       ) : null}
