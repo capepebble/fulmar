@@ -1,0 +1,55 @@
+name: Something does not work
+description: A wrong verdict, an error, a page that breaks, an install that fails.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Please **never paste anything that identifies a NAS**: its name, serial number, addresses, accounts, tokens or raw DSM responses. Describe the model, the DSM version and what you saw instead.
+        A security issue goes through **Report a vulnerability**, never here.
+  - type: input
+    id: version
+    attributes:
+      label: Fulmar version
+      description: Shown at the bottom of the console sidebar, and in the image tag. For example 0.2.5.
+      placeholder: "0.2.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where the engine runs
+      options:
+        - On a Synology NAS (Container Manager)
+        - On another machine with Docker (mini-PC, server)
+        - I am not sure
+    validations:
+      required: true
+  - type: input
+    id: nas
+    attributes:
+      label: NAS model and DSM version
+      description: Of the NAS the problem is about. The model and the version only.
+      placeholder: "DS920+, DSM 7.2.2"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected instead. A verdict that seems wrong? Give its name (for example backup.hyperbackup) and what DSM shows for the same thing.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines (optional)
+      description: From the agent or the console container. Remove names, addresses, accounts and tokens first.
+      render: text
+  - type: checkboxes
+    id: scrubbed
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed every NAS name, serial number, address, account and token from this issue.
+          required: true

@@ -3,13 +3,14 @@ l'adresse de son DSM, le sert sous /nas/<id>/, le reprend au démarrage et le re
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from synology_dsm.exceptions import SynologyDSMLoginInvalidException
 
 from nas_agent.app_factory import build_runtime
-from nas_agent.config import AuditThresholds
+from nas_agent.config import AuditThresholds, NotifySettings, NtfySettings
 from nas_agent.dsm.credentials import load_credentials
 from nas_agent.fleet import member_settings
 from nas_agent.setup import MEMBER_SCOPES, Enroller, OtpRequired
@@ -285,6 +286,29 @@ def test_member_settings_keep_the_hub_settings_but_dsm(project, login, tmp_path)
     assert own.console_token_file is None
     assert own.data_dir == hub.data_dir / "nas" / member_id
     assert own.direct_urls == [f"https://agent/nas/{member_id}"]
+
+
+def test_added_nas_read_the_hub_alert_secrets(project, login):
+    # Les alertes se règlent une fois, sur le hub, avec des secrets en chemin relatif
+    # (« secrets/ntfy-token », comme le README) : un NAS ajouté les lit dans le dossier du hub,
+    # pas dans le sien, sinon il ne démarre plus dès que les alertes ont un jeton.
+    (project.data_dir / "secrets").mkdir()
+    (project.data_dir / "secrets" / "ntfy-token").write_text("tk_test\n")
+    hub = replace(
+        project,
+        notify=NotifySettings(
+            ntfy=NtfySettings(
+                url="https://ntfy.sh/fulmar-essai", token_file=Path("secrets/ntfy-token")
+            )
+        ),
+    )
+    with client_of(runtime_of(hub, login)) as c:
+        member_id = add(c, hub).json()["nas"]["id"]
+    own = member_settings(hub, hub.data_dir / "nas" / member_id, member_id)
+    assert own.notify.ntfy.token_file == hub.data_dir / "secrets" / "ntfy-token"
+    with client_of(runtime_of(hub, login)) as c:
+        listed = c.get("/v1/fleet", headers=hub_headers(hub)).json()["nas"]
+        assert [(n["id"], n["running"]) for n in listed] == [(member_id, True)]
 
 
 def test_no_fleet_outside_the_engine_project(settings):

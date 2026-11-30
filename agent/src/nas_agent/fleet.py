@@ -31,7 +31,7 @@ from starlette.types import Receive, Scope, Send
 
 from nas_agent.audit import AuditLog
 from nas_agent.auth import Authenticator, client_ip
-from nas_agent.config import Settings, load_settings
+from nas_agent.config import NotifySettings, Settings, load_settings
 from nas_agent.dsm.credentials import save_credentials
 from nas_agent.engine import OpError
 from nas_agent.enroll import render_config
@@ -77,15 +77,33 @@ class Member:
         return {"id": self.id, "host": self.host, "port": self.port, "added_at": self.added_at}
 
 
+def _hub_notify(hub: Settings) -> NotifySettings:
+    """Les alertes du hub, secrets ancrés dans le dossier du hub : un chemin relatif
+    (« secrets/ntfy-token ») se lit depuis `data_dir`, qui change pour un NAS ajouté."""
+
+    def anchor(path: Path | None) -> Path | None:
+        return path if path is None or path.is_absolute() else hub.data_dir / path
+
+    n = hub.notify
+    ntfy, email, hook = n.ntfy, n.email, n.webhook
+    return NotifySettings(
+        ntfy=replace(ntfy, token_file=anchor(ntfy.token_file)) if ntfy else None,
+        email=replace(email, password_file=anchor(email.password_file)) if email else None,
+        webhook=replace(hook, secret_file=anchor(hook.secret_file)) if hook else None,
+    )
+
+
 def member_settings(hub: Settings, directory: Path, member_id: str) -> Settings:
     """Les réglages du hub, sauf DSM (propre au NAS) et le dossier ; pas de jeton de projet,
-    pas de parc : ceux-là restent au NAS du hub."""
+    pas de parc : ceux-là restent au NAS du hub. Les alertes sont celles du hub, avec ses
+    secrets."""
     own = load_settings(directory / "config.toml", {})
     return replace(
         hub,
         dsm=own.dsm,
         data_dir=directory,
         console_token_file=None,
+        notify=_hub_notify(hub),
         relay=replace(
             hub.relay,
             direct_urls=[f"{u.rstrip('/')}/{FLEET_DIR}/{member_id}" for u in hub.direct_urls],
