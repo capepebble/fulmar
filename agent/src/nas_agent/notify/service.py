@@ -3,6 +3,11 @@
 Mémoire propre (`notify` dans agent.db) : ne dépend pas de l'inscription au relais. Un message
 par tour et par canal ; ce qui ne part pas attend dans la file du canal (QUEUE_MAX), dans
 l'ordre, et repart au tour suivant ; au-delà de MAX_AGE, abandonné et noté.
+
+Le relais lui-même est surveillé (revue « avant de continuer » du 2026-11-29) : quand le NAS
+est inscrit et que le relais ne répond plus, ou refuse ses dépôts, depuis RELAY_DOWN_AFTER, les
+canaux du moteur le disent une fois, puis une fois quand il répond de nouveau. Les téléphones
+ne recevant plus rien par le relais, ces canaux sont alors les seuls à prévenir.
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ from typing import Any, Protocol
 
 from nas_agent.audit import AuditLog, Channel
 from nas_agent.config import ConfigError, Settings
-from nas_agent.i18n import Lang
+from nas_agent.i18n import Lang, say
 from nas_agent.notify import channels as ch
 from nas_agent.notify.messages import Message, compose, trial_message
 from nas_agent.relay import alerts as alert_rules
@@ -32,6 +37,10 @@ MEMORY_KEY = "notify"
 QUEUE_KEY = "notify_queue"
 # Dernier nom connu du NAS : DSM muet, l'état n'en a plus, l'alerte le garde.
 NAME_KEY = "notify_nas_name"
+# Le relais : depuis quand il échoue, et si on l'a dit. Les clés `last_error` et
+# `last_deposit_at` sont celles qu'écrit le module relay (même base).
+RELAY_KEY = "notify_relay"
+RELAY_DOWN_AFTER = timedelta(minutes=30)
 
 
 class Sender(Protocol):
@@ -88,6 +97,7 @@ class NotifyService:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         lang: Lang = "en",
+        relay_joined: Callable[[], bool] | None = None,
     ):
         self.store = store
         self._audit = audit
@@ -95,6 +105,7 @@ class NotifyService:
         self.lang = lang
         self.channels = channels
         self._clock = clock
+        self._relay_joined = relay_joined
 
     # Boucle -----------------------------------------------------------------------------------
 
@@ -112,6 +123,7 @@ class NotifyService:
         memory = alert_rules.Memory.load(self.store.get(MEMORY_KEY))
         events = alert_rules.detect(built, memory, now, self.lang)
         self.store.set(MEMORY_KEY, memory.dump())
+        events += self._relay_events(now)
         name = built.content.get("nas", {}).get("name")
         if name:
             if self.store.get(NAME_KEY) != name:
@@ -126,6 +138,91 @@ class NotifyService:
                 queue.append(message.dump())
                 del queue[:-QUEUE_MAX]
         await self._flush(queues, now)
+
+    def _relay_events(self, now: datetime) -> list[dict[str, Any]]:
+        """L'événement du relais à ce tour : en panne depuis RELAY_DOWN_AFTER, ou de retour."""
+        if self._relay_joined is None or not self._relay_joined():
+            if self.store.get(RELAY_KEY) is not None:
+                self.store.set(RELAY_KEY, None)
+            return []
+        error = self.store.get("last_error")
+        memory = self.store.get(RELAY_KEY) or {}
+        lang = self.lang
+        if not error:
+            if memory:
+                self.store.set(RELAY_KEY, None)
+            if not memory.get("down"):
+                return []
+            title = say(lang, fr="Le relais répond de nouveau", en="The relay is answering again")
+            return [self._relay_event(title, "warning", "ok", "recovered")]
+        # Une erreur de l'agent lui-même ne dit rien du relais : rien ne change.
+        if error.get("code") == "internal":
+            return []
+        since = memory.get("since") or now.isoformat()
+        if memory.get("down") or now - datetime.fromisoformat(since) < RELAY_DOWN_AFTER:
+            if not memory:
+                self.store.set(RELAY_KEY, {"since": since, "down": False})
+            return []
+        self.store.set(RELAY_KEY, {"since": since, "down": True})
+        status = int(error.get("status") or 0)
+        code = str(error.get("code") or "?")[:40]
+        minutes = int(RELAY_DOWN_AFTER.total_seconds() // 60)
+        if status == 0 or status >= 500:
+            title = say(
+                lang,
+                fr=f"Le relais ne répond plus depuis {minutes} minutes",
+                en=f"The relay has not answered for {minutes} minutes",
+            )
+        else:
+            title = say(
+                lang,
+                fr=f"Le relais refuse les dépôts de ce NAS depuis {minutes} minutes",
+                en=f"The relay has refused this NAS’s deposits for {minutes} minutes",
+            )
+        last = self.store.get("last_deposit_at")
+        when = (
+            datetime.fromisoformat(last).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+            if last
+            else say(lang, fr="aucun", en="none")
+        )
+        reason = code if status == 0 else f"{code} ({status})"
+        observed = say(
+            lang,
+            fr=f"Dernier dépôt réussi : {when}. Erreur : {reason}.",
+            en=f"Last successful deposit: {when}. Error: {reason}.",
+        )
+        advice = say(
+            lang,
+            fr="Les téléphones ne reçoivent plus les alertes de ce NAS par le relais ; ce canal-ci"
+            " continue. Vérifiez la connexion Internet du NAS ; si elle fonctionne, la panne est"
+            " chez le relais et se résout sans vous.",
+            en="Phones no longer get this NAS’s alerts through the relay; this channel still does."
+            " Check the NAS’s Internet connection; if it works, the outage is at the relay and"
+            " clears without you.",
+        )
+        return [self._relay_event(title, "ok", "warning", "warning", observed, advice)]
+
+    @staticmethod
+    def _relay_event(
+        title: str,
+        frm: str,
+        to: str,
+        level: str,
+        observed: str | None = None,
+        advice: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "key": "relay",
+            "kind": "relay",
+            "id": "relay",
+            "title": title,
+            "from": frm,
+            "to": to,
+            "level": level,
+            "ring": True,
+            "observed": observed,
+            "advice": advice,
+        }
 
     def _queues(self) -> dict[str, list[dict[str, Any]]]:
         raw = self.store.get(QUEUE_KEY) or {}

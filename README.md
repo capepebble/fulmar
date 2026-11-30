@@ -1,6 +1,6 @@
 # Fulmar
 
-Monitoring for Synology NAS that stays on your NAS. Free, open source, no account, no cloud.
+Monitoring for all your Synology NAS. **Free, with no limit on NAS, open source (AGPL-3.0).** It runs at your place, on one of your NAS or any machine with Docker: no account, no cloud.
 
 Fulmar reads your NAS around the clock and tells you plainly what is fine, what is not, and what to do about it. One NAS or a whole fleet, yours or your clients'.
 
@@ -11,11 +11,11 @@ Fulmar reads your NAS around the clock and tells you plainly what is fine, what 
 - **Backups**: Hyper Backup and Active Backup for Business tasks, failures, staleness, the 3-2-1 rule.
 - **Disks and storage**: failing or worn disks, pool health and redundancy, scrubbing, snapshots, when each volume will be full.
 - **Security**: Synology security advisories that affect your DSM and packages, the end of life of your model, SSH and Telnet left open, firewall, HTTPS, two-factor for administrators, certificates, failed logins and unusual file activity.
-- **Vitals**: CPU, memory, temperatures, with their history kept on the NAS.
+- **Vitals**: CPU, memory, temperatures, with their history kept by the engine, at your place.
 
 ## What it does
 
-- **A console for the whole fleet**: one page for every NAS, then each NAS in detail. The NAS where Fulmar is installed follows your other NAS too, with nothing to install on them.
+- **A console for the whole fleet**: one page for every NAS, then each NAS in detail. The engine, installed on one of your NAS or on another machine that runs Docker, follows all your NAS, with nothing to install on them.
 - **Groups**: sort your NAS by client, site or anything else.
 - **Updates**: packages and DSM, one NAS after another, with protections for what must never be updated.
 - **Closes SSH or Telnet left open**, after the delay you choose.
@@ -32,7 +32,7 @@ Fulmar reads your NAS around the clock and tells you plainly what is fine, what 
 
 ## Install
 
-You need DSM 7.2 or later and the Container Manager package.
+You need DSM 7.2 or later and the Container Manager package, or, to run the engine elsewhere, any machine with Docker Compose (amd64 or arm64): [`deploy/INSTALL.md`](deploy/INSTALL.md), "On another machine".
 
 1. **A DSM account for Fulmar**, named `fulmar`, in the administrators group. Fulmar uses it to read the NAS and nothing else.
 2. **A Container Manager project**: Project, Create, paste [`deploy/compose.yaml`](deploy/compose.yaml). Or, from a clone: `docker compose -f deploy/compose.yaml up -d`.
@@ -42,7 +42,7 @@ The step-by-step guide, with HTTPS, settings and day-to-day tasks, is in [`deplo
 
 ## On your phone
 
-The Fulmar app for iPhone and Android is coming soon: alerts from anywhere without a VPN, the state of each NAS, and an alert when a NAS goes silent, end-to-end encrypted. Follow [fulmar.watch](https://fulmar.watch) to know when it lands.
+The Fulmar app for iPhone and Android is coming soon: alerts from anywhere without a VPN, the state of each NAS, and an alert when a NAS goes silent, end-to-end encrypted. Follow [fulmar.watch](https://fulmar.watch/?source=readme) to know when it lands.
 
 ## Remove Fulmar
 

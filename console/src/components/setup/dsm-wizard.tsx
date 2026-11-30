@@ -186,8 +186,8 @@ export function DsmWizard({
                     "Son adresse IP ou son nom. Si son pare-feu est actif, il doit laisser ce hub joindre le port HTTPS de DSM.",
                   )
                 : t(
-                    "Already filled in: this is this NAS, seen from the project.",
-                    "Déjà remplie : c'est ce NAS, vu du projet.",
+                    "Already filled in: this NAS, seen from the project. Engine on another machine? Enter the NAS's address on your network.",
+                    "Déjà remplie : c'est ce NAS, vu du projet. Moteur sur une autre machine ? Entrez l'adresse du NAS sur votre réseau.",
                   )
             }
             required

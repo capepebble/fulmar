@@ -1,3 +1,8 @@
+# Chaîne d'approvisionnement : une version publiée depuis moins de sept jours (en minutes) n'est
+# jamais retenue, ni une version moins attestée que les précédentes (publiée sans provenance ni
+# éditeur de confiance quand les précédentes en avaient : le signe d'un compte volé).
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver

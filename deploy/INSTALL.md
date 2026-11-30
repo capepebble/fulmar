@@ -1,8 +1,8 @@
-# Install Fulmar on a Synology NAS
+# Install Fulmar, on a Synology NAS or elsewhere
 
 The engine is the agent (it reads the NAS) and the console (it shows what the agent reads), in a single Container Manager project. Nothing is exposed to the Internet: the console is read on your local network, or through the remote access you already have.
 
-You need DSM 7.2 or later and the Container Manager package.
+You need DSM 7.2 or later and the Container Manager package on the NAS that runs the engine. The engine can also run on another machine that runs Docker: see "On another machine", after section 2.
 
 ## 1. The agent's account in DSM
 
@@ -23,6 +23,17 @@ The images are pulled from `ghcr.io/capepebble` (amd64 and arm64). To build them
 
 If DSM's firewall is on: open port 3410 to your local network, and DSM's HTTPS port (5001) to the project's subnet (`172.29.54.0/24` by default), through which the agent reaches DSM.
 
+## On another machine
+
+The engine does not have to run on a NAS: a machine on your network that runs Docker and Docker Compose works too (a mini PC, a server…), amd64 or arm64, both images being published. It then follows your NAS as a hub NAS would, with nothing to install on them, even those without Container Manager.
+
+1. On each NAS to follow, create the agent's account as in section 1.
+2. On the machine, from a clone of the repository (or with the `compose.yaml` file alone): `docker compose -f deploy/compose.yaml up -d`.
+3. If DSM's firewall is on, let the machine's address reach DSM's HTTPS port (5001); if the machine has its own firewall, open port 3410 there to the local network.
+4. Open `https://<machine address>:3410` and follow section 3. At the **DSM** step, the address offered is the machine's as seen from the project, not a NAS: replace it with the address of the first NAS on your network. The others are added with **Add a NAS** (section "Several NAS").
+
+What changes: the machine keeps the password of each NAS's agent account, so protect it like them; in DSM, the `fulmar` connection comes from its address; DSM's reverse proxy (section HTTPS) does not apply, the console keeps its own certificate. To remove it: `docker compose -f deploy/compose.yaml down` (with `-v` to erase its volumes too), then the `fulmar` account on each NAS.
+
 ## 3. First launch
 
 Open `https://<NAS address>:3410` (an `http://` address redirects there).
@@ -30,7 +41,7 @@ Open `https://<NAS address>:3410` (an `http://` address redirects there).
 0. **The browser's warning**: the console is read over HTTPS only, with a certificate it created itself on first launch, as DSM does on its port 5001. Your browser does not know it and warns ("Your connection is not private"): compare the SHA-256 fingerprint it shows with the one in the console's log ("Console certificate SHA-256"), then proceed to the site. Firefox and Safari remember your choice; Chrome may ask again after a few days.
 1. **The installation code** is in the console's log (Container Manager, Project, `nas-agent`, Log; or `docker compose logs console`). It proves you administer the NAS: without it, any device on the network could claim the console before you.
 2. **The console's password**, 12 characters or more.
-3. **DSM**: the address is already filled in (this NAS, as seen from the project). The console shows the fingerprint of DSM's certificate; the agent will talk to that certificate only. Then the account from step 1, its password, and the two-factor code if DSM asks for one.
+3. **DSM**: the address is already filled in (this NAS, as seen from the project; on another machine, replace it with the NAS's address). The console shows the fingerprint of DSM's certificate; the agent will talk to that certificate only. Then the account from step 1, its password, and the two-factor code if DSM asks for one.
 
 The fleet opens on your NAS.
 
@@ -65,7 +76,7 @@ Both containers restart on their own after a NAS reboot or a DSM update (`restar
 
 ## Several NAS
 
-The NAS where the engine is installed acts as a hub: it also follows your other NAS, with nothing to install on them, even those without Container Manager.
+The engine acts as a hub, whether it is installed on a NAS or on another machine: it also follows your other NAS, with nothing to install on them, even those without Container Manager.
 
 1. On each other NAS, create the agent's account as in section 1.
 2. If its firewall is on, let the hub's address reach its DSM HTTPS port (5001).
@@ -79,13 +90,13 @@ Good to know: the hub keeps the password of each NAS's agent account, in a priva
 
 From DSM, without the console:
 
-- **See it connected**: Resource Monitor > Connections shows the `fulmar` account and the address it reads from (the NAS itself for the engine, the hub for an added NAS); Log Center keeps its connections.
+- **See it connected**: Resource Monitor > Connections shows the `fulmar` account and the address it reads from (the NAS itself when the engine runs on it, otherwise the hub: another NAS or the engine's machine); Log Center keeps its connections.
 - **Cut it off at once**: Control Panel > User & Group, delete the `fulmar` account (or change its password). The trusted device of its two-factor authentication, if any, goes with it.
 - **Remove it**: Container Manager > Project, stop then delete the `nas-agent` project (then its volumes, unless you plan to reinstall).
 
 From the console, **Access** tab:
 
-- **Detach this NAS** (the NAS that runs the engine): the agent revokes its tokens except the console's, cancels scheduled updates, erases the account's password, then waits for a new installation. Refused while NAS are added to the hub or an update is running. Nothing changes in DSM: then delete the account and the project as above.
+- **Detach this NAS** (the first NAS, the one from the installation, whether it runs the engine or not): the agent revokes its tokens except the console's, cancels scheduled updates, erases the account's password, then waits for a new installation. Refused while NAS are added to the hub or an update is running. Nothing changes in DSM: then delete the account and the project as above.
 - **Remove from the fleet** (a NAS added to the hub): the hub erases everything about it; then delete the `fulmar` account on that NAS.
 
 ## Remote access and AI assistants

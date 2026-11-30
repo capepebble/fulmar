@@ -227,6 +227,8 @@ def build_runtime(
             state.get,
             build_channels(settings),
             lang=settings.language,  # type: ignore[arg-type]
+            # Le relais surveillé par les canaux du moteur, quand le NAS y est inscrit.
+            relay_joined=relay.joined if relay is not None else None,
         )
 
     # Le parc du hub (conception 2026-11-26) : dans le projet du moteur seulement. Un NAS ajouté

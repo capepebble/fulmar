@@ -562,3 +562,120 @@ async def test_the_nas_name_is_kept_when_dsm_goes_silent(parts):
     await svc.tick()
     (message,) = ntfy.sent
     assert message.nas == "Atelier"
+
+
+# Le relais qui ne répond plus (revue « avant de continuer » du 2026-11-29) -----------------------
+
+
+def relay_service(parts, joined=True):
+    conn, audit, now = parts
+    store = RelayStore(conn)
+    store.set("last_deposit_at", T0.isoformat())
+    ntfy = Recorder("ntfy")
+    svc = NotifyService(
+        store,
+        audit,
+        Source(built({"a": "ok"})),
+        [ntfy],
+        clock=lambda: now["t"],
+        lang="fr",
+        relay_joined=lambda: joined,
+    )
+    return svc, store, ntfy, now
+
+
+def fail(store, status=0, code="unreachable"):
+    store.set("last_error", {"code": code, "status": status, "at": T0.isoformat()})
+
+
+async def test_a_relay_silent_for_30_minutes_rings_once_then_says_it_is_back(parts):
+    svc, store, ntfy, now = relay_service(parts)
+    await svc.tick()
+    fail(store)
+    now["t"] = T0 + timedelta(minutes=1)
+    await svc.tick()
+    now["t"] = T0 + timedelta(minutes=30)
+    await svc.tick()
+    assert ntfy.sent == []
+    now["t"] = T0 + timedelta(minutes=31)
+    await svc.tick()
+    (down,) = ntfy.sent
+    assert down.summary == "Le relais ne répond plus depuis 30 minutes"
+    assert down.level == "warning"
+    assert "Dernier dépôt réussi : 2026-11-24 08:00 UTC" in down.body
+    assert "Vérifiez la connexion Internet du NAS" in down.body
+    assert down.payload["events"][0]["kind"] == "relay"
+    now["t"] = T0 + timedelta(minutes=50)
+    await svc.tick()
+    assert len(ntfy.sent) == 1
+    store.set("last_error", None)
+    now["t"] = T0 + timedelta(minutes=51)
+    await svc.tick()
+    back = ntfy.sent[1]
+    assert back.summary == "Le relais répond de nouveau"
+    assert back.level == "recovered"
+    now["t"] = T0 + timedelta(minutes=52)
+    await svc.tick()
+    assert len(ntfy.sent) == 2
+
+
+async def test_a_refusing_relay_is_named_as_refusing(parts):
+    svc, store, ntfy, now = relay_service(parts)
+    await svc.tick()
+    fail(store, 429, "rate_limited")
+    await svc.tick()
+    now["t"] = T0 + timedelta(minutes=31)
+    await svc.tick()
+    (m,) = ntfy.sent
+    assert m.summary == "Le relais refuse les dépôts de ce NAS depuis 30 minutes"
+    assert "rate_limited (429)" in m.body
+
+
+async def test_a_short_outage_says_nothing_and_the_next_one_counts_from_its_own_start(parts):
+    svc, store, ntfy, now = relay_service(parts)
+    fail(store)
+    await svc.tick()
+    now["t"] = T0 + timedelta(minutes=20)
+    store.set("last_error", None)
+    await svc.tick()
+    now["t"] = T0 + timedelta(minutes=25)
+    fail(store)
+    await svc.tick()
+    now["t"] = T0 + timedelta(minutes=50)
+    await svc.tick()
+    assert ntfy.sent == []
+    now["t"] = T0 + timedelta(minutes=56)
+    await svc.tick()
+    assert len(ntfy.sent) == 1
+
+
+async def test_no_relay_alert_when_the_nas_is_not_joined_or_the_fault_is_the_agent_s(parts):
+    svc, store, ntfy, now = relay_service(parts, joined=False)
+    fail(store)
+    await svc.tick()
+    now["t"] = T0 + timedelta(hours=2)
+    await svc.tick()
+    assert ntfy.sent == []
+    # Une erreur de l'agent lui-même (« internal ») ne dit rien du relais.
+    svc, store, ntfy, now = relay_service(parts)
+    fail(store, 0, "internal")
+    await svc.tick()
+    now["t"] = T0 + timedelta(hours=4)
+    await svc.tick()
+    assert ntfy.sent == []
+
+
+async def test_the_relay_alert_in_english(parts):
+    conn, audit, now = parts
+    store = RelayStore(conn)
+    ntfy = Recorder("ntfy")
+    svc = NotifyService(
+        store, audit, Source(built({})), [ntfy], clock=lambda: now["t"], relay_joined=lambda: True
+    )
+    fail(store)
+    await svc.tick()
+    now["t"] = T0 + timedelta(minutes=31)
+    await svc.tick()
+    (m,) = ntfy.sent
+    assert m.summary == "The relay has not answered for 30 minutes"
+    assert "Last successful deposit: none" in m.body

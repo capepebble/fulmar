@@ -1,7 +1,21 @@
-# Actions are pinned to a commit (supply chain): Dependabot proposes the new pins.
+# Supply chain: GitHub Actions are pinned to a commit and base images to a digest; Dependabot
+# proposes the new pins, never before a release is seven days old (time for a hijacked release to
+# be spotted and pulled). Package dependencies are locked with hashes in uv.lock and
+# pnpm-lock.yaml and get the same seven-day delay from uv and pnpm themselves.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    directories:
+      - /agent/deploy
+      - /console/deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
