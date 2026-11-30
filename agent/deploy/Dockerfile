@@ -1,8 +1,8 @@
 # Image de l'agent : construite depuis agent/ (docker build -f deploy/Dockerfile .)
 # Images de base épinglées à leur empreinte (chaîne d'approvisionnement) : une étiquette se
 # déplace, une empreinte non ; Dependabot propose les nouvelles empreintes, après sept jours.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
-COPY --from=ghcr.io/astral-sh/uv:0.11.3@sha256:90bbb3c16635e9627f49eec6539f956d70746c409209041800a0280b93152823 /uv /bin/uv
+FROM python:3.15.1-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51 AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 # WITH_RELAY=0 : sans PyNaCl, donc sans le relais des téléphones (moteur publié avant le
@@ -16,7 +16,7 @@ COPY src ./src
 RUN groups=$([ "$WITH_RELAY" = 1 ] || ! grep -q '^relay = \[' pyproject.toml || echo "--no-group relay") \
     && uv sync --frozen --no-dev $groups --no-editable
 
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15.1-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51
 # /shared : le jeton de la console dans le projet du moteur ; un volume nommé y prend ce
 # propriétaire à sa création.
 RUN useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin agent \

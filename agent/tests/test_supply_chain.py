@@ -26,10 +26,20 @@ def _windows_only(lock: dict) -> set[str]:
     }
 
 
+def _image_python() -> str:
+    """La version de CPython de l'image (`FROM python:3.15.1-slim@…`), en étiquette de roue (cp315)."""
+    dockerfile = (ROOT / "deploy" / "Dockerfile").read_text()
+    versions = set(re.findall(r"^FROM python:(\d+)\.(\d+)[.\w-]*@sha256:", dockerfile, re.M))
+    assert len(versions) == 1, "les deux étapes de l'image sur la même version de Python"
+    major, minor = versions.pop()
+    return f"cp{major}{minor}"
+
+
 def test_every_dependency_installs_from_a_wheel_on_both_nas_architectures():
     # Une roue s'installe sans exécuter de code ; une source (sdist) se construit, donc exécute
-    # le code de son auteur. Chaque paquet doit avoir une roue pure, ou une roue CPython 3.13
-    # pour x86_64 et pour ARM64, les deux architectures des images.
+    # le code de son auteur. Chaque paquet doit avoir une roue pure, ou une roue pour le CPython
+    # de l'image, pour x86_64 et pour ARM64, les deux architectures des images.
+    cp = _image_python()
     lock = _lock()
     skip = _windows_only(lock)
     missing = []
@@ -41,7 +51,7 @@ def test_every_dependency_installs_from_a_wheel_on_both_nas_architectures():
 
         def built(arch: str, wheels: list[str] = wheels) -> bool:
             return any(
-                re.search(r"-(cp313|cp3\d+-abi3|py3)-.*manylinux.*" + arch, w) for w in wheels
+                re.search(rf"-({cp}|cp3\d+-abi3|py3)-.*manylinux.*" + arch, w) for w in wheels
             )
 
         if not (pure or (built("x86_64") and built("aarch64"))):

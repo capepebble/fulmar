@@ -49,7 +49,8 @@ describe("phrase du parc", () => {
         states.map((s, i) => nasIn(s, i)),
         "fr",
       ),
-    ).toBe(sentence));
+    ).toBe(sentence),
+  );
 });
 
 describe("chiffres du parc", () => {

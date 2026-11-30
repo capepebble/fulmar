@@ -386,7 +386,7 @@ function Journal({
       ) : (
         view.journal.map((line, i) => (
           <div
-            // Deux lignes peuvent tomber à la même seconde : l'ordre du journal départage.
+            // biome-ignore lint/suspicious/noArrayIndexKey: deux lignes peuvent tomber à la même seconde ; l'ordre du journal, jamais réordonné, départage.
             key={`${line.ts}-${i}`}
             className="row justify-between py-2.5"
           >

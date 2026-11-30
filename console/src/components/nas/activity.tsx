@@ -47,7 +47,11 @@ export function ConnectedCard({ connected }: { connected: Connection[] }) {
         }
       />
       {connected.map((c, i) => (
-        <div key={`${c.who}-${c.protocol}-${i}`} className="row flex-wrap">
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: un même compte peut ouvrir deux connexions du même protocole ; la liste n'est jamais réordonnée.
+          key={`${c.who}-${c.protocol}-${i}`}
+          className="row flex-wrap"
+        >
           <span className="font-semibold">{c.who}</span>
           {c.isAgent ? <span className="tag">agent</span> : null}
           <span className="text-fg-2">
@@ -141,7 +145,7 @@ export function ActivityJournal({
               {groupRepeats(visible.filter((e) => e.day === day)).map(
                 (e, i) => (
                   <li
-                    // DSM note parfois la même ligne plusieurs fois dans la même minute.
+                    // biome-ignore lint/suspicious/noArrayIndexKey: DSM note parfois la même ligne plusieurs fois dans la même minute ; la liste n'est jamais réordonnée.
                     key={`${i}-${e.time}-${e.who}-${e.text}`}
                     className="flex items-start gap-3.5 border-border border-t px-[18px] py-2.5 text-[13.5px]"
                   >

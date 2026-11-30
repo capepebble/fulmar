@@ -1,6 +1,6 @@
 [project]
 name = "nas-agent"
-version = "0.2.3"
+version = "0.2.4"
 description = "Agent installé sur un NAS Synology : API REST et serveur MCP en lecture, jetons à droits limités, journal chaîné."
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
