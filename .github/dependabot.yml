@@ -19,3 +19,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # Un saut de version majeure (Node, Python) se fait à la main, avec un essai de bout en
+    # bout : Node 26 ne livre plus corepack, et l'intégration continue ne construit pas les images.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

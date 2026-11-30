@@ -6,7 +6,7 @@ import {
   writeWords,
 } from "@/lib/agents/report";
 import { number } from "@/lib/format";
-import { PRODUCT_NAME } from "@/lib/product";
+import { MADE_WITH_URL, PRODUCT_NAME } from "@/lib/product";
 
 // Le bilan du mois, en feuilles A4 (conception 2026-11-26-bilan-du-mois, section 3) : une page
 // de garde quand il porte sur plusieurs NAS, puis une feuille par NAS. Toujours sur papier
@@ -291,7 +291,14 @@ function NasSheet({
         </>
       )}
       <footer className="mt-8 text-[11px] text-[#86868b]">
-        {PRODUCT_NAME} · {t("times in", "heures en")} {tz}
+        {t("Made with", "Fait avec")} {PRODUCT_NAME} ·{" "}
+        <a
+          href={MADE_WITH_URL}
+          className="text-inherit underline underline-offset-2"
+        >
+          fulmar.watch
+        </a>{" "}
+        · {t("times in", "heures en")} {tz}
       </footer>
     </section>
   );

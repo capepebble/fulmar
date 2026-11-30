@@ -3,6 +3,10 @@
 # Construction Next.js autonome, sans les dépendances de développement dans l'image finale.
 # Images de base épinglées à leur empreinte (chaîne d'approvisionnement) : une étiquette se
 # déplace, une empreinte non ; Dependabot propose les nouvelles empreintes, après sept jours.
+# Construction en Node 24 (maintenu jusqu'en avril 2028) : Node 25 et suivants ne livrent plus
+# corepack, qui installe ici pnpm vérifié par l'empreinte de `packageManager`. L'image qui
+# tourne passe en Node 26, LTS depuis octobre 2026 (2026-11-30) : le code construit est du
+# JavaScript, et sharp passe par N-API, stable d'une version de Node à l'autre.
 FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS build
 RUN corepack enable
 WORKDIR /app
@@ -12,7 +16,7 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
-FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 RUN addgroup -S -g 10001 console \
     && adduser -S -D -u 10001 -G console -H -h /nonexistent console \
     && mkdir -p /data /shared && chown 10001:10001 /data /shared
