@@ -7,7 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { selfSignedCertificate, VALIDITY_DAYS } from "./cert.mjs";
-import { createFront, loadCertificate } from "./front.mjs";
+import {
+  createDepositFront,
+  createFront,
+  loadCertificate,
+  loadDepositCertificate,
+} from "./front.mjs";
 
 describe("selfSignedCertificate", () => {
   it("makes a certificate Node can parse, signed by its own key", () => {
@@ -73,6 +78,39 @@ describe("loadCertificate", () => {
     const renewed = loadCertificate(d, { now: late });
     expect(renewed.created).toBe(true);
     expect(renewed.fingerprint).not.toBe(first.fingerprint);
+  });
+
+  it("is made for the names it is given, plus localhost, so a tool can check it", () => {
+    const d = dir();
+    const made = loadCertificate(d, { names: ["nas.local", "192.168.1.10"] });
+    const x = new X509Certificate(made.cert);
+    expect(x.checkHost("nas.local")).toBe("nas.local");
+    expect(x.checkIP("192.168.1.10")).toBe("192.168.1.10");
+    expect(x.checkHost("localhost")).toBe("localhost");
+    expect(x.checkHost("evil.example")).toBeUndefined();
+  });
+
+  it("is made again when the names change, and kept when they do not", () => {
+    const d = dir();
+    const first = loadCertificate(d);
+    const named = loadCertificate(d, { names: ["nas.local", "192.168.1.10"] });
+    expect(named.created).toBe(true);
+    expect(named.fingerprint).not.toBe(first.fingerprint);
+    const same = loadCertificate(d, { names: ["192.168.1.10", "NAS.local"] });
+    expect(same.created).toBe(false);
+    // Sans noms demandés, le certificat en place reste, ses noms avec lui.
+    expect(loadCertificate(d).created).toBe(false);
+  });
+
+  it("ignores a name that is neither a host name nor an IPv4 address", () => {
+    const d = dir();
+    const made = loadCertificate(d, {
+      names: ["nas.local", "bad name", "fd00::1"],
+    });
+    const san = new X509Certificate(made.cert).subjectAltName ?? "";
+    expect(san).toContain("DNS:nas.local");
+    expect(san).not.toContain("bad");
+    expect(san).not.toContain("fd00");
   });
 
   it("replaces an unreadable certificate", () => {
@@ -234,11 +272,292 @@ describe("createFront", () => {
     expect(res.headers.location).toBeUndefined();
   });
 
+  // L'API et le MCP du hub, joints depuis un poste (bloc 1 du 2026-12-08) : le frontal relaie
+  // `/api/…` à l'agent, jeton exigé, adresse réelle de l'appelant ajoutée.
+  async function frontWithApi(nextPort, apiPort) {
+    const tls = selfSignedCertificate();
+    trusted = tls.cert;
+    const port = await listen(
+      createFront({
+        key: tls.key,
+        cert: tls.cert,
+        upstreamPort: nextPort,
+        api: { host: "127.0.0.1", port: apiPort, name: "agent" },
+      }),
+    );
+    return { port };
+  }
+
+  /** Un faux agent : dit ce qu'il a reçu, et qu'il l'a reçu. */
+  async function fakeAgent(seen) {
+    return listen(
+      http.createServer((req, res) => {
+        seen.push(req.url);
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            agent: true,
+            url: req.url,
+            host: req.headers.host,
+            auth: req.headers.authorization,
+            forwardedFor: req.headers["x-forwarded-for"],
+            cookie: req.headers.cookie ?? null,
+          }),
+        );
+      }),
+    );
+  }
+
+  it("relays /api/ to the agent, path stripped, host fixed, real peer added", async () => {
+    const seen = [];
+    const { port } = await frontWithApi(
+      await upstream(),
+      await fakeAgent(seen),
+    );
+    const res = await request(https, {
+      port,
+      path: "/api/nas/3f9a2c10/v1/system/info?x=1",
+      servername: "localhost",
+      headers: {
+        host: "nas.local:3410",
+        authorization: "Bearer nag_abcd1234_secret",
+        "x-forwarded-for": "203.0.113.9",
+        // Le témoin de session de la console ne part jamais au hub.
+        cookie: "nas_console_session=secret",
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.text)).toEqual({
+      agent: true,
+      url: "/nas/3f9a2c10/v1/system/info?x=1",
+      host: "agent",
+      auth: "Bearer nag_abcd1234_secret",
+      forwardedFor: "203.0.113.9, 127.0.0.1",
+      cookie: null,
+    });
+  });
+
+  it("refuses /api/ without a token, and never reaches the agent", async () => {
+    const seen = [];
+    const { port } = await frontWithApi(
+      await upstream(),
+      await fakeAgent(seen),
+    );
+    for (const headers of [{}, { authorization: "Basic eDp5" }]) {
+      const res = await request(https, {
+        port,
+        path: "/api/v1/fleet",
+        headers,
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers["www-authenticate"]).toBe("Bearer");
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it("leaves every other path to Next.js", async () => {
+    const seen = [];
+    const { port } = await frontWithApi(
+      await upstream(),
+      await fakeAgent(seen),
+    );
+    for (const path of ["/apix/v1/fleet", "/fleet", "/api"]) {
+      const res = await request(https, {
+        port,
+        path,
+        headers: { authorization: "Bearer nag_x" },
+      });
+      expect(JSON.parse(res.text).agent).toBeUndefined();
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it("without an agent, /api/ is Next.js's like any other path", async () => {
+    const { port } = await front(await upstream());
+    const res = await request(https, {
+      port,
+      path: "/api/v1/fleet",
+      headers: { authorization: "Bearer nag_x" },
+    });
+    expect(JSON.parse(res.text).url).toBe("/api/v1/fleet");
+  });
+
   it("says the console is starting when Next.js does not answer yet", async () => {
     const closed = await listen(net.createServer());
     servers.pop().close();
     const { port } = await front(closed);
     const res = await request(https, { port });
     expect(res.status).toBe(502);
+  });
+});
+
+// Plan 2026-12-08-bloc-1, tâche 5 : la porte TLS de l'adresse de dépôt des releveurs.
+describe("loadDepositCertificate", () => {
+  const dir = () => mkdtempSync(join(tmpdir(), "depot-"));
+
+  it("makes a ten-year certificate once, and publishes its public half only", () => {
+    const d = dir();
+    const publish = join(dir(), "deposit-cert.pem");
+    const now = new Date("2026-12-08T10:00:00Z");
+    const first = loadDepositCertificate(join(d, "deposit"), { now, publish });
+    const x = new X509Certificate(first.cert);
+    expect(x.subject).toBe("CN=Fulmar deposit");
+    const days =
+      (new Date(x.validTo).getTime() - new Date(x.validFrom).getTime()) /
+      86_400_000;
+    expect(days).toBeGreaterThan(3650);
+    expect(statSync(join(d, "deposit", "deposit-key.pem")).mode & 0o777).toBe(
+      0o600,
+    );
+    expect(readFileSync(publish, "utf8")).toBe(first.cert);
+    expect(readFileSync(publish, "utf8")).not.toContain("PRIVATE KEY");
+    // Gardé : l'empreinte épinglée dans chaque texte collé ne change pas d'un démarrage à l'autre.
+    const later = new Date("2031-06-01T00:00:00Z");
+    const again = loadDepositCertificate(join(d, "deposit"), {
+      now: later,
+      publish,
+    });
+    expect(again.fingerprint).toBe(first.fingerprint);
+    expect(again.created).toBe(false);
+  });
+});
+
+describe("createDepositFront", () => {
+  const servers = [];
+  afterEach(async () => {
+    await Promise.all(
+      servers.splice(0).map((s) => new Promise((r) => s.close(() => r()))),
+    );
+  });
+
+  async function start() {
+    const seen = [];
+    const upstream = http.createServer((req, res) => {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        seen.push({
+          method: req.method,
+          url: req.url,
+          headers: req.headers,
+          body: Buffer.concat(chunks),
+        });
+        res.writeHead(204);
+        res.end();
+      });
+    });
+    await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+    servers.push(upstream);
+    const tls = selfSignedCertificate({ days: 3650 });
+    const front = createDepositFront({
+      key: tls.key,
+      cert: tls.cert,
+      upstreamPort: upstream.address().port,
+    });
+    await new Promise((r) => front.listen(0, "127.0.0.1", r));
+    servers.push(front);
+    return { seen, port: front.address().port };
+  }
+
+  function post(port, path, body, headers = {}, method = "POST") {
+    return new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path,
+          method,
+          rejectUnauthorized: false,
+          headers: { "content-length": body.length, ...headers },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode));
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+
+  it("relays the two deposits, with their headers, and nothing else", async () => {
+    const { seen, port } = await start();
+    const headers = {
+      authorization: `Fulmar ${"5e".repeat(32)}`,
+      "fulmar-enroll": "t".repeat(43),
+      "content-encoding": "gzip",
+      "content-type": "application/json",
+      cookie: "nas_console_session=volé",
+    };
+    expect(await post(port, "/v1/survey", Buffer.from("abc"), headers)).toBe(
+      204,
+    );
+    expect(await post(port, "/v1/vitals", Buffer.from("de"), headers)).toBe(
+      204,
+    );
+    expect(seen.map((s) => [s.method, s.url, s.body.toString()])).toEqual([
+      ["POST", "/v1/survey", "abc"],
+      ["POST", "/v1/vitals", "de"],
+    ]);
+    expect(seen[0].headers.authorization).toBe(headers.authorization);
+    expect(seen[0].headers["fulmar-enroll"]).toBe(headers["fulmar-enroll"]);
+    expect(seen[0].headers["content-encoding"]).toBe("gzip");
+    // Rien de ce qui sert la console ne passe par cette porte.
+    expect(seen[0].headers.cookie).toBeUndefined();
+    for (const [path, method] of [
+      ["/", "GET"],
+      ["/v1/survey", "GET"],
+      ["/v1/fleet", "POST"],
+      ["/nas/0badc0de/v1/system/info", "GET"],
+      ["/v1/survey/../fleet", "POST"],
+      ["/v1/survey?x=1", "POST"],
+    ])
+      expect(await post(port, path, Buffer.from(""), {}, method)).toBe(404);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("refuses a body over a megabyte before relaying anything", async () => {
+    const { seen, port } = await start();
+    const big = Buffer.alloc(1024 * 1024 + 1);
+    expect(await post(port, "/v1/survey", big)).toBe(413);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("wants the length up front: a body without it is refused unread", async () => {
+    const { seen, port } = await start();
+    const code = await new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/v1/survey",
+          method: "POST",
+          rejectUnauthorized: false,
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode));
+        },
+      );
+      req.on("error", reject);
+      req.write("abc");
+      req.end();
+    });
+    expect(code).toBe(411);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("speaks TLS only", async () => {
+    const { seen, port } = await start();
+    const code = await new Promise((resolve) => {
+      const req = http.request(
+        { host: "127.0.0.1", port, path: "/v1/survey", method: "POST" },
+        (res) => resolve(res.statusCode),
+      );
+      req.on("error", () => resolve("closed"));
+      req.end("x");
+    });
+    expect(code === "closed" || code >= 400).toBe(true);
+    expect(seen).toHaveLength(0);
   });
 });

@@ -24,22 +24,17 @@ KNOWN_SCOPES: frozenset[str] = frozenset(
         "audit:read",
         # Contrôles d'audit (audit.checks) : l'état de sécurité du NAS, séparé du journal.
         "audit:checks",
-        "backup:run",
-        # Mettre à jour des paquets (conception 2026-11-26-mises-a-jour-paquets) : la seule
-        # écriture de l'agent sur DSM, à part de toute lecture.
-        "packages:update",
-        # Mettre à jour DSM, qui redémarre le NAS : à part des paquets.
-        "dsm:update",
-        # Fermer SSH ou Telnet resté ouvert, jamais l'ouvrir (conception 2026-11-26-fermer-acces).
-        "access:close",
+        # Plus aucun droit n'écrit dans DSM (bloc 1 du 2026-12-08) : mises à jour et fermeture
+        # des accès sont retirées. Un jeton créé avant garde ses droits disparus, qui n'ouvrent
+        # plus rien.
         # Téléphones : ouvrir un code d'appairage, lister ou retirer les téléphones appairés
         # (jeton de la console ; un téléphone appairé n'a pas de jeton, il signe ses requêtes).
         "devices:pair",
-        # Enrôlement par la console du projet (moteur installable) : relier l'agent à DSM tant
-        # qu'il ne l'est pas, et lire s'il l'est.
+        # L'installateur, la console du projet : lire l'état d'installation, tous les jetons et
+        # tout le journal.
         "agent:setup",
-        # Le parc du hub (conception 2026-11-26) : ajouter un NAS par l'adresse de son DSM, le
-        # retirer ; jeton de la console du projet seulement.
+        # Le parc du hub (conception 2026-11-26) : relier un NAS par le releveur, le retirer ;
+        # jeton de la console du projet seulement.
         "fleet:manage",
     }
 )

@@ -36,7 +36,7 @@ def test_no_known_language_means_the_agent_decides():
 
 def test_language_setting(tmp_path):
     base = tmp_path / "config.toml"
-    base.write_text('[dsm]\nhost = "h"\ntls_mode = "pin"\ntls_fingerprint = "' + "ab" * 32 + '"\n')
+    base.write_text("hub = true\n")
     assert load_settings(base, env={}).language == "en"
     assert load_settings(base, env={"NAS_AGENT_LANGUAGE": "fr"}).language == "fr"
     with pytest.raises(ConfigError):

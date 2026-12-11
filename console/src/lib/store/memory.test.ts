@@ -144,12 +144,13 @@ describe("mémoire de la console", () => {
       .all()
       .map((r) => r.name);
     // « unfollow » ne garde qu'une préférence : quel contrôle on ne suit plus, et où ; les
-    // groupes, que des noms tapés dans la console, jamais un texte venu d'un NAS.
+    // groupes, que des noms tapés dans la console. Un seul texte vient d'un NAS : son nom dans DSM.
     expect(tables).toEqual([
       "agent_read",
       "check_state",
       "folders",
       "nas_folder",
+      "nas_name",
       "unfollow",
     ]);
     const columns = (t: string) =>
@@ -167,6 +168,7 @@ describe("mémoire de la console", () => {
     expect(columns("unfollow")).toEqual(["scope", "check_id"]);
     expect(columns("folders")).toEqual(["id", "name", "kind", "position"]);
     expect(columns("nas_folder")).toEqual(["nas_id", "folder_id"]);
+    expect(columns("nas_name")).toEqual(["nas_id", "name"]);
     db.close();
   });
 });

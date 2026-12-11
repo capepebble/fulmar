@@ -34,7 +34,6 @@ class Account(BaseModel):
     disabled: bool | None
     expires_on: str | None = Field(description="Account expiry date, if it has one.")
     two_factor: bool | None = Field(description="Two-factor authentication enabled.")
-    agent_account: bool = Field(description="DSM account of this agent.")
 
 
 class AccountsSummary(BaseModel):
@@ -42,8 +41,7 @@ class AccountsSummary(BaseModel):
     active: int
     active_admins: int
     admins_without_two_factor: int = Field(
-        description="Active administrators without two-factor authentication, the agent's account "
-        "excluded."
+        description="Active administrators without two-factor authentication."
     )
     builtin_admin_enabled: bool | None = Field(description='Built-in "admin" account active.')
     guest_enabled: bool | None = Field(description='"guest" account active.')
@@ -85,7 +83,6 @@ def _accounts(ctx: OpContext, responses) -> AccountsList:
                 disabled=disabled,
                 expires_on=expires_on,
                 two_factor=as_bool(m.get("2fa_status")),
-                agent_account=name == ctx.service_account,
             )
         )
     active = [a for a in accounts if a.disabled is False]
@@ -100,9 +97,7 @@ def _accounts(ctx: OpContext, responses) -> AccountsList:
             total=len(accounts),
             active=len(active),
             active_admins=sum(a.admin for a in active),
-            admins_without_two_factor=sum(
-                a.admin and not a.agent_account and a.two_factor is not True for a in active
-            ),
+            admins_without_two_factor=sum(a.admin and a.two_factor is not True for a in active),
             builtin_admin_enabled=enabled("admin"),
             guest_enabled=enabled("guest"),
         ),

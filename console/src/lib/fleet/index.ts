@@ -2,8 +2,9 @@ import "server-only";
 
 import { connection } from "next/server";
 import type { Locale } from "@/i18n";
-import { demoEnabled, loadAgents } from "@/lib/agents/config";
-import { loadNas, readName } from "@/lib/agents/read";
+import { demoEnabled, isHub, loadAgents } from "@/lib/agents/config";
+import { knownName } from "@/lib/agents/names";
+import { loadNas } from "@/lib/agents/read";
 import type { AgentConfig } from "@/lib/agents/types";
 import { memory } from "@/lib/store/memory";
 import { composeFleet } from "./compose";
@@ -23,9 +24,9 @@ function demoFleet(agentIds: string[], lang: Locale): Nas[] {
   );
 }
 
-/** Les NAS fictifs : sans agent, ou à côté des vrais avec NAS_CONSOLE_DEMO=1. */
+/** Les NAS fictifs : sans agent ni hub, ou à côté des vrais avec NAS_CONSOLE_DEMO=1. */
 function withDemo(agents: AgentConfig[]): boolean {
-  return agents.length === 0 || demoEnabled(agents);
+  return demoEnabled(agents);
 }
 
 let pruned = false;
@@ -70,7 +71,8 @@ export async function getFleet(lang: Locale): Promise<Nas[]> {
   const agents = loadAgents();
   // Lecture à la requête : jamais figée au moment de la construction.
   await connection();
-  if (agents.length === 0) return followed(demoFleetAt(new Date(), lang));
+  if (agents.length === 0 && !isHub())
+    return followed(demoFleetAt(new Date(), lang));
   pruneOnce();
   const live = await readFleet(agents, lang);
   const demo = withDemo(agents)
@@ -95,8 +97,7 @@ export function listNasIds(): string[] {
 /** Nom d'un NAS sans rien lire (titre de l'onglet du navigateur), dans la langue de la page. */
 export function nasName(id: string, lang: Locale): string | undefined {
   const agent = loadAgents().find((a) => a.id === id);
-  if (agent?.autoName) return readName(id) ?? agent.name;
-  return agent?.name ?? demoName(id, lang);
+  return agent ? knownName(agent, memory(), lang) : demoName(id, lang);
 }
 
 /** Un NAS : lu par son agent, ou un NAS fictif. */

@@ -1,0 +1,491 @@
+"""Le moteur sans aucun mot de passe (plan 2026-12-08-bloc-1, tâches 1 et 2) : un hub qui ne
+lit aucun DSM, et des NAS reliés par le releveur, servis sous /nas/<id>/."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import re
+import time
+from dataclasses import replace
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from nas_agent.app_factory import build_runtime
+from nas_agent.catalog.ops import build_catalog
+from nas_agent.config import ConfigError, load_settings
+from nas_agent.deposit.server import deposit_app
+from nas_agent.releveur import releveur as rv
+from nas_agent.releveur.reads import encode, read_list
+from nas_agent.releveur.text import text_fingerprint
+from tests.real_nas import nas_responses
+from tests.test_releveur_program import _certificate, fake_api, info_for
+
+CIDR = "172.29.54.0/24"
+CONSOLE = ("172.29.54.3", 50000)
+SECRET = "5e" * 32
+
+
+@pytest.fixture
+def hub(settings, tmp_path):
+    cert, _key, pin = _certificate(tmp_path)
+    return replace(
+        settings,
+        hub=True,
+        console_token_file=tmp_path / "shared" / "console-token",
+        console_cidrs=[CIDR],
+        public_hosts=["agent"],
+        deposit_cert=cert,
+    ), pin
+
+
+def client_of(runtime):
+    return TestClient(runtime.app, base_url="http://agent", client=CONSOLE)
+
+
+def headers(project):
+    return {"Authorization": f"Bearer {project.console_token_file.read_text().strip()}"}
+
+
+def member_headers(project, member_id):
+    path = project.console_token_file.parent / "nas" / member_id
+    return {"Authorization": f"Bearer {path.read_text().strip()}"}
+
+
+def add(client, project, **body):
+    payload = {"name": "Bureau", "place": "Salle serveur", "deposit": "192.168.1.10:3420", **body}
+    return client.post("/v1/fleet/releveur", json=payload, headers=headers(project))
+
+
+def survey_body(seq=1):
+    """Un relevé du NAS d'essai, fait par le releveur sur les réponses enregistrées."""
+    responses = nas_responses()
+    keep = rv.R, rv.api
+    rv.R = encode(read_list(build_catalog()))
+    rv.api, _calls = fake_api(responses)
+    try:
+        reads = rv.survey(info_for(responses), slow=True)
+    finally:
+        rv.R, rv.api = keep
+    return {"v": 1, "k": "survey", "b": "5d0c3e0a-0000", "n": seq, "h": "ab" * 32, "r": reads}
+
+
+def deposit(runtime, kind, body, token=None, secret=SECRET):
+    app = deposit_app(runtime.deposit_store, runtime.fleet.history_for)
+    hd = {"Authorization": f"Fulmar {secret}", "Content-Encoding": "gzip"}
+    if token:
+        hd["Fulmar-Enroll"] = token
+    with TestClient(app) as c:
+        return c.post(f"/v1/{kind}", content=gzip.compress(json.dumps(body).encode()), headers=hd)
+
+
+# --- Tâche 1 : un hub sans DSM ---
+
+
+def test_hub_settings_need_no_dsm(tmp_path):
+    env = {"NAS_AGENT_HUB": "1", "NAS_AGENT_DATA_DIR": str(tmp_path)}
+    assert load_settings(None, env).hub is True
+
+
+def test_the_old_dsm_settings_are_refused_in_words(tmp_path):
+    """La configuration de l'ancien moteur ([dsm], read_only) dit ce qui a changé, au lieu de
+    démarrer un agent qui n'aurait rien à lire."""
+    config = tmp_path / "config.toml"
+    for text in ('[dsm]\nhost = "nas.local"\n', "read_only = true\n"):
+        config.write_text(text)
+        with pytest.raises(ConfigError, match="releveur"):
+            load_settings(config, {})
+
+
+def test_without_hub_nor_recorded_answers_there_is_nothing_to_read(settings):
+    with pytest.raises(ConfigError, match="NAS_AGENT_HUB"):
+        build_runtime(settings)
+
+
+def test_hub_reads_no_dsm_and_keeps_no_password(hub, tmp_path):
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        assert c.get("/v1/setup", headers=headers(project)).json() == {
+            "enrolled": True,
+            "mode": "hub",
+        }
+        # La racine n'est pas un NAS : rien ne s'y lit.
+        r = c.get("/v1/system/info", headers=headers(project))
+        assert r.status_code == 503
+        # La console le lit dans le parc qu'il lui partage : sa racine ne s'y liste pas.
+        manifest = json.loads((project.console_token_file.parent / "fleet.json").read_text())
+        assert manifest == {"hub": True, "nas": []}
+    assert not (project.data_dir / "secrets").exists()
+
+
+# --- Tâche 2 : un NAS relié par le releveur ---
+
+
+def test_add_gives_the_text_to_paste(hub):
+    project, pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        r = add(c, project)
+        assert r.status_code == 201
+        got = r.json()
+        member_id, text = got["nas"]["id"], got["text"]
+        assert re.fullmatch(r"[0-9a-f]{8}", member_id)
+        assert "H='192.168.1.10:3420'" in text and f"P='{pin}'" in text
+        assert got["fingerprint"] == text_fingerprint(text)
+        assert got["characters"] == len(text) <= 8192
+        expires = datetime.fromisoformat(got["expires_at"])
+        assert 23 * 3600 < (expires - datetime.now(UTC)).total_seconds() <= 24 * 3600
+        assert got["nas"] == {
+            "id": member_id,
+            "kind": "releveur",
+            "name": "Bureau",
+            "place": "Salle serveur",
+            "added_at": got["nas"]["added_at"],
+        }
+        # La console lit le parc dans le volume partagé, et le jeton de ce NAS à côté.
+        manifest = json.loads((project.console_token_file.parent / "fleet.json").read_text())
+        assert [n["id"] for n in manifest["nas"]] == [member_id]
+        assert (project.console_token_file.parent / "nas" / member_id).exists()
+        # Avant le premier dépôt, le NAS est injoignable, pas « bon ».
+        r = c.get(f"/nas/{member_id}/v1/system/info", headers=member_headers(project, member_id))
+        assert r.status_code == 503
+
+
+def test_a_deposit_feeds_its_nas(hub):
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        assert deposit(runtime, "survey", survey_body(), token=token).status_code == 204
+        h = member_headers(project, member_id)
+        r = c.get(f"/nas/{member_id}/v1/system/info", headers=h)
+        assert r.status_code == 200 and r.json()["data"]["model"]
+        checks = c.get(f"/nas/{member_id}/v1/audit/checks", headers=h).json()["data"]
+        assert checks["summary"]["total"] >= 47
+        # Le parc dit où en est chaque NAS : dernier dépôt, texte en marche.
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["last_at"] is not None
+        assert listed["deposit"]["text"] == "ab" * 32
+        assert listed["deposit"]["refused"] is None
+
+
+def test_releveur_nas_write_nothing(hub):
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        member_id = add(c, project).json()["nas"]["id"]
+        r = c.post(
+            f"/nas/{member_id}/v1/access/close",
+            json={"service": "ssh"},
+            headers=member_headers(project, member_id),
+        )
+        assert r.status_code in (403, 404, 405)
+
+
+def test_removed_nas_is_revoked_and_erased(hub):
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        deposit(runtime, "survey", survey_body(), token=token)
+        assert c.delete(f"/v1/fleet/{member_id}", headers=headers(project)).status_code == 204
+        assert runtime.deposit_store.authenticate(SECRET, None) == (None, 403)
+        assert not (project.data_dir / "nas" / member_id).exists()
+        assert not (project.console_token_file.parent / "nas" / member_id).exists()
+
+
+def test_releveur_nas_come_back_after_a_restart(hub):
+    project, _pin = hub
+    first = build_runtime(project)
+    with client_of(first) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        deposit(first, "survey", survey_body(), token=token)
+    first.close()
+    again = build_runtime(project)
+    with client_of(again) as c:
+        r = c.get("/v1/fleet", headers=headers(project)).json()["nas"]
+        assert [(n["id"], n["name"], n["running"]) for n in r] == [(member_id, "Bureau", True)]
+        # Le secret du NAS vaut toujours : le releveur n'a rien à recoller.
+        assert (
+            deposit(
+                again,
+                "vitals",
+                {"v": 1, "k": "vitals", "b": "5d0c3e0a-0001", "n": 1, "h": "ab" * 32, "s": []},
+            ).status_code
+            == 204
+        )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"deposit": "192.168.1.10"},
+        {"deposit": "hub'; reboot; '.example:3420"},
+        {"name": ""},
+        {"name": "x" * 65},
+        {"place": "x" * 65},
+        {"extra": 1},
+    ],
+)
+def test_add_refuses_bad_values(hub, body):
+    project, _pin = hub
+    with client_of(build_runtime(project)) as c:
+        assert add(c, project, **body).status_code in (400, 422)
+
+
+def test_add_without_deposit_certificate_says_so(hub, tmp_path):
+    project, _pin = hub
+    project = replace(project, deposit_cert=tmp_path / "absent.pem")
+    with client_of(build_runtime(project)) as c:
+        r = add(c, project)
+        assert r.status_code == 503 and r.json()["code"] == "deposit_certificate_missing"
+
+
+def test_fleet_ceiling_holds_for_releveur_nas(hub):
+    project, _pin = hub
+    project = replace(project, fleet_max=1)
+    with client_of(build_runtime(project)) as c:
+        assert add(c, project).status_code == 201
+        assert add(c, project).status_code == 409
+
+
+def test_only_the_console_token_adds(hub):
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        member_id = add(c, project).json()["nas"]["id"]
+        r = c.post(
+            "/v1/fleet/releveur",
+            json={"name": "X", "place": "", "deposit": "192.168.1.10:3420"},
+            headers=member_headers(project, member_id),
+        )
+        # Le jeton d'un NAS n'est pas connu de la racine du hub : refusé.
+        assert r.status_code in (401, 403)
+
+
+# --- Tâche 3 : l'adresse de dépôt, servie par le hub sur un port interne ---
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_a_hub_erases_the_dsm_passwords_of_the_old_engine(hub, caplog):
+    """Mis à jour depuis le moteur qui se connectait à DSM, le hub ne garde aucun mot de passe :
+    ni le sien, ni celui d'un NAS ajouté par mot de passe, qu'il ne charge plus."""
+    project, _pin = hub
+    old = project.data_dir / "nas" / "0123abcd"
+    for path in (project.data_dir / "secrets" / "dsm.json", old / "secrets" / "dsm.json"):
+        path.parent.mkdir(parents=True)
+        path.write_text('{"username": "fulmar", "password": "x"}')
+    (old / "nas.json").write_text('{"host": "nas.local", "port": 5001, "added_at": "x"}')
+    (old / "history.db").write_text("")
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        assert c.get("/v1/fleet", headers=headers(project)).json()["nas"] == []
+    assert not (project.data_dir / "secrets" / "dsm.json").exists()
+    assert not (old / "secrets" / "dsm.json").exists()
+    # Le reste du dossier demeure : son historique se retrouve en le reliant de nouveau.
+    assert (old / "history.db").exists()
+    assert "DSM password erased" in caplog.text
+
+
+def test_the_deposit_server_leaves_the_agent_log_alone(hub):
+    """Le serveur de dépôt tourne dans le processus de l'agent : il ne règle pas le journal de
+    uvicorn pour tout le processus (le hub n'écrivait plus « Application startup complete »)."""
+    import logging
+
+    project, _pin = hub
+    project = replace(project, deposit_port=_free_port())
+    runtime = build_runtime(project)
+    loggers = [logging.getLogger(n) for n in ("uvicorn", "uvicorn.error", "uvicorn.access")]
+    before = [lg.level for lg in loggers]
+    with client_of(runtime):
+        assert [lg.level for lg in loggers] == before
+
+
+def test_hub_serves_its_deposit_address(hub):
+    import httpx
+
+    project, _pin = hub
+    project = replace(project, deposit_port=_free_port())
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        url = f"http://127.0.0.1:{project.deposit_port}/v1/survey"
+        hd = {
+            "Authorization": f"Fulmar {SECRET}",
+            "Content-Encoding": "gzip",
+            "Fulmar-Enroll": token,
+        }
+        r = httpx.post(url, content=gzip.compress(json.dumps(survey_body()).encode()), headers=hd)
+        assert r.status_code == 204
+        h = member_headers(project, member_id)
+        assert c.get(f"/nas/{member_id}/v1/system/info", headers=h).status_code == 200
+        # Rien d'autre ne se sert sur ce port : ni l'API du hub, ni celle d'un NAS.
+        base = f"http://127.0.0.1:{project.deposit_port}"
+        assert httpx.get(f"{base}/v1/fleet").status_code in (404, 405)
+        assert httpx.post(f"{base}/v1/fleet", headers=hd).status_code == 404
+        assert (
+            httpx.get(
+                f"http://127.0.0.1:{project.deposit_port}/nas/{member_id}/v1/system/info"
+            ).status_code
+            == 404
+        )
+    # Le hub arrêté, le port est rendu.
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", project.deposit_port))
+
+
+# --- Tâche 4 : le relevé de l'agent ne réécrit pas les constantes du releveur ---
+
+
+async def test_sampler_leaves_the_releveur_vitals_alone(hub):
+    from nas_agent.deposit.model import METRICS
+
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        deposit(runtime, "survey", survey_body(), token=token)
+        member = runtime.fleet.runtimes()[member_id]
+        written = await member.sampler.sample_once()
+        assert written > 0
+        names = {metric for metric, _subject in member.history.latest()}
+        # Le relevé de l'agent écrit ce que seul DSM sait (températures, volumes) ; les
+        # constantes du releveur (processeur, mémoire, réseau, disques) ne viennent que de lui.
+        assert "disk_temperature_c" in names
+        assert not names & METRICS
+
+
+async def test_sampler_writes_a_deposited_survey_once(hub):
+    """Le relevé de l'agent passe chaque minute, le releveur dépose toutes les dix : une même
+    réponse ne se note qu'une fois, la suivante se note à son tour."""
+    project, _pin = hub
+    runtime = build_runtime(project)
+    now = [time.time() - 120]
+    runtime.deposit_store._clock = lambda: now[0]
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        assert deposit(runtime, "survey", survey_body(), token=token).status_code == 204
+        member = runtime.fleet.runtimes()[member_id]
+        assert await member.sampler.sample_once() > 0
+        assert await member.sampler.sample_once() == 0
+        now[0] += 61
+        assert deposit(runtime, "survey", survey_body(seq=2)).status_code == 204
+        assert await member.sampler.sample_once() > 0
+
+
+# Le contrôle « Tâche Fulmar » : le programme qui tourne sur le NAS est-il celui de cette version ?
+
+
+def _releveur_check(hub, text_fingerprint_sent):
+    from nas_agent.releveur.text import current_text_fingerprint
+
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        body = survey_body()
+        body["h"] = text_fingerprint_sent or current_text_fingerprint()
+        assert deposit(runtime, "survey", body, token=token).status_code == 204
+        h = member_headers(project, member_id)
+        checks = c.get(f"/nas/{member_id}/v1/audit/checks", headers=h).json()["data"]["checks"]
+    return next(x for x in checks if x["id"] == "system.releveur")
+
+
+def test_a_task_running_this_version_is_ok(hub):
+    check = _releveur_check(hub, None)
+    assert check["status"] == "ok"
+    assert check["sources"] == ["agent.releveur"]
+
+
+def test_a_task_running_another_program_is_to_watch(hub):
+    check = _releveur_check(hub, "ab" * 32)
+    assert check["status"] == "warning"
+    assert "autre" in check["observed"] or "another" in check["observed"]
+    assert "Fulmar" in check["advice"]
+
+
+def test_a_nas_not_read_through_a_task_has_nothing_to_check(settings):
+    from pathlib import Path
+
+    runtime = build_runtime(settings, fixtures=Path(__file__).parent / "fixtures" / "dsm")
+    _, raw = runtime.tokens.create("t", ["system:read", "audit:checks"])
+    with TestClient(runtime.app, base_url="http://127.0.0.1") as c:
+        r = c.get("/v1/audit/checks", headers={"Authorization": f"Bearer {raw}"})
+    check = next(x for x in r.json()["data"]["checks"] if x["id"] == "system.releveur")
+    assert check["status"] == "ok"
+
+
+def test_a_tool_on_the_lan_reads_a_nas_through_the_console(hub):
+    """Votre IA et vos outils (bloc 1) : le frontal de la console relaie `/api/…` depuis le
+    réseau du projet, avec l'adresse réelle de l'appelant ; un jeton limité au réseau local ne
+    vaut que depuis lui."""
+    project, _pin = hub
+    project = replace(project, trusted_proxies=["172.29.54.0/24"])
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        deposit(runtime, "survey", survey_body(), token=token)
+        member = runtime.fleet.runtimes()[member_id]
+        _, raw = member.tokens.create("claude", ["system:read"], cidrs=["192.168.1.0/24"])
+        h = {"Authorization": f"Bearer {raw}"}
+        url = f"/nas/{member_id}/v1/system/info"
+        lan = c.get(url, headers={**h, "X-Forwarded-For": "192.168.1.50"})
+        assert lan.status_code == 200
+        elsewhere = c.get(url, headers={**h, "X-Forwarded-For": "10.0.0.5"})
+        assert elsewhere.status_code == 401
+
+
+def test_a_resting_nas_stays_readable_and_says_since_when(hub):
+    """Veille des disques (conception du 2026-12-09) : un relevé de 2 heures, des constantes
+    fraîches. Sans repos, le NAS est injoignable ; au repos, il se lit encore, et le parc dit
+    depuis quand ses disques dorment."""
+    project, _pin = hub
+    runtime = build_runtime(project)
+    now = [time.time() - 2 * 3600]
+    runtime.deposit_store._clock = lambda: now[0]
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        assert deposit(runtime, "survey", survey_body(), token=token).status_code == 204
+        now[0] = time.time()
+        vitals = {"v": 1, "k": "vitals", "b": "5d0c3e0a-0000", "n": 2, "h": "ab" * 32, "s": []}
+        assert deposit(runtime, "vitals", vitals | {"z": 0}).status_code == 204
+        h = member_headers(project, member_id)
+        assert c.get(f"/nas/{member_id}/v1/system/info", headers=h).status_code != 200
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["rest_since"] is None
+        now[0] += 30
+        assert deposit(runtime, "vitals", vitals | {"n": 3, "z": 1}).status_code == 204
+        r = c.get(f"/nas/{member_id}/v1/system/info", headers=h)
+        assert r.status_code == 200
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["rest_since"] is not None

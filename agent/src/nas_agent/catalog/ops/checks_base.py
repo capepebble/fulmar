@@ -7,7 +7,7 @@ Les contrôles eux-mêmes vivent dans `checks` et dans les modules par domaine (
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -53,7 +53,7 @@ class AuditSummary(BaseModel):
 
 class UnavailableRead(BaseModel):
     op: str
-    reason: str = Field(description='"unsupported", "dsm_error" or "unexpected".')
+    reason: str = Field(description='"unsupported", "dsm_error", "unexpected" or "no_answer".')
     dsm_code: int | None
 
 
@@ -82,11 +82,21 @@ class Reads:
     history: HistoryStore | None = None
     # Heure du rapport (UTC) : les fenêtres de l'historique se comptent depuis elle.
     now: datetime | None = None
+    # Lectures demandées par le contrôle en cours, fonctions d'aide comprises.
+    asked: set[str] = field(default_factory=set)
 
     def say(self, *, fr: str, en: str) -> str:
         return say(self.lang, fr=fr, en=en)
 
+    def silent(self) -> str | None:
+        """Une lecture demandée restée sans réponse : le verdict qui s'en passe serait faux."""
+        return next(
+            (o for o in sorted(self.asked) if (s := self.subs.get(o)) and s.error == "no_answer"),
+            None,
+        )
+
     def get(self, op_id: str) -> Any:
+        self.asked.add(op_id)
         sub = self.subs.get(op_id)
         return sub.result if sub else None
 

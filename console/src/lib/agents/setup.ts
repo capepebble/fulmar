@@ -1,16 +1,23 @@
 import "server-only";
 
+import { connection } from "next/server";
 import type { Texts } from "@/i18n";
 import { agentToken, localAgent } from "./config";
+import {
+  type AddReleveurResult,
+  addedReleveur,
+  type DepositState,
+  depositState,
+} from "./releveur";
 import { setupProblem } from "./setup-errors";
 
-// L'enrôlement de l'agent du projet par la console (moteur installable, section 3) : l'agent
-// attend, la console lui donne l'adresse de DSM, l'empreinte confirmée et le compte.
+// L'agent du projet vu par la console : son état, et son parc. Il n'y a plus rien à enrôler
+// (bloc 1 du 2026-12-08) : le moteur ne se connecte à aucun DSM, chaque NAS se relie par le
+// releveur. L'enrôlement par mot de passe et les mises à jour du parc sont retirés.
 
 export type SetupStatus =
   | { kind: "none" }
   | { kind: "enrolled" }
-  | { kind: "waiting"; host: string; port: number }
   | { kind: "unreachable"; reason: Texts };
 
 interface Reply {
@@ -76,143 +83,42 @@ async function call(
   }
 }
 
-function refusal(reply: Reply, at: { host: string; port: number }): Texts {
-  return setupProblem({ status: reply.status, ...reply.body }, at);
+function refusal(reply: Reply): Texts {
+  return setupProblem({ status: reply.status, ...reply.body });
 }
 
 export async function localSetupStatus(): Promise<SetupStatus> {
+  // À la requête, avant de lire l'environnement : l'image est construite sans agent, et une page
+  // qui s'arrête à « pas d'agent » serait figée ainsi pour tous (défaut des versions <= 0.2.5).
+  await connection();
   if (!localAgent()) return { kind: "none" };
   const reply = await call("/setup");
   if ("failure" in reply) return { kind: "unreachable", reason: reply.failure };
   if (reply.status !== 200)
     return {
       kind: "unreachable",
-      reason: refusal(reply, { host: "", port: 0 }),
+      reason: refusal(reply),
     };
-  if (reply.body.enrolled === true) return { kind: "enrolled" };
-  const dsm = (reply.body.dsm ?? {}) as { host?: unknown; port?: unknown };
-  return {
-    kind: "waiting",
-    host: typeof dsm.host === "string" ? dsm.host : "",
-    port: typeof dsm.port === "number" ? dsm.port : 5001,
-  };
+  return { kind: "enrolled" };
 }
 
-export type CertificateResult =
-  | { ok: true; fingerprint: string; verifies: boolean }
-  | { ok: false; error: Texts };
+// Un NAS relié par le releveur (bloc 1 du 2026-12-08) : le hub émet le texte à coller dans
+// DSM ; la console attend le premier dépôt. Aucun compte, aucun mot de passe.
 
-export async function readCertificate(
-  host: string,
-  port: number,
-  serverName: string | null,
-): Promise<CertificateResult> {
-  const reply = await call("/setup/certificate", {
-    host,
-    port,
-    server_name: serverName,
-  });
+export async function addReleveur(input: {
+  name: string;
+  place: string;
+  deposit: string;
+}): Promise<AddReleveurResult> {
+  const reply = await call("/fleet/releveur", input, 20_000);
   if ("failure" in reply) return { ok: false, error: reply.failure };
-  if (reply.status !== 200)
-    return { ok: false, error: refusal(reply, { host, port }) };
-  return {
-    ok: true,
-    fingerprint: String(reply.body.fingerprint ?? ""),
-    verifies: reply.body.verifies === true,
-  };
+  return addedReleveur(reply.status, reply.body);
 }
 
-export interface EnrollInput {
-  host: string;
-  port: number;
-  serverName: string | null;
-  fingerprint: string;
-  username: string;
-  password: string;
-  otp: string | null;
-}
-
-export type EnrollResult =
-  | { ok: true }
-  | { ok: false; error: Texts; code?: string };
-
-export async function enrollLocal(input: EnrollInput): Promise<EnrollResult> {
-  // La connexion à DSM et la double authentification peuvent prendre plusieurs secondes.
-  const reply = await call(
-    "/setup/enroll",
-    {
-      host: input.host,
-      port: input.port,
-      server_name: input.serverName,
-      fingerprint: input.fingerprint,
-      username: input.username,
-      password: input.password,
-      otp: input.otp,
-    },
-    45_000,
-  );
-  if ("failure" in reply) return { ok: false, error: reply.failure };
-  if (reply.status === 200) return { ok: true };
-  return {
-    ok: false,
-    error: refusal(reply, input),
-    code: typeof reply.body.code === "string" ? reply.body.code : undefined,
-  };
-}
-
-// Le parc du hub (conception 2026-11-26-parc-du-moteur) : ajouter un NAS par l'adresse de son
-// DSM, le retirer. Mêmes gestes que l'enrôlement, sur l'API du parc de l'agent du projet.
-
-/** L'adresse et le nom du certificat, tels que l'agent les admet (nom d'hôte ou adresse IP). */
-export const HOST_PATTERN = /^[A-Za-z0-9.:[\]-]+$/;
-
-export async function readFleetCertificate(
-  host: string,
-  port: number,
-  serverName: string | null,
-): Promise<CertificateResult> {
-  const reply = await call("/fleet/certificate", {
-    host,
-    port,
-    server_name: serverName,
-  });
-  if ("failure" in reply) return { ok: false, error: reply.failure };
-  if (reply.status !== 200)
-    return { ok: false, error: refusal(reply, { host, port }) };
-  return {
-    ok: true,
-    fingerprint: String(reply.body.fingerprint ?? ""),
-    verifies: reply.body.verifies === true,
-  };
-}
-
-export type AddResult =
-  | { ok: true; id: string }
-  | { ok: false; error: Texts; code?: string };
-
-export async function addToFleet(input: EnrollInput): Promise<AddResult> {
-  const reply = await call(
-    "/fleet",
-    {
-      host: input.host,
-      port: input.port,
-      server_name: input.serverName,
-      fingerprint: input.fingerprint,
-      username: input.username,
-      password: input.password,
-      otp: input.otp,
-    },
-    45_000,
-  );
-  if ("failure" in reply) return { ok: false, error: reply.failure };
-  const nas = (reply.body.nas ?? {}) as { id?: unknown };
-  if (reply.status === 201 && typeof nas.id === "string")
-    return { ok: true, id: nas.id };
-  return {
-    ok: false,
-    error: refusal(reply, input),
-    code: typeof reply.body.code === "string" ? reply.body.code : undefined,
-  };
+export async function releveurState(id: string): Promise<DepositState | null> {
+  const reply = await call("/fleet");
+  if ("failure" in reply || reply.status !== 200) return null;
+  return depositState(reply.body, id);
 }
 
 export async function removeFromFleet(
@@ -226,51 +132,5 @@ export async function removeFromFleet(
   );
   if ("failure" in reply) return { ok: false, error: reply.failure };
   if (reply.status === 204) return { ok: true };
-  return { ok: false, error: refusal(reply, { host: "", port: 0 }) };
-}
-
-// Les mises à jour du parc (conception 2026-11-26-groupes-protections-parc, section 3) : le
-// hub mène, un NAS après l'autre ; la console lit, lance et arrête.
-
-export async function fleetRollouts(): Promise<
-  { ok: true; body: unknown } | { ok: false; error: Texts }
-> {
-  const reply = await call("/fleet/rollouts");
-  if ("failure" in reply) return { ok: false, error: reply.failure };
-  if (reply.status === 200) return { ok: true, body: reply.body };
-  return { ok: false, error: refusal(reply, { host: "", port: 0 }) };
-}
-
-export async function planFleetRollout(input: {
-  target: "packages" | "dsm";
-  nas: string[];
-  at: string | null;
-  acceptWarnings: boolean;
-}): Promise<{ ok: true; body: unknown } | { ok: false; error: Texts }> {
-  const reply = await call("/fleet/rollouts", {
-    target: input.target,
-    nas: input.nas,
-    ...(input.at ? { at: input.at } : {}),
-    accept_warnings: input.acceptWarnings,
-  });
-  if ("failure" in reply) return { ok: false, error: reply.failure };
-  if (reply.status === 201) return { ok: true, body: reply.body.rollout };
-  const detail = typeof reply.body.detail === "string" ? reply.body.detail : "";
-  return {
-    ok: false,
-    error: detail
-      ? { en: detail, fr: detail }
-      : refusal(reply, { host: "", port: 0 }),
-  };
-}
-
-export async function cancelFleetRollout(
-  id: string,
-): Promise<{ ok: boolean; error?: Texts }> {
-  const reply = await call(
-    `/fleet/rollouts/${encodeURIComponent(id)}/cancel`,
-    {},
-  );
-  if ("failure" in reply) return { ok: false, error: reply.failure };
-  return { ok: reply.status === 200 && reply.body.cancelled === true };
+  return { ok: false, error: refusal(reply) };
 }

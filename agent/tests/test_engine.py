@@ -1,12 +1,13 @@
 import asyncio
+from dataclasses import replace
 
 import pytest
 from pydantic import BaseModel, ConfigDict
 
 from nas_agent.catalog import Catalog, DsmCall, Each, Operation
 from nas_agent.dsm.gateway import (
-    DsmCertificateError,
     DsmError,
+    DsmNoAnswer,
     DsmUnreachable,
     DsmUnsupported,
 )
@@ -165,7 +166,6 @@ async def test_rate_limit(audit, settings, clock):
     [
         (DsmUnsupported("SYNO.Fake.Info"), 501, "unsupported"),
         (DsmUnreachable("x"), 503, "dsm_unreachable"),
-        (DsmCertificateError("x"), 503, "dsm_certificate"),
         (DsmError(105, "SYNO.Fake.Info"), 502, "dsm_error"),
     ],
 )
@@ -297,14 +297,10 @@ async def test_failure_is_remembered_briefly(audit, settings, clock):
     assert env.data == {"model": "x"}
 
 
-async def test_overall_deadline(audit, tmp_path, clock):
-    from nas_agent.config import DsmSettings, Settings
-
-    fast = Settings(
-        dsm=DsmSettings(host="h", tls_fingerprint="ab" * 32, timeout=0.01), data_dir=tmp_path
-    )
+async def test_overall_deadline(audit, settings, clock, monkeypatch):
+    monkeypatch.setattr("nas_agent.engine._READ_TIMEOUT_S", 0.01)
     dsm = FakeDsm({"SYNO.Fake.Info.get": {"model": "x"}}, delay=0.5)
-    engine = Engine(Catalog(OPS), dsm, audit, fast, clock=clock)
+    engine = Engine(Catalog(OPS), dsm, audit, settings, clock=clock)
     with pytest.raises(OpError) as info:
         await engine.run("fake.info", {}, principal("system:read"), channel="rest", client_ip=None)
     assert info.value.status == 503
@@ -534,19 +530,6 @@ async def test_context_carries_fetch_time_from_wall_clock(audit, settings, clock
     assert data == {"ids": {"at": "2026-11-09T07:00:00+00:00"}}
 
 
-async def test_optional_call_does_not_hide_a_login_refusal(audit, settings, clock):
-    from nas_agent.dsm.gateway import DsmAuthError
-
-    extra = DsmCall("SYNO.Fake.Extra", "get", 1, optional=True)
-    dsm = FakeDsm(
-        {"SYNO.Fake.Share.list": {"shares": []}, "SYNO.Fake.Extra.get": DsmAuthError(400)}
-    )
-    op = shares_op(SHARES, extra, transform=lambda ctx, r: Ids(ids={}))
-    with pytest.raises(OpError) as info:
-        await run_shares(op, dsm, audit, settings, clock)
-    assert info.value.status == 502
-
-
 # Opérations composées ------------------------------------------------------------------------
 
 
@@ -636,20 +619,53 @@ async def test_composed_read_failure_is_reported_not_fatal(
     assert audit.tail(1)[0].outcome == "ok"
 
 
-@pytest.mark.parametrize(
-    ("failure", "status"),
-    [(DsmUnreachable("x"), 503), (DsmCertificateError("x"), 503), ("auth", 502)],
-)
-async def test_composed_op_fails_when_dsm_is_down_or_refuses_login(
-    audit, settings, clock, failure, status
-):
-    from nas_agent.dsm.gateway import DsmAuthError
-
-    failure = DsmAuthError(400) if failure == "auth" else failure
+async def test_composed_op_fails_when_the_nas_is_unreachable(audit, settings, clock):
+    failure = DsmUnreachable("x")
     dsm = FakeDsm({"SYNO.Fake.Info.get": {"model": "A"}, "SYNO.Fake.Secret.get": failure})
     with pytest.raises(OpError) as info:
         await run_report(dsm, audit, settings, clock)
-    assert info.value.status == status
+    assert info.value.status == 503
+
+
+SILENT = DsmNoAnswer("x")
+
+
+async def test_composed_read_without_answer_costs_only_itself(audit, settings, clock):
+    dsm = FakeDsm({"SYNO.Fake.Info.get": {"model": "A"}, "SYNO.Fake.Secret.get": SILENT})
+    env, _ = await run_report(dsm, audit, settings, clock)
+    assert env.data["reads"] == {"fake.info": "ok:A", "fake.secret": "no_answer:None"}
+
+
+async def test_composed_op_fails_when_nothing_answers(audit, settings, clock):
+    dsm = FakeDsm({"SYNO.Fake.Info.get": SILENT, "SYNO.Fake.Secret.get": SILENT})
+    with pytest.raises(OpError) as info:
+        await run_report(dsm, audit, settings, clock)
+    assert (info.value.status, info.value.code) == (503, "dsm_unreachable")
+
+
+@pytest.mark.parametrize(("silence", "ok"), [(20, True), (200, False)])
+async def test_cached_reads_do_not_prove_that_dsm_is_alive(audit, settings, clock, silence, ok):
+    """Le cache garde des lectures des heures : seule une réponse récente de DSM compte."""
+    dsm = FakeDsm({"SYNO.Fake.Info.get": {"model": "A"}, "SYNO.Fake.Secret.get": {"model": "B"}})
+    catalog = composed_catalog()
+    long = replace(catalog.get("fake.info"), cache_ttl=3600)
+    others = [catalog.get("fake.secret"), catalog.get("fake.report")]
+    engine = Engine(Catalog([long, *others]), dsm, audit, settings, clock=clock)
+
+    async def report():
+        return await engine.run(
+            "fake.report", {}, principal("audit:read"), channel="rest", client_ip=None
+        )
+
+    await report()
+    dsm.responses["SYNO.Fake.Secret.get"] = SILENT
+    clock.now += silence
+    if ok:
+        assert (await report()).data["reads"]["fake.secret"] == "no_answer:None"
+    else:
+        with pytest.raises(OpError) as info:
+            await report()
+        assert info.value.code == "dsm_unreachable"
 
 
 async def test_composed_op_still_needs_its_own_scope(audit, settings, clock):

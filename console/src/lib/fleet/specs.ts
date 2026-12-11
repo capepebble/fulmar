@@ -132,8 +132,8 @@ const BASE_DEFS: SpecDef[] = [
       fr: "Tous les administrateurs actifs ont la double authentification.",
     },
     advice: {
-      en: "Turn on two-factor authentication for each administrator account. Enforcing it for administrators would also lock out the agent’s account, until it has a device token.",
-      fr: "Activer la double authentification sur chaque compte administrateur. L'imposer aux administrateurs bloquerait aussi le compte de l'agent, tant qu'il n'a pas de jeton d'appareil.",
+      en: "Turn on two-factor authentication for each administrator account, then enforce it for administrators (Control Panel, Security, Account). Fulmar has no account: nothing on its side gets locked out.",
+      fr: "Activer la double authentification sur chaque compte administrateur, puis l'imposer aux administrateurs (Panneau de configuration, Sécurité, Compte). Fulmar n'a pas de compte : rien de son côté ne s'en trouve bloqué.",
     },
     sources: ["users.list", "security.settings"],
   },

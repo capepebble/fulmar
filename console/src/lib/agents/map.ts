@@ -950,17 +950,12 @@ export function mapNas(
     (a) => ({
       name: a.name,
       role: a.admin
-        ? a.agent_account
+        ? a.name === "admin"
           ? tr(lang, {
-              en: "Administrator, the agent’s account",
-              fr: "Administrateur, compte de l'agent",
+              en: "Built-in administrator",
+              fr: "Administrateur d'origine",
             })
-          : a.name === "admin"
-            ? tr(lang, {
-                en: "Built-in administrator",
-                fr: "Administrateur d'origine",
-              })
-            : tr(lang, { en: "Administrator", fr: "Administrateur" })
+          : tr(lang, { en: "Administrator", fr: "Administrateur" })
         : a.name === "guest"
           ? tr(lang, { en: "Guest", fr: "Invité" })
           : tr(lang, { en: "User", fr: "Utilisateur" }),
@@ -1193,7 +1188,6 @@ export function mapNas(
           ? formatClock(at(c.since), tz, lang)
           : formatDateTime(at(c.since), now, tz, lang),
       device: c.client ?? c.protocol ?? "–",
-      isAgent: Boolean(c.is_agent),
     })),
     activity,
     fileLogs,

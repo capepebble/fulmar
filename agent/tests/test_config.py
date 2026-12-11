@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from nas_agent.config import ConfigError, load_settings
+from nas_agent.config import ConfigError, drop_old_dsm_settings, load_settings
 
 
 def _toml(tmp_path: Path, body: str) -> Path:
@@ -11,11 +11,10 @@ def _toml(tmp_path: Path, body: str) -> Path:
     return path
 
 
+# Un hub : le moteur ne se connecte à aucun DSM (bloc 1 du 2026-12-08), sa configuration n'en
+# nomme aucun.
 BASE = """
-[dsm]
-host = "172.17.0.1"
-tls_mode = "pin"
-tls_fingerprint = "AB:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD"
+hub = true
 """
 
 
@@ -23,18 +22,16 @@ def test_defaults_bind_loopback(tmp_path):
     s = load_settings(_toml(tmp_path, BASE), env={})
     assert s.bind_host == "127.0.0.1"
     assert s.bind_port == 8765
-    assert s.dsm.port == 5001
     assert s.limits.calls_per_minute == 60
-    assert s.limits.dsm_concurrency == 2
 
 
 def test_env_overrides_toml(tmp_path):
     s = load_settings(
         _toml(tmp_path, BASE),
-        env={"NAS_AGENT_BIND_PORT": "9000", "NAS_AGENT_DSM_HOST": "10.0.0.2"},
+        env={"NAS_AGENT_BIND_PORT": "9000", "NAS_AGENT_LANGUAGE": "fr"},
     )
     assert s.bind_port == 9000
-    assert s.dsm.host == "10.0.0.2"
+    assert s.language == "fr"
 
 
 def test_non_loopback_refused(tmp_path):
@@ -46,44 +43,19 @@ def test_non_loopback_refused(tmp_path):
     assert s.bind_host == "0.0.0.0"
 
 
-def test_pin_mode_requires_fingerprint(tmp_path):
-    with pytest.raises(ConfigError):
-        load_settings(_toml(tmp_path, '[dsm]\nhost = "h"\ntls_mode = "pin"\n'), env={})
-
-
-def test_hostname_mode_requires_server_name(tmp_path):
-    with pytest.raises(ConfigError):
-        load_settings(_toml(tmp_path, '[dsm]\nhost = "h"\ntls_mode = "hostname"\n'), env={})
-
-
-def test_unknown_tls_mode_refused(tmp_path):
-    with pytest.raises(ConfigError):
-        load_settings(_toml(tmp_path, '[dsm]\nhost = "h"\ntls_mode = "off"\n'), env={})
-
-
 def test_missing_file_uses_env_only(tmp_path):
-    s = load_settings(
-        None,
-        env={
-            "NAS_AGENT_DATA_DIR": str(tmp_path),
-            "NAS_AGENT_DSM_HOST": "h",
-            "NAS_AGENT_DSM_TLS_MODE": "hostname",
-            "NAS_AGENT_DSM_TLS_SERVER_NAME": "nas.example.org",
-        },
-    )
-    assert s.data_dir == tmp_path
-    assert s.dsm.tls_server_name == "nas.example.org"
+    s = load_settings(None, env={"NAS_AGENT_DATA_DIR": str(tmp_path), "NAS_AGENT_HUB": "1"})
+    assert s.data_dir == tmp_path and s.hub is True
 
 
-def test_fingerprint_normalized(tmp_path):
-    s = load_settings(_toml(tmp_path, BASE), env={})
-    assert s.dsm.tls_fingerprint == "ab" + "cd" * 31
-
-
-def test_bad_fingerprint_refused(tmp_path):
-    body = '[dsm]\nhost = "h"\ntls_mode = "pin"\ntls_fingerprint = "xyz"\n'
-    with pytest.raises(ConfigError):
+def test_the_dsm_connection_settings_are_gone(tmp_path):
+    """Plus d'adresse, de mode TLS ni d'empreinte de DSM : une configuration de l'ancien moteur
+    le dit au lieu de démarrer ; ses variables d'environnement ne règlent plus rien."""
+    body = '[dsm]\nhost = "h"\ntls_mode = "pin"\ntls_fingerprint = "' + "ab" * 32 + '"\n'
+    with pytest.raises(ConfigError, match="releveur"):
         load_settings(_toml(tmp_path, body), env={})
+    s = load_settings(_toml(tmp_path, BASE), env={"NAS_AGENT_DSM_HOST": "10.0.0.2"})
+    assert not hasattr(s, "dsm")
 
 
 def test_audit_thresholds_default_and_override(tmp_path):
@@ -157,3 +129,84 @@ def test_allow_non_loopback_from_the_environment_must_say_yes(tmp_path):
             _toml(tmp_path, BASE),
             env={"NAS_AGENT_BIND_HOST": "0.0.0.0", "NAS_AGENT_ALLOW_NON_LOOPBACK": "0"},
         )
+
+
+# La mise à jour depuis la 0.2.5 (essai du 2026-12-08 sur le NAS d'essai) : l'enrôlement d'alors
+# écrivait lui-même `config.toml`, avec la connexion à DSM ; le hub ne doit pas en mourir.
+OLD_ENROLLED = (
+    'public_hosts = ["agent"]\n\n[dsm]\nhost = "192.168.1.10"\nport = 5001\ntls_mode = "pin"\n'
+    'tls_fingerprint = "' + "ab" * 32 + '"\n'
+)
+
+
+def test_an_enrolled_0_2_5_config_loses_its_dsm_settings_and_keeps_the_rest(tmp_path):
+    path = _toml(tmp_path, OLD_ENROLLED)
+    assert drop_old_dsm_settings(path) is True
+    text = path.read_text()
+    assert "[dsm]" not in text and "tls_fingerprint" not in text
+    assert 'public_hosts = ["agent"]' in text
+    s = load_settings(path, env={"NAS_AGENT_HUB": "1", "NAS_AGENT_DATA_DIR": str(tmp_path)})
+    assert s.public_hosts == ["agent"]
+
+
+def test_read_only_goes_and_tables_after_dsm_stay(tmp_path):
+    body = (
+        'read_only = true\nbind_port = 18765\n\n[dsm]\nhost = "h"\n\n'
+        "[audit]\nvolume_warning_pct = 70\n"
+    )
+    path = _toml(tmp_path, body)
+    assert drop_old_dsm_settings(path) is True
+    s = load_settings(path, env={})
+    assert s.bind_port == 18765 and s.audit.volume_warning_pct == 70
+    assert "read_only" not in path.read_text()
+
+
+def test_a_config_without_old_settings_is_left_alone(tmp_path):
+    path = _toml(tmp_path, BASE)
+    before = path.read_text()
+    assert drop_old_dsm_settings(path) is False
+    assert path.read_text() == before
+    assert drop_old_dsm_settings(tmp_path / "absent.toml") is False
+
+
+def test_an_unreadable_config_is_left_for_the_loader_to_refuse(tmp_path):
+    path = _toml(tmp_path, '[dsm\nhost = "h"\n')
+    assert drop_old_dsm_settings(path) is False
+
+
+def test_serve_migrates_an_enrolled_0_2_5_config_then_starts_the_hub(tmp_path, monkeypatch):
+    """Le branchement : `nas-agent serve` retire la connexion à DSM avant de lire sa
+    configuration, démarre le hub, et le hub efface le mot de passe gardé."""
+    import uvicorn
+
+    from nas_agent import cli
+
+    (tmp_path / "config.toml").write_text(OLD_ENROLLED)
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "dsm.json").write_text('{"username": "fulmar", "password": "x"}')
+    started = []
+
+    class FakeServer:
+        def __init__(self, config):
+            started.append(config)
+
+        def run(self):
+            pass
+
+    import socket
+
+    from tests.test_releveur_program import _certificate
+
+    cert, _key, _pin = _certificate(tmp_path)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        free = s.getsockname()[1]
+    monkeypatch.setattr(uvicorn, "Server", FakeServer)
+    monkeypatch.setenv("NAS_AGENT_HUB", "1")
+    monkeypatch.setenv("NAS_AGENT_DEPOSIT_PORT", str(free))
+    monkeypatch.setenv("NAS_AGENT_DEPOSIT_CERT", str(cert))
+    assert cli._serve(tmp_path, None) == 0
+    assert started, "le hub n'a pas démarré"
+    assert "[dsm]" not in (tmp_path / "config.toml").read_text()
+    assert not (secrets / "dsm.json").exists()

@@ -1,8 +1,9 @@
 """Le bilan du mois (conception 2026-11-26-bilan-du-mois, section 2).
 
 Ce que l'agent sait d'un mois, sans rien demander à DSM : les incidents (journal des verdicts),
-la part du mois où il a lu le NAS, les volumes et les constantes (historique), les mises à jour
-qu'il a faites, et ce qu'il a fait lui-même (son journal). Jamais un compte ni une adresse.
+la part du mois où il a lu le NAS, les volumes et les constantes (historique), et ce qu'il a
+fait lui-même (son journal). Jamais un compte ni une adresse. Les mises à jour faites par
+Fulmar sont parties avec les écritures (bloc 1 du 2026-12-08).
 Le mois se compte en UTC.
 """
 
@@ -17,20 +18,8 @@ from nas_agent.catalog.model import OpContext, Operation
 from nas_agent.verdicts import month_of
 
 BAD = ("warning", "failed")
-# Les écritures : actions du catalogue et fermeture par le gardien.
-WRITES = {
-    "packages.update",
-    "dsm.update_run",
-    "updates.schedule",
-    "updates.unschedule",
-    "updates.protect",
-    "access.close",
-    "access.extend",
-    "access.policy",
-    "agent.detach",
-    "devices.pair",
-    "devices.revoke",
-}
+# Ce que Fulmar change chez lui (jamais dans DSM) : les téléphones appairés.
+WRITES = {"devices.pair", "devices.revoke"}
 
 
 class MonthParams(BaseModel):
@@ -87,15 +76,6 @@ class VolumeMonth(BaseModel):
     grown_bytes: float | None
 
 
-class UpdateDone(BaseModel):
-    kind: Literal["packages", "dsm"]
-    name: str
-    from_version: str
-    to_version: str
-    state: str
-    ended_at: str | None
-
-
 class WriteCount(BaseModel):
     op: str
     count: int
@@ -117,7 +97,6 @@ class MonthReport(BaseModel):
     availability: Availability
     vitals: Vitals | None = Field(description="Null when the history is off.")
     volumes: list[VolumeMonth]
-    updates: list[UpdateDone]
     fulmar: FulmarMonth
 
 
@@ -141,7 +120,9 @@ def _incidents(ctx: OpContext, start: datetime, end: datetime, titles) -> list[I
     open_: dict[str, Incident] = {}
     out: list[Incident] = []
     for check_id, ev in log.before(start).items():
-        if ev.status in BAD:
+        # En alerte depuis le premier relevé (rien avant) : jamais « passé en alerte », pas un
+        # incident, ni ce mois-là ni les suivants ; l'état de fin le montre.
+        if ev.status in BAD and ev.previous is not None:
             inc = Incident(
                 check_id=check_id,
                 title=titles.get(check_id, check_id),
@@ -272,39 +253,6 @@ def _history(ctx: OpContext, start: datetime, end: datetime, now: datetime):
     return availability, (vitals if cpu or mem or temp else None), volumes
 
 
-def _updates(ctx: OpContext, start: datetime, end: datetime) -> list[UpdateDone]:
-    service = ctx.updates
-    if service is None:
-        return []
-    out: list[UpdateDone] = []
-    for job in service.jobs():
-        if not job.ended_at or not (start <= datetime.fromisoformat(job.ended_at) < end):
-            continue
-        if job.dsm is not None:
-            out.append(
-                UpdateDone(
-                    kind="dsm",
-                    name="DSM",
-                    from_version=job.dsm.from_version,
-                    to_version=job.dsm.to_version,
-                    state=job.dsm.state,
-                    ended_at=job.ended_at,
-                )
-            )
-        for p in job.packages:
-            out.append(
-                UpdateDone(
-                    kind="packages",
-                    name=p.name,
-                    from_version=p.from_version,
-                    to_version=p.to_version,
-                    state=p.state,
-                    ended_at=p.ended_at or job.ended_at,
-                )
-            )
-    return out
-
-
 def _fulmar(ctx: OpContext, start: datetime, end: datetime) -> FulmarMonth:
     rows = ctx.audit.summary(start.isoformat(), end.isoformat())
     writes: dict[str, int] = {}
@@ -336,7 +284,6 @@ def _report(ctx: OpContext, _responses) -> MonthReport:
         availability=availability,
         vitals=vitals,
         volumes=volumes,
-        updates=_updates(ctx, start, end),
         fulmar=_fulmar(ctx, start, end),
     )
 

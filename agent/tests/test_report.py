@@ -68,8 +68,10 @@ async def test_report_month(audit, settings, tmp_path, conn):
     log.observe([("backup.task_result", "failed")], NOV + timedelta(days=12, hours=3))
     log.observe([("backup.task_result", "ok")], NOV + timedelta(days=13, hours=3))
     log.observe([("access.ssh", "warning")], NOV + timedelta(days=20))
+    # Les appels datés du mois du bilan, pas du jour où l'essai tourne.
+    audit.clock = lambda: NOV + timedelta(days=25)
     audit.record(channel="rest", op="system.info", token_id="t", client_ip=None, outcome="ok")
-    audit.record(channel="rest", op="packages.update", token_id="t", client_ip=None, outcome="ok")
+    audit.record(channel="rest", op="devices.pair", token_id="t", client_ip=None, outcome="ok")
     audit.record(channel="rest", op="access.close", token_id="t", client_ip=None, outcome="denied")
     history = history_with_november(tmp_path)
     engine = Engine(
@@ -101,7 +103,7 @@ async def test_report_month(audit, settings, tmp_path, conn):
     assert vol["volume"] == "volume_1" and vol["end_pct"] > vol["start_pct"]
     assert 0 < data["availability"]["read_pct"] <= 100
     assert data["fulmar"]["calls"] >= 3 and data["fulmar"]["denied"] >= 1
-    assert {"op": "packages.update", "count": 1} in data["fulmar"]["writes"]
+    assert {"op": "devices.pair", "count": 1} in data["fulmar"]["writes"]
     assert data["end_state"]["source"] == "current"
     history.close()
 
@@ -138,7 +140,14 @@ async def test_a_first_reading_is_not_an_incident(audit, settings, conn):
     log = VerdictLog(conn)
     log.observe([("access.ssh", "warning"), ("backup.task_result", "ok")], NOV + timedelta(days=26))
     log.observe([("backup.task_result", "failed")], NOV + timedelta(days=26, hours=1))
-    engine = Engine(build_catalog(), FakeDsm({}), audit, settings)
+    # Novembre encore en cours, quel que soit le jour où l'essai tourne.
+    engine = Engine(
+        build_catalog(),
+        FakeDsm({}),
+        audit,
+        settings,
+        wall_clock=lambda: NOV + timedelta(days=26, hours=2),
+    )
     engine.verdicts = log
     env = await engine.run(
         "report.month",
@@ -153,3 +162,33 @@ async def test_a_first_reading_is_not_an_incident(audit, settings, conn):
         "access.ssh",
         "backup.task_result",
     }
+
+
+async def test_a_first_reading_is_not_an_incident_the_next_month_either(audit, settings, conn):
+    """Un contrôle en alerte depuis le premier relevé ne devient pas, le mois suivant, un
+    incident « ouvert depuis » ce relevé ; un vrai incident encore ouvert, si (vu sur le NAS
+    d'essai le 2026-12-01 : 17 « incidents » en décembre, aucun en novembre)."""
+    log = VerdictLog(conn)
+    log.observe([("access.ssh", "warning"), ("backup.task_result", "ok")], NOV + timedelta(days=26))
+    log.observe([("backup.task_result", "failed")], NOV + timedelta(days=26, hours=1))
+    dec = datetime(2026, 12, 1, 0, 10, tzinfo=UTC)
+    log.observe([("access.ssh", "warning"), ("backup.task_result", "failed")], dec)
+    engine = Engine(
+        build_catalog(),
+        FakeDsm({}),
+        audit,
+        settings,
+        wall_clock=lambda: dec + timedelta(hours=9),
+    )
+    engine.verdicts = log
+    env = await engine.run(
+        "report.month",
+        {"month": "2026-12"},
+        principal("audit:checks"),
+        channel="rest",
+        client_ip=None,
+    )
+    incidents = [(i["check_id"], i["recovered_at"]) for i in env.data["incidents"]]
+    assert incidents == [("backup.task_result", None)]
+    # access.ssh reste visible, dans l'état de fin.
+    assert "access.ssh" in {f["id"] for f in env.data["end_state"]["failing"]}

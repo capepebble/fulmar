@@ -76,10 +76,10 @@ describe("briefLine", () => {
     const r = mapReport(REPORT);
     if (!r) throw new Error("bilan attendu");
     expect(briefLine(r, "fr")).toBe(
-      "1 incident, résolu ; lu 99,8 % du temps ; Volume 1 à 64 % ; 1 mise à jour faite.",
+      "1 incident, résolu ; lu 99,8 % du temps ; Volume 1 à 64 %.",
     );
     expect(briefLine(r, "en")).toBe(
-      "1 incident, resolved; read 99.8% of the time; Volume 1 at 64%; 1 update done.",
+      "1 incident, resolved; read 99.8% of the time; Volume 1 at 64%.",
     );
   });
 });
@@ -102,11 +102,11 @@ describe("demoReport", () => {
 
 describe("writeWords", () => {
   it("dit chaque écriture en mots", () => {
-    expect(writeWords({ op: "updates.protect", count: 4 }, "fr")).toBe(
-      "4 protections changées",
+    expect(writeWords({ op: "devices.revoke", count: 4 }, "fr")).toBe(
+      "4 téléphones retirés",
     );
-    expect(writeWords({ op: "access.close", count: 1 }, "en")).toBe(
-      "1 access closed",
+    expect(writeWords({ op: "devices.pair", count: 2 }, "en")).toBe(
+      "2 pairing codes opened",
     );
     expect(writeWords({ op: "made.up", count: 2 }, "fr")).toBe("made.up (2)");
   });

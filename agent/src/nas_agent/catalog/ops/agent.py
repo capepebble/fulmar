@@ -1,6 +1,8 @@
-"""Opérations sur l'agent lui-même : version, journal."""
+"""Opérations sur l'agent lui-même : version, journal, la tâche qui lit le NAS."""
 
 from __future__ import annotations
+
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -42,6 +44,32 @@ class AuditTail(BaseModel):
     entries: list[AuditEntryOut]
 
 
+class ReleveurState(BaseModel):
+    link: Literal["releveur", "fixtures", "none"] = Field(
+        description="How this NAS is read: its boot-up task (the releveur), recorded answers, "
+        "or nothing (the root of a hub)."
+    )
+    text: str | None = Field(
+        description="Fingerprint of the text running on the NAS, as its last deposit gives it; "
+        "null before the first one."
+    )
+    current: bool | None = Field(
+        description="That text is this engine version's; null when unknown."
+    )
+
+
+def _releveur(ctx: OpContext, _responses) -> ReleveurState:
+    from nas_agent.releveur.text import current_text_fingerprint
+
+    sources = ctx.access
+    link = sources.link if sources is not None else "none"
+    reader = sources.releveur_text if sources is not None else None
+    text = reader() if reader is not None else None
+    return ReleveurState(
+        link=link, text=text, current=None if text is None else text == current_text_fingerprint()
+    )
+
+
 def _info(ctx: OpContext, _responses) -> AgentInfo:
     return AgentInfo(
         agent_version=__version__,
@@ -61,6 +89,20 @@ def _audit_tail(ctx: OpContext, _responses) -> AuditTail:
 
 
 OPERATIONS = [
+    Operation(
+        id="agent.releveur",
+        title="Agent: the task that reads this NAS",
+        description=(
+            "How this NAS is read, and whether the text of its boot-up task runs this engine "
+            "version's program (the fingerprint, same on every NAS of a version)."
+        ),
+        kind="read",
+        scope="system:read",
+        path="/agent/releveur",
+        result_model=ReleveurState,
+        transform=_releveur,
+        cache_ttl=0,
+    ),
     Operation(
         id="agent.info",
         title="Agent: version and scopes",

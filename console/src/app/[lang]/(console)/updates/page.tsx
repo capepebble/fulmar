@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { FleetRollout } from "@/components/fleet/fleet-rollout";
 import {
   type UpdatableNas,
   UpdatesBoard,
@@ -8,10 +7,6 @@ import {
 import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
-import { loadAgents, localAgent } from "@/lib/agents/config";
-import { mapRollouts, rolloutKey } from "@/lib/agents/rollouts";
-import { fleetRollouts } from "@/lib/agents/setup";
-import { readProtections } from "@/lib/agents/updates-read";
 import { getFleet } from "@/lib/fleet";
 
 export async function generateMetadata({
@@ -50,45 +45,20 @@ export default async function UpdatesPage({
   );
 }
 
-/** Les paquets en retard sur le catalogue de Synology, NAS par NAS, à mettre à jour d'ici. */
+/** DSM et les paquets en retard sur le catalogue de Synology, NAS par NAS ; Fulmar n'installe
+ * rien, il dit où le faire dans DSM. */
 async function Updates({ lang }: { lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const fleet = await getFleet(lang);
   const now = new Date();
-  const agents = loadAgents();
   const withAgent = fleet.filter((n) => n.agent.kind !== "none");
-  // Les protections de chaque NAS, lues sur son agent ; et, dans le moteur, les déroulés du hub.
-  const [held, rollouts] = await Promise.all([
-    Promise.all(
-      withAgent.map((n) =>
-        n.live && n.agent.kind === "ok" ? readProtections(n.id, lang) : null,
-      ),
-    ),
-    localAgent() ? fleetRollouts() : null,
-  ]);
-  const updatable: UpdatableNas[] = withAgent.map((n, i) => ({
+  // Un NAS qui n'a pas été lu ne dit rien de ses mises à jour : il ne compte pas pour « à jour ».
+  const read = withAgent.filter((n) => n.agent.kind === "ok");
+  const unread = withAgent.filter((n) => n.agent.kind !== "ok");
+  const updatable: UpdatableNas[] = read.map((n) => ({
     id: n.id,
     name: n.name,
     model: n.model,
-    live: n.live,
-    held: (() => {
-      const got = held[i];
-      return got?.ok
-        ? {
-            frozen: got.value.frozen,
-            dsmLocked: got.value.dsmLocked,
-            note: got.value.note,
-            reasons: got.value.held,
-          }
-        : null;
-    })(),
-    folder: n.folder
-      ? { id: n.folder.id, name: n.folder.name, rank: n.folder.rank }
-      : null,
-    rolloutKey: (() => {
-      const agent = agents.find((a) => a.id === n.id);
-      return agent ? rolloutKey(agent) : null;
-    })(),
     dsm: n.dsmUpdate?.available
       ? { current: n.dsmUpdate.current, available: n.dsmUpdate.available }
       : null,
@@ -130,24 +100,22 @@ async function Updates({ lang }: { lang: Locale }) {
                 `${total} ${total === 1 ? "update" : "updates"}${security ? `, ${security} for security` : ""}`,
                 `${total} ${total > 1 ? "mises à jour" : "mise à jour"}${security ? `, dont ${security} de sécurité` : ""}`,
               )
-            : t("All up to date", "Tout est à jour")
+            : unread.length
+              ? t(
+                  `Nothing to install on the NAS read; ${unread.length} not read`,
+                  `Rien à installer sur les NAS lus ; ${unread.length} non ${unread.length > 1 ? "lus" : "lu"}`,
+                )
+              : t("All up to date", "Tout est à jour")
         }
-        state={security ? "warning" : "ok"}
+        state={security ? "warning" : unread.length ? "unknown" : "ok"}
         readAt={readAt}
         now={now}
       />
-      {rollouts ? (
-        <FleetRollout
-          lang={lang}
-          fleet={updatable}
-          initial={
-            rollouts.ok
-              ? mapRollouts(rollouts.body)
-              : { reason: rollouts.error[lang] }
-          }
-        />
-      ) : null}
-      <UpdatesBoard lang={lang} fleet={updatable} />
+      <UpdatesBoard
+        lang={lang}
+        fleet={updatable}
+        unread={unread.map((n) => ({ id: n.id, name: n.name }))}
+      />
     </>
   );
 }

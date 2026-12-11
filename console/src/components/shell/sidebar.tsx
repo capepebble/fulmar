@@ -4,6 +4,7 @@ import {
   CircleAlert,
   DatabaseBackup,
   FileText,
+  KeyRound,
   LayoutGrid,
   LogOut,
   Monitor,
@@ -71,7 +72,7 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
       >
         <Search className="icon" aria-hidden="true" />
         <span className="grow text-left">
-          {tr(lang, { en: "Search for a NAS", fr: "Rechercher un NAS" })}
+          {tr(lang, { en: "Go to…", fr: "Aller à…" })}
         </span>
         <span className="kbd">⌘K</span>
       </button>
@@ -149,6 +150,16 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
           <ThemeChoice />
           <LanguageChoice />
         </span>
+        {canSignOut ? (
+          <Link
+            href="/account"
+            className="nav-i"
+            aria-current={current(pathname, "/account")}
+          >
+            <KeyRound className="icon size-4" aria-hidden="true" />
+            {tr(lang, { en: "Your access", fr: "Votre accès" })}
+          </Link>
+        ) : null}
         {canSignOut ? (
           <form action={signOut}>
             <button type="submit" className="nav-i w-full">

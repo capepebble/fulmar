@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from nas_agent.catalog.ops import build_catalog
-from nas_agent.dsm.gateway import DsmCertificateError, DsmError, DsmUnreachable, DsmUnsupported
+from nas_agent.dsm.gateway import DsmError, DsmUnreachable, DsmUnsupported
 from nas_agent.engine import Engine
 from nas_agent.history import HistoryStore
 from nas_agent.sampler import SAMPLED_OPS, Sampler, error_code
@@ -309,7 +309,6 @@ async def test_errors_never_stop_the_loop(audit, settings, store, wall, monkeypa
     ("exc", "code"),
     [
         (DsmUnsupported("x"), ("unsupported", None)),
-        (DsmCertificateError("x"), ("dsm_certificate", None)),
         (DsmUnreachable("x"), ("dsm_unreachable", None)),
         (TimeoutError(), ("dsm_unreachable", None)),
         (DsmError(119), ("dsm_error", 119)),

@@ -1,13 +1,16 @@
-# Le moteur : l'agent et la console d'un NAS, en un seul projet (Container Manager ou
-# `docker compose up -d`). Mode d'emploi : INSTALL.md, à côté. Les images sont tirées de
-# ghcr.io/capepebble ; pour les construire depuis un clone du dépôt, ajouter compose.build.yaml.
+# Le moteur : le hub et sa console, en un seul projet (Container Manager ou
+# `docker compose up -d`), sur un NAS ou une autre machine. Mode d'emploi : INSTALL.md, à côté.
+# Les images sont tirées de ghcr.io/capepebble ; pour les construire depuis un clone du dépôt,
+# ajouter compose.build.yaml.
 #
-# Seule la console est publiée, sur le port 3410 du NAS, en HTTPS seulement (certificat créé au
-# premier lancement, empreinte dans son journal ; une adresse en http:// renvoie vers https://).
-# L'agent n'est joint que par elle, sur le réseau du projet. Au premier lancement, ouvrir
-# https://<adresse du NAS>:3410 : la console demande le code d'installation écrit dans son
-# journal, puis un mot de passe, puis le compte de service DSM de l'agent. Rien n'est ouvert
-# sur Internet.
+# Le moteur ne se connecte à aucun DSM et ne garde aucun mot de passe (bloc 1 du 2026-12-08) :
+# chaque NAS se relie par un texte que la console donne, collé dans une tâche de démarrage de son
+# DSM ; il dépose ses relevés sur le port du dépôt. Deux ports publiés, HTTPS seulement : la
+# console (3410, son certificat créé au premier lancement, empreinte dans son journal) et le
+# dépôt (3420, son propre certificat, dont le texte collé épingle l'empreinte). Au premier
+# lancement, ouvrir https://<adresse de la machine>:3410 : la console demande le code
+# d'installation écrit dans son journal, puis un mot de passe ; le parc est vide, « Ajouter un
+# NAS » donne le texte. Rien n'est ouvert sur Internet.
 name: nas-agent
 
 services:
@@ -18,16 +21,28 @@ services:
       NAS_AGENT_BIND_HOST: 0.0.0.0
       NAS_AGENT_ALLOW_NON_LOOPBACK: "1"
       NAS_AGENT_PUBLIC_HOSTS: agent
-      # L'agent écrit lui-même le jeton de la console, limité au réseau du projet.
+      # L'agent écrit lui-même le jeton de la console, limité à l'adresse de la console.
       NAS_AGENT_CONSOLE_TOKEN_FILE: /shared/console-token
-      NAS_AGENT_CONSOLE_CIDR: ${NAS_SUBNET:-172.29.54.0/24}
+      NAS_AGENT_CONSOLE_CIDR: ${CONSOLE_ADDRESS:-172.29.54.10}/32
       # Langue des alertes (courriel, ntfy, webhook, téléphones) ; la console choisit la sienne.
       NAS_AGENT_LANGUAGE: ${NAS_LANGUAGE:-en}
-      # NAS que ce hub peut suivre en plus du sien (« Ajouter un NAS » dans la console).
+      # NAS que ce hub peut suivre (« Ajouter un NAS » dans la console).
       NAS_AGENT_FLEET_MAX: ${NAS_FLEET_MAX:-50}
+      # Un hub : il ne lit aucun DSM ; les relevés arrivent par la console, sur son port de
+      # dépôt, et l'agent les reçoit sur le réseau du projet (8770, jamais publié).
+      NAS_AGENT_HUB: "1"
+      NAS_AGENT_DEPOSIT_PORT: "8770"
+      # Le certificat public du dépôt, écrit par la console (jamais sa clé), pour l'empreinte
+      # que le texte collé épingle.
+      NAS_AGENT_DEPOSIT_CERT: /deposit/deposit-cert.pem
+      # La console relaie l'API et le MCP de chaque NAS (`/api/…` sur son port) : l'adresse
+      # d'origine qu'elle transmet ne fait foi que venant d'elle, pas de la passerelle du
+      # réseau (la machine hôte) ni d'un autre conteneur.
+      NAS_AGENT_TRUSTED_PROXIES: ${CONSOLE_ADDRESS:-172.29.54.10}
     volumes:
       - agent-data:/data
       - console-token:/shared
+      - deposit-cert:/deposit:ro
     networks:
       - nas
     read_only: true
@@ -53,6 +68,8 @@ services:
       - agent
     ports:
       - "${CONSOLE_PORT:-3410}:3000"
+      # Le dépôt des NAS, même port dedans et dehors : la console le propose dans le texte.
+      - "${DEPOSIT_PORT:-3420}:${DEPOSIT_PORT:-3420}"
     environment:
       NAS_CONSOLE_AUTH: password
       # HTTPS seulement : le mot de passe ne passe jamais en clair.
@@ -63,13 +80,24 @@ services:
       NAS_CONSOLE_AGENT_URL: http://agent:8765
       NAS_CONSOLE_AGENT_TOKEN_FILE: /shared/console-token
       NAS_CONSOLE_TZ: ${TZ:-Europe/Paris}
+      # L'adresse de dépôt : son port, l'agent qu'elle relaie, et où publier son certificat.
+      NAS_CONSOLE_DEPOSIT_PORT: ${DEPOSIT_PORT:-3420}
+      NAS_CONSOLE_DEPOSIT_UPSTREAM: http://agent:8770
+      NAS_CONSOLE_DEPOSIT_CERT_OUT: /deposit/deposit-cert.pem
+      # Les noms et adresses IPv4 par lesquels on joint la console (« nas.local,192.168.1.10 ») :
+      # son certificat les porte, pour qu'un outil (votre IA, un script) puisse le vérifier. Vide :
+      # localhost seulement. Changer la liste refait le certificat (l'avertissement revient).
+      NAS_CONSOLE_TLS_NAMES: ${CONSOLE_NAMES:-}
       HOSTNAME: 0.0.0.0
       PORT: "3000"
     volumes:
       - console-data:/data
       - console-token:/shared:ro
+      - deposit-cert:/deposit
     networks:
-      - nas
+      nas:
+        # Adresse fixe : le hub ne croit qu'elle (jeton de la console, adresse transmise).
+        ipv4_address: ${CONSOLE_ADDRESS:-172.29.54.10}
     read_only: true
     # Racine en lecture seule : Next.js n'écrit qu'en mémoire.
     tmpfs:
@@ -85,8 +113,8 @@ services:
     cpu_shares: 512
     restart: always
 
-# Sous-réseau fixe : l'agent joint DSM par la passerelle du réseau (le NAS lui-même), qui ne doit
-# pas changer quand le projet est recréé. À changer s'il recouvre un réseau du site.
+# Sous-réseau fixe : la console y garde son adresse (CONSOLE_ADDRESS), la seule que le hub croie,
+# quand le projet est recréé. À changer s'il recouvre un réseau du site, avec CONSOLE_ADDRESS.
 networks:
   nas:
     ipam:
@@ -98,3 +126,4 @@ volumes:
   agent-data:
   console-data:
   console-token:
+  deposit-cert:

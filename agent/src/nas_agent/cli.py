@@ -1,16 +1,25 @@
-"""Ligne de commande : nas-agent serve | ops | enroll | token … | audit … | relay … | notify …"""
+"""Ligne de commande : nas-agent serve | ops | token … | audit … | relay … | notify … | releveur …
+
+L'enrôlement par mot de passe (`enroll`) et la sonde de DSM (`probe`) sont retirés avec le compte
+de l'agent (bloc 1 du 2026-12-08) : le moteur ne se connecte plus à aucun DSM."""
 
 from __future__ import annotations
 
 import argparse
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 from nas_agent import __version__
 from nas_agent.audit import AuditLog
-from nas_agent.config import DEFAULT_DATA_DIR, ConfigError, Settings, load_settings
+from nas_agent.config import (
+    DEFAULT_DATA_DIR,
+    ConfigError,
+    Settings,
+    drop_old_dsm_settings,
+    load_settings,
+)
 from nas_agent.db import open_db, transaction
 from nas_agent.tokens import KNOWN_SCOPES, TokenStore
 
@@ -20,27 +29,17 @@ def _data_dir(args: argparse.Namespace) -> Path:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="nas-agent", description="Read-only agent of a Synology NAS.")
+    p = argparse.ArgumentParser(
+        prog="nas-agent",
+        description="Fulmar's engine: a hub that reads Synology NAS linked by the releveur.",
+    )
     p.add_argument("--version", action="version", version=f"nas-agent {__version__}")
     p.add_argument("--data-dir", help="Data folder (default: $NAS_AGENT_DATA_DIR or /data).")
     sub = p.add_subparsers(dest="command", required=True)
 
-    serve = sub.add_parser("serve", help="Run the REST and MCP API.")
+    serve = sub.add_parser("serve", help="Run the hub (NAS_AGENT_HUB=1): REST and MCP API.")
     serve.add_argument("--fixtures", type=Path, help="Development: recorded answers.")
     sub.add_parser("ops", help="List the catalog operations.")
-    probe = sub.add_parser("probe", help="Read-only DSM discovery probe.")
-    probe.add_argument(
-        "--out",
-        type=Path,
-        help="Folder for raw answers (default: <data-dir>/probe-out). Never in the repository.",
-    )
-    enroll = sub.add_parser("enroll", help="Enroll the agent with the NAS's DSM.")
-    enroll.add_argument(
-        "--public-host",
-        action="append",
-        default=[],
-        help="Public name of the agent (e.g. nas-agent-x.tailnet.ts.net).",
-    )
 
     token = sub.add_parser("token", help="Manage access tokens.").add_subparsers(
         dest="action", required=True
@@ -73,6 +72,9 @@ def _parser() -> argparse.ArgumentParser:
     from nas_agent.notify import cli as notify_cli
 
     notify_cli.add_parser(sub)
+    from nas_agent.releveur import cli as releveur_cli
+
+    releveur_cli.add_parser(sub)
     return p
 
 
@@ -91,14 +93,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "serve":
         return _serve(data_dir, args.fixtures)
 
-    if args.command == "probe":
-        return _probe(data_dir, args.out)
-
-    if args.command == "enroll":
-        from nas_agent.enroll import run_enroll
-
-        return run_enroll(data_dir, args.public_host)
-
     if args.command == "relay":
         from nas_agent.relay import cli as relay_cli
 
@@ -108,6 +102,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         from nas_agent.notify import cli as notify_cli
 
         return notify_cli.run(args, data_dir)
+
+    if args.command == "releveur":
+        from nas_agent.releveur import cli as releveur_cli
+
+        return releveur_cli.run(args, data_dir)
 
     db_path = data_dir / "agent.db"
     if not db_path.exists() and not (args.command == "token" and args.action == "create"):
@@ -138,96 +137,30 @@ def server_options(settings: Settings) -> dict[str, object]:
     return options
 
 
-def serve_mode(data_dir: Path, env: Mapping[str, str], fixtures: Path | None) -> str:
-    """« setup » : dans le projet du moteur, l'agent attend d'être enrôlé par la console."""
-    from nas_agent.setup import is_enrolled
-
-    if fixtures is None and env.get("NAS_AGENT_CONSOLE_TOKEN_FILE") and not is_enrolled(data_dir):
-        return "setup"
-    return "normal"
-
-
-def _wait_for_enrollment(env: Mapping[str, str]) -> bool:
-    """L'agent en attente, jusqu'à son enrôlement par la console ; vrai s'il a été enrôlé."""
-    import uvicorn
-
-    from nas_agent.setup import (
-        Enroller,
-        create_setup_app,
-        ensure_console_token,
-        is_enrolled,
-        load_setup_settings,
-    )
-
-    setup = load_setup_settings(env)
-    if setup is None:  # serve_mode l'a vérifié
-        return False
-    conn = open_db(setup.data_dir / "agent.db")
-    tokens, audit = TokenStore(conn), AuditLog(conn)
-    ensure_console_token(tokens, setup.console_token_file, setup.console_cidrs)
-    server: uvicorn.Server | None = None
-
-    def enrolled() -> None:
-        # La réponse part, puis le serveur d'attente s'arrête et l'agent démarre pour de bon.
-        if server is not None:
-            server.should_exit = True
-
-    app = create_setup_app(setup, tokens, audit, Enroller(), enrolled)
-    server = uvicorn.Server(
-        uvicorn.Config(app, host=setup.bind_host, port=setup.bind_port, **_UVICORN)
-    )
-    print("Agent waiting for enrollment: open the project's console.", file=sys.stderr)
-    server.run()
-    conn.close()
-    return is_enrolled(setup.data_dir)
-
-
 def _serve(data_dir: Path, fixtures: Path | None) -> int:
     import uvicorn
 
     from nas_agent.app_factory import build_runtime
 
     env = dict(os.environ, NAS_AGENT_DATA_DIR=str(data_dir))
-    while True:
-        try:
-            if serve_mode(data_dir, env, fixtures) == "setup" and not _wait_for_enrollment(env):
-                return 0  # arrêté avant d'être enrôlé
-            settings = load_settings(data_dir / "config.toml", env)
-        except ConfigError as exc:
-            print(f"Configuration invalide : {exc}", file=sys.stderr)
-            return 2
+    try:
+        drop_old_dsm_settings(data_dir / "config.toml")
+        settings = load_settings(data_dir / "config.toml", env)
         runtime = build_runtime(settings, fixtures=fixtures)
-        server = uvicorn.Server(
-            uvicorn.Config(
-                runtime.app,
-                host=settings.bind_host,
-                port=settings.bind_port,
-                **server_options(settings),  # type: ignore[arg-type]
-            )
+    except ConfigError as exc:
+        print(f"Invalid configuration: {exc}", file=sys.stderr)
+        return 2
+    server = uvicorn.Server(
+        uvicorn.Config(
+            runtime.app,
+            host=settings.bind_host,
+            port=settings.bind_port,
+            **server_options(settings),  # type: ignore[arg-type]
         )
-
-        def stop(server: uvicorn.Server = server) -> None:
-            server.should_exit = True
-
-        runtime.control.stop = stop
-        server.run()
-        runtime.close()
-        # Détaché de Fulmar (agent.detach) : l'agent attend une nouvelle installation, dans le
-        # même processus. Arrêté autrement, il s'arrête.
-        if not runtime.control.detached or fixtures is not None:
-            return 0
-        print("Agent detached from Fulmar: waiting for a new installation.", file=sys.stderr)
-
-
-def _probe(data_dir: Path, out: Path | None) -> int:
-    from nas_agent.dsm.credentials import load_credentials
-    from nas_agent.dsm.gateway import DsmGateway
-    from nas_agent.probe import probe_main
-
-    env = dict(os.environ, NAS_AGENT_DATA_DIR=str(data_dir))
-    settings = load_settings(data_dir / "config.toml", env)
-    gateway = DsmGateway(settings.dsm, load_credentials(settings.credentials_path), concurrency=1)
-    return probe_main(gateway, out or data_dir / "probe-out")
+    )
+    server.run()
+    runtime.close()
+    return 0
 
 
 def _token(args: argparse.Namespace, tokens: TokenStore, audit: AuditLog) -> int:

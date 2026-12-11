@@ -2,6 +2,7 @@
 
 import {
   CircleAlert,
+  KeyRound,
   LayoutGrid,
   LogOut,
   RefreshCw,
@@ -52,6 +53,15 @@ export function MobileBars({ canSignOut = false }: { canSignOut?: boolean }) {
           <Logo className="h-[22px] w-auto" />
         </Link>
         <span className="flex items-center">
+          {canSignOut ? (
+            <Link
+              href="/account"
+              aria-label={tr(lang, { en: "Your access", fr: "Votre accès" })}
+              className="flex size-11 items-center justify-center rounded-full text-fg-3 active:scale-90 transition-transform"
+            >
+              <KeyRound className="icon size-5" aria-hidden="true" />
+            </Link>
+          ) : null}
           {canSignOut ? (
             <form action={signOut}>
               <button

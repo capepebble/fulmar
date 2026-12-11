@@ -8,6 +8,7 @@ import { agentToken, tokenSource } from "./config";
 import { readPath } from "./fetch";
 import { forgetHistory, readHistory } from "./history";
 import { mapNas, offlineNas } from "./map";
+import { settleName } from "./names";
 import { consoleTimeZone } from "./time";
 import {
   type AgentConfig,
@@ -27,6 +28,8 @@ async function readAgent(agent: AgentConfig, lang: Locale): Promise<Nas> {
   const token = agentToken(agent);
   if (!token)
     return remember(
+      agent,
+      lang,
       offlineNas(
         agent,
         tr(lang, {
@@ -48,23 +51,19 @@ async function readAgent(agent: AgentConfig, lang: Locale): Promise<Nas> {
   const reads = Object.fromEntries(
     keys.map((key, i) => [key, results[i]]),
   ) as AgentReads;
-  return remember(mapNas(agent, reads, new Date(), consoleTimeZone(), lang));
-}
-
-/** Le nom lu dans DSM, pour les NAS nommés comme DSM les nomme (agent du projet, NAS ajoutés
- * au hub) : le titre de l'onglet le donne sans rien relire. */
-const names = new Map<string, string>();
-
-export function readName(nasId: string): string | undefined {
-  return names.get(nasId);
+  return remember(
+    agent,
+    lang,
+    mapNas(agent, reads, new Date(), consoleTimeZone(), lang),
+  );
 }
 
 /** Après chaque lecture neuve : la mémoire note les états et la lecture réussie, puis donne
  * « vu le » de chaque point et la dernière lecture d'un agent muet. */
-function remember(nas: Nas): Nas {
+function remember(agent: AgentConfig, lang: Locale, read: Nas): Nas {
   const m = memory();
+  const nas = settleName(agent, read, m, lang);
   if (nas.agent.kind === "ok") {
-    names.set(nas.id, nas.name);
     m.observe(nas.id, nas.checks, nas.agent.readAt);
     m.agentRead(nas.id, nas.agent.readAt);
     const seen: Record<string, string> = {};

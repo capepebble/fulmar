@@ -6,7 +6,7 @@ import pytest
 from nas_agent.catalog.ops import build_catalog
 from nas_agent.catalog.ops.checks import _ago
 from nas_agent.config import AuditThresholds
-from nas_agent.dsm.gateway import DsmError, DsmUnreachable, DsmUnsupported
+from nas_agent.dsm.gateway import DsmError, DsmNoAnswer, DsmUnreachable, DsmUnsupported
 from nas_agent.engine import Engine, OpError
 from tests.conftest import FakeDsm, principal
 from tests.real_nas import SynologyPages, nas_responses, real
@@ -17,9 +17,7 @@ READ_AT = datetime(2026, 11, 9, 9, 37, 57, tzinfo=UTC)
 
 async def run(audit, settings, responses=None, *scopes, at=READ_AT):
     dsm = FakeDsm(nas_responses() if responses is None else responses)
-    engine = Engine(
-        build_catalog(), dsm, audit, settings, wall_clock=lambda: at, service_account="claude"
-    )
+    engine = Engine(build_catalog(), dsm, audit, settings, wall_clock=lambda: at)
     engine.synology = SynologyPages()
     env = await engine.run(
         "audit.checks",
@@ -46,6 +44,7 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
     data = await run(audit, settings)
     assert statuses(data) == {
         "system.reachable": "ok",
+        "system.releveur": "ok",
         "system.cpu": "ok",
         "system.memory": "ok",
         "system.temperature": "ok",
@@ -68,7 +67,6 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "access.smb1": "ok",
         "access.cleartext": "ok",
         "access.https": "warning",
-        "access.closing": "ok",
         "access.logins": "ok",
         "certificates.validity": "ok",
         "backup.recent_success": "failed",
@@ -140,12 +138,12 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "title": "Double authentification des administrateurs",
         "severity": "high",
         "status": "failed",
-        "observed": "1 administrateur actif sans double authentification, compte de l'agent "
-        "exclu ; double authentification imposée : à personne.",
+        "observed": "2 administrateurs actifs sans double authentification ; double "
+        "authentification imposée : à personne.",
         "expected": "Tous les administrateurs actifs ont la double authentification.",
-        "advice": "Activer la double authentification sur chaque compte administrateur. "
-        "L'imposer aux administrateurs bloquerait aussi le compte de l'agent, tant qu'il n'a pas "
-        "de jeton d'appareil.",
+        "advice": "Activer la double authentification sur chaque compte administrateur, puis "
+        "l'imposer aux administrateurs (Panneau de configuration, Sécurité, Compte). Fulmar n'a "
+        "pas de compte : rien de son côté ne s'en trouve bloqué.",
         "items": [],
         "sources": ["users.list", "security.settings"],
     }
@@ -191,7 +189,9 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
 
 async def test_audit_names_accounts_only_with_personal_read(audit, settings):
     data = await run(audit, settings, None, "audit:checks", "personal:read")
-    assert by_id(data)["accounts.admin_two_factor"]["items"] == ["utilisateur"]
+    # Le compte « claude » de l'ancien agent n'est plus mis à part : un administrateur sans
+    # double authentification comme un autre (bloc 1 du 2026-12-08).
+    assert by_id(data)["accounts.admin_two_factor"]["items"] == ["utilisateur", "claude"]
     data = await run(audit, settings, None, "audit:checks", "system:read", "security:read")
     assert by_id(data)["accounts.admin_two_factor"]["items"] == []
 
@@ -246,6 +246,37 @@ async def test_audit_fails_when_dsm_is_unreachable(audit, settings):
     with pytest.raises(OpError) as info:
         await run(audit, settings, responses)
     assert info.value.status == 503
+
+
+def silence(responses, prefix):
+    """Les appels de cette API restent sans réponse."""
+    names = [name for name in responses if name.startswith(prefix)]
+    assert names
+    return responses | dict.fromkeys(names, DsmNoAnswer("x"))
+
+
+async def test_one_silent_package_costs_only_its_checks(audit, settings):
+    # Premier passage sur le premier vrai NAS (2026-12-03) : les 48 contrôles étaient perdus.
+    before = statuses(await run(audit, settings))
+    responses = silence(nas_responses(), "SYNO.ActiveBackupGSuite")
+    data = await run(audit, settings, responses)
+    after = statuses(data)
+    assert {c for c in before if before[c] != after[c]} == {"backup.cloud_accounts"}
+    check = by_id(data)["backup.cloud_accounts"]
+    assert (check["status"], check["observed"]) == (
+        "unknown",
+        "Lecture impossible : backup.activebackup_cloud n'a pas répondu à temps.",
+    )
+    assert data["unavailable"][-1]["reason"] == "no_answer"
+
+
+async def test_a_silent_secondary_read_never_makes_a_false_verdict(audit, settings):
+    # « Dossiers sauvegardés » lit aussi Active Backup, par une fonction d'aide : sans elle, un
+    # dossier qui reçoit des sauvegardes passerait pour oublié.
+    responses = silence(nas_responses(), "SYNO.ActiveBackup.")
+    checks = by_id(await run(audit, settings, responses))
+    assert checks["backup.coverage"]["status"] == "unknown"
+    assert "backup.activebackup" in checks["backup.coverage"]["observed"]
 
 
 async def test_backup_age_needs_the_nas_offset(audit, settings):
@@ -375,7 +406,7 @@ def test_audit_checks_scope_and_composition():
         "backup.activebackup",
         "backup.activebackup_cloud",
         "updates.synology",
-        "access.watch",
+        "agent.releveur",
     }
 
 

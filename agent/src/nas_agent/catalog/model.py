@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from nas_agent.history import HistoryStore
     from nas_agent.relay.service import RelayService
 
+# « action » : un geste de l'agent lui-même (appairer un téléphone), jamais un appel à DSM ; le
+# moteur n'écrit plus rien dans DSM depuis le bloc 1 du 2026-12-08.
 Kind = Literal["read", "action"]
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
@@ -73,6 +75,10 @@ class DsmCall:
     # Un refus de DSM devient la réponse {"_dsm_error": {"code", "details"}} : la transformation
     # en lit les raisons (vérification avant une mise à jour). Jamais gardé en cache.
     keep_error: bool = False
+    # Paramètres qui portent le début d'une fenêtre de temps : {nom: secondes}. Leur valeur est
+    # « l'heure de la lecture moins tant de secondes », à la minute, calculée par qui lit : le
+    # moteur, ou le releveur sur le NAS. Jamais une date écrite d'avance (revue du 2026-12-07).
+    since: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -90,22 +96,18 @@ class OpContext:
     visible_ops: tuple[str, ...] = ()
     # Heure de la plus ancienne réponse DSM utilisée, pour les durées (« expire dans 12 jours »).
     fetched_at: datetime | None = None
-    # Compte DSM de l'agent : signalé comme tel dans les listes de comptes.
-    service_account: str | None = None
+    # Heure du calcul (horloge de l'agent) : les contrôles qui comparent à « maintenant »
+    # (échéance d'un accès, silence de DSM, fenêtres de l'historique) jugent à cette heure, pas à
+    # celle d'une lecture gardée en cache, qui peut dater de six heures (SMART).
+    now: datetime | None = None
     # Historique des constantes relevées par l'agent ; None si le relevé est désactivé.
     history: HistoryStore | None = None
     # Module relay (téléphones appairés) ; None hors de `nas-agent serve`.
     relay: RelayService | None = None
     # Lecteur des pages de Synology (nas_agent.synology.SynologyFeed) ; None hors de `serve`.
     synology: Any = None
-    # Mises à jour des paquets (nas_agent.updates.UpdateService) ; None hors de `serve`.
-    updates: Any = None
-    # Jetons, parc et détachement (nas_agent.access.AccessSources) ; None hors de `serve`.
+    # Jetons et parc (nas_agent.access.AccessSources) ; None hors de `serve`.
     access: Any = None
-    # Gardien des accès (nas_agent.access_guard.AccessGuard) ; None hors de `serve`.
-    guard: Any = None
-    # Protections du NAS (nas_agent.protections.ProtectionStore) ; None : rien de protégé.
-    protections: Any = None
     # Journal des verdicts (nas_agent.verdicts.VerdictLog) ; None hors de `serve`.
     verdicts: Any = None
     # Langue des textes composés (verdicts) : celle de la requête, sinon celle de l'agent.
@@ -117,7 +119,7 @@ class SubResult:
     """Lecture faite par une opération composée : son résultat, ou la raison de son échec.
 
     `error` : « unsupported » (API absente), « dsm_error » (refus de DSM, `dsm_code`),
-    « unexpected » (réponse de forme inattendue).
+    « unexpected » (réponse de forme inattendue), « no_answer » (pas de réponse dans le délai).
     """
 
     result: BaseModel | None
@@ -173,6 +175,8 @@ class Catalog:
                 raise ValueError(f"Duplicate operation or path: {op.id} {op.path}")
             if op.scope not in KNOWN_SCOPES:
                 raise ValueError(f"Unknown scope for {op.id}: {op.scope}")
+            if op.kind == "action" and op.calls:
+                raise ValueError(f"{op.id}: an action never calls DSM")
             _check_each(op)
             _check_composes(op, self._ops)
             if op.params_model is not None:

@@ -1,8 +1,6 @@
 from nas_agent.audit import AuditLog
 from nas_agent.cli import main
-from nas_agent.config import DsmSettings, load_settings
 from nas_agent.db import open_db
-from nas_agent.enroll import choose_tls_mode, render_config
 
 
 def test_token_lifecycle(tmp_path, capsys):
@@ -36,22 +34,20 @@ def test_ops_lists_ids(capsys):
     assert "system.info" in out and "/v1/storage/overview" in out
 
 
-def test_choose_tls_mode():
-    assert choose_tls_mode("ab" * 32, None, False) == ("pin", None, "ab" * 32)
-    assert choose_tls_mode("ab" * 32, "nas.example.org", False) == ("pin", None, "ab" * 32)
-    assert choose_tls_mode("ab" * 32, "nas.example.org", True) == (
-        "hostname",
-        "nas.example.org",
-        None,
-    )
+def test_enroll_and_probe_are_gone(capsys):
+    """Ni enrôlement par mot de passe, ni sonde de DSM : le moteur ne se connecte à aucun DSM."""
+    for command in ("enroll", "probe"):
+        try:
+            main([command])
+        except SystemExit as exc:
+            assert exc.code == 2
+        else:
+            raise AssertionError(f"{command} still exists")
 
 
-def test_rendered_config_loads(tmp_path):
-    dsm = DsmSettings(host="172.17.0.1", tls_mode="pin", tls_fingerprint="cd" * 32)
-    path = tmp_path / "config.toml"
-    path.write_text(render_config(dsm, ["nas-agent-x.tailnet.ts.net"]))
-    s = load_settings(path, env={})
-    assert s.dsm == dsm and s.public_hosts == ["nas-agent-x.tailnet.ts.net"]
+def test_serve_says_what_to_do_without_hub(tmp_path, capsys):
+    assert main(["--data-dir", str(tmp_path), "serve"]) == 2
+    assert "NAS_AGENT_HUB" in capsys.readouterr().err
 
 
 def test_audit_on_missing_db_fails(tmp_path):

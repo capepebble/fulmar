@@ -17,6 +17,9 @@ export interface AgentConfig {
   autoName?: boolean;
   /** Ajouté au hub par la console : il se retire du parc depuis sa page. */
   member?: boolean;
+  /** Relié par le releveur (bloc 1 du 2026-12-08) : une tâche de démarrage de DSM dépose ses
+   * relevés au hub ; aucun compte, aucun mot de passe. */
+  releveur?: boolean;
 }
 
 export interface SystemInfo {
@@ -308,7 +311,6 @@ export interface UsersList {
     admin?: boolean | null;
     disabled?: boolean | null;
     two_factor?: boolean | null;
-    agent_account?: boolean | null;
   }[];
 }
 
@@ -329,7 +331,6 @@ export interface Connections {
     address?: string | null;
     since?: string | null;
     client?: string | null;
-    is_agent?: boolean | null;
   }[];
 }
 

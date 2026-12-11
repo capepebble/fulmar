@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nas_agent.db import transaction
+from nas_agent.dsm.gateway import DsmUnreachable
 from nas_agent.tokens import Principal
 
 log = logging.getLogger(__name__)
@@ -137,6 +138,10 @@ class VerdictLog:
             try:
                 report, _at = await engine.read_internal("audit.checks", None, READER)
                 self.observe([(c.id, c.status) for c in report.checks], datetime.now(UTC))
+            except DsmUnreachable as exc:
+                # Un NAS qui ne répond pas, ou dont le releveur n'a encore rien déposé : rien à
+                # noter, et pas de trace au journal à chaque passage.
+                log.debug("Verdict log skipped: %s", exc)
             except Exception:  # la boucle ne meurt jamais d'une lecture ratée
                 log.exception("Verdict log failed")
             await asyncio.sleep(every_s)

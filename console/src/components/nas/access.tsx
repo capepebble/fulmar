@@ -1,58 +1,32 @@
-import { Globe, KeyRound, Server, Smartphone } from "lucide-react";
+import { KeyRound, Smartphone } from "lucide-react";
 import Link from "next/link";
 import { type Locale, tr } from "@/i18n";
 import {
   type AccessOk,
   type AccessView,
-  accountPhrase,
   type JournalLine,
   rightsWords,
   scopeWords,
   tokenName,
-  whyWords,
 } from "@/lib/agents/access";
+import type { DepositState } from "@/lib/agents/releveur";
 import { date, formatDateTime } from "@/lib/agents/time";
 import { plural } from "@/lib/format";
 import { nasHref } from "../shell/nav";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
-import { DetachNas } from "./detach-nas";
+import {
+  ReleveurConnections,
+  ReleveurCut,
+  ReleveurLead,
+  ReleveurState,
+  ReleveurTools,
+} from "./releveur-access";
 import { RemoveNas } from "./remove-nas";
 
-// Onglet Accès (conception 2026-11-26-carte-sur-table) : ce que Fulmar fait sur ce NAS, qui y
-// accède, vers où il se connecte, comment le couper depuis DSM, son journal ; puis le geste
-// pour le détacher (NAS du projet) ou le retirer du parc (NAS ajouté au hub).
-
-type Where = "engine" | "member" | "agent";
-
-function account(view: AccessOk, lang: Locale): string {
-  return accountPhrase(view.dsm.account, lang);
-}
-
-function Lead({ view, lang }: { view: AccessOk; lang: Locale }) {
-  const who = view.tokens.length + view.tokensOthers;
-  const phones = view.phones ?? 0;
-  const parts = [
-    lang === "en"
-      ? plural(who, "token", "tokens", lang)
-      : plural(who, "jeton", "jetons", lang),
-    ...(phones
-      ? [
-          lang === "en"
-            ? plural(phones, "phone", "phones", lang)
-            : plural(phones, "téléphone", "téléphones", lang),
-        ]
-      : []),
-  ].join(tr(lang, { en: " and ", fr: " et " }));
-  return (
-    <p className="m-0 max-w-[68ch] text-[15px] text-fg-2">
-      {tr(lang, {
-        en: `Fulmar reads this NAS with ${account(view, lang)}. It may update its packages and DSM and close SSH or Telnet, nothing else. ${parts} ${who + phones > 1 ? "reach" : "reaches"} it.`,
-        fr: `Fulmar lit ce NAS avec ${account(view, lang)}. Il peut mettre à jour ses paquets et DSM, et fermer SSH ou Telnet ; rien d'autre. ${parts} y ${who + phones > 1 ? "accèdent" : "accède"}.`,
-      })}
-    </p>
-  );
-}
+// Onglet Accès (conception 2026-11-26-carte-sur-table) : comment Fulmar lit ce NAS (la tâche
+// « Fulmar » de son DSM, bloc 1 du 2026-12-08), ce qu'il lit, qui y accède, vers où il se
+// connecte, comment le couper depuis DSM, son journal ; puis le geste pour le retirer du parc.
 
 function WhatItDoes({ view, lang }: { view: AccessOk; lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
@@ -85,97 +59,21 @@ function WhatItDoes({ view, lang }: { view: AccessOk; lang: Locale }) {
           {t("May change", "Peut modifier")}
         </h3>
       </div>
-      {view.writes.map((w) => {
-        const holders = view.tokens
-          .filter((tk) => tk.scopes.includes(w.scope))
-          .map((tk) => tokenName(tk.label, lang));
-        return (
-          <div key={w.op} className="row justify-between py-2.5">
-            <div className="flex min-w-0 flex-col">
-              <span className="first-letter:uppercase">
-                {scopeWords(w.scope, lang)}
-                {w.scope === "dsm:update"
-                  ? t(" (restarts the NAS)", " (redémarre le NAS)")
-                  : w.scope === "access:close"
-                    ? t(" (never open them)", " (jamais les ouvrir)")
-                    : ""}
-              </span>
-              <span className="meta">
-                {holders.length
-                  ? t(
-                      `right held by ${holders.join(", ")}`,
-                      `droit tenu par ${holders.join(", ")}`,
-                    )
-                  : t(
-                      "no token shown here holds this right",
-                      "aucun jeton montré ici n'a ce droit",
-                    )}
-              </span>
-            </div>
-          </div>
-        );
-      })}
+      <div className="row flex-col items-start gap-0.5 py-2.5">
+        <span>{t("Nothing in DSM", "Rien dans DSM")}</span>
+        <span className="meta">
+          {t(
+            "The task only reads, and runs nothing the hub sends back.",
+            "La tâche ne fait que lire, et n'exécute rien de ce que le hub lui répond.",
+          )}
+        </span>
+      </div>
       <p className="meta m-0 px-[18px] pt-2 pb-4">
         {t(
-          "Nothing else: every read and every change is a fixed call of the agent’s catalog, logged in its journal.",
-          "Rien d'autre : chaque lecture et chaque modification est un appel fixe du catalogue de l'agent, noté à son journal.",
+          "Nothing else: each read is a fixed call written in the pasted text, the same on every NAS of this version.",
+          "Rien d'autre : chaque lecture est un appel fixe écrit dans le texte collé, le même sur tous les NAS de cette version.",
         )}
       </p>
-    </Card>
-  );
-}
-
-function Connections({ view, lang }: { view: AccessOk; lang: Locale }) {
-  const t = (en: string, fr: string) => tr(lang, { en, fr });
-  return (
-    <Card labelledBy="vers-ou">
-      <CardHeader
-        id="vers-ou"
-        title={t("Where it connects", "Vers où il se connecte")}
-      />
-      <div className="row items-start">
-        <Server className="icon mt-0.5 shrink-0 text-fg-3" aria-hidden="true" />
-        <div className="flex min-w-0 flex-col">
-          <span className="font-medium">
-            {t("This NAS’s DSM", "Le DSM de ce NAS")}
-          </span>
-          <span className="meta break-all">
-            {view.dsm.host
-              ? `${view.dsm.host}${view.dsm.port ? `:${view.dsm.port}` : ""}`
-              : "–"}{" "}
-            ·{" "}
-            {view.dsm.pinned
-              ? t("certificate pinned", "certificat épinglé")
-              : t(
-                  "certificate checked by name",
-                  "certificat vérifié par son nom",
-                )}
-          </span>
-        </div>
-      </div>
-      {view.outbound.map((o) => (
-        <div key={`${o.why}-${o.to}`} className="row items-start">
-          <Globe
-            className="icon mt-0.5 shrink-0 text-fg-3"
-            aria-hidden="true"
-          />
-          <div className="flex min-w-0 flex-col">
-            <span className="break-all font-medium font-mono text-[13px]">
-              {o.to}
-            </span>
-            <span className="meta">{whyWords(o.why, lang)}</span>
-          </div>
-        </div>
-      ))}
-      {view.outbound.length === 0 ? (
-        <p className="meta m-0 px-[18px] pt-1 pb-4">
-          {t("No connection outside the NAS.", "Aucune connexion hors du NAS.")}
-        </p>
-      ) : (
-        <p className="meta m-0 px-[18px] pt-1 pb-4">
-          {t("Nothing else leaves the NAS.", "Rien d'autre ne sort du NAS.")}
-        </p>
-      )}
     </Card>
   );
 }
@@ -214,14 +112,7 @@ function Who({
               aria-hidden="true"
             />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="flex flex-wrap items-center gap-2 font-medium">
-                {tokenName(tk.label, lang)}
-                {tk.changesDsm ? (
-                  <ToneBadge tone="off" dot={false}>
-                    {t("may change DSM", "peut modifier DSM")}
-                  </ToneBadge>
-                ) : null}
-              </span>
+              <span className="font-medium">{tokenName(tk.label, lang)}</span>
               <span className="meta">{rightsWords(tk.scopes, lang)}</span>
               <span className="meta">
                 {tk.lastUsedAt
@@ -269,67 +160,6 @@ function Who({
           </span>
         </Link>
       ) : null}
-      {view.fleetMembers ? (
-        <p className="meta m-0 px-[18px] py-3">
-          {lang === "en"
-            ? `This hub also reads ${plural(view.fleetMembers, "added NAS", "added NAS", lang)}, each with its own account and token.`
-            : `Ce hub lit aussi ${plural(view.fleetMembers, "NAS ajouté", "NAS ajoutés", lang)}, chacun avec son compte et son jeton.`}
-        </p>
-      ) : null}
-    </Card>
-  );
-}
-
-function CutFromDsm({
-  view,
-  lang,
-  where,
-}: {
-  view: AccessOk;
-  lang: Locale;
-  where: Where;
-}) {
-  const t = (en: string, fr: string) => tr(lang, { en, fr });
-  const who = account(view, lang);
-  const steps = [
-    t(
-      `See it connected: Resource Monitor › Connections lists ${who} with the address it reads from; Log Center keeps its sign-ins.`,
-      `Le voir connecté : Moniteur de ressources › Connexions montre ${who} et l'adresse d'où il lit ; le Centre des journaux garde ses connexions.`,
-    ),
-    t(
-      `Cut it at once: Control Panel › User & Group, delete ${who} or change its password. Fulmar reads nothing more, and the trusted device of its two-factor sign-in goes with the account.`,
-      `Le couper à l'instant : Panneau de configuration › Utilisateur et groupe, supprimer ${who} ou changer son mot de passe. Fulmar ne lit plus rien, et l'appareil de confiance de sa double authentification part avec le compte.`,
-    ),
-    where === "member"
-      ? t(
-          "Nothing is installed on this NAS: the hub reads it over the network. Deleting the account is enough; “Remove from the fleet” erases what the hub keeps of it.",
-          "Rien n'est installé sur ce NAS : le hub le lit par le réseau. Supprimer le compte suffit ; « Retirer du parc » efface ce que le hub en garde.",
-        )
-      : t(
-          "Remove it: Container Manager › Project, stop then delete Fulmar’s project.",
-          "Le retirer : Container Manager › Projet, arrêter puis supprimer le projet de Fulmar.",
-        ),
-  ];
-  return (
-    <Card labelledBy="couper-depuis-dsm">
-      <CardHeader
-        id="couper-depuis-dsm"
-        title={t("Cut it from DSM", "Le couper depuis DSM")}
-        meta={t("no need for this console", "sans passer par cette console")}
-      />
-      <ol className="m-0 flex list-none flex-col gap-3 px-[18px] py-4">
-        {steps.map((step, i) => (
-          <li key={step} className="flex gap-3">
-            <span
-              className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--hover)] font-semibold text-[11px] tabular-nums"
-              aria-hidden="true"
-            >
-              {i + 1}
-            </span>
-            <span className="text-fg-2">{step}</span>
-          </li>
-        ))}
-      </ol>
     </Card>
   );
 }
@@ -424,17 +254,21 @@ export function AccessSection({
   nasId,
   nasName,
   member,
+  deposit,
+  host,
   now,
   tz,
-  children,
 }: {
-  /** Ce qui suit « Ce que Fulmar fait ici » : les protections. */
-  children?: React.ReactNode;
   view: AccessView;
   lang: Locale;
   nasId: string;
   nasName: string;
+  /** Un NAS du parc du hub : il se retire du parc depuis ici. */
   member: boolean;
+  /** Où en sont les dépôts de sa tâche, lus au hub ; `null` : pas lus. */
+  deposit: DepositState | null;
+  /** L'hôte par lequel on lit la console, pour les adresses de l'API et du MCP. */
+  host: string | null;
   now: Date;
   tz: string;
 }) {
@@ -446,14 +280,9 @@ export function AccessSection({
         <p className="m-0 px-[18px] py-4 text-fg-2">{view.reason}</p>
       </Card>
     );
-  const where: Where = member
-    ? "member"
-    : view.fleetMembers !== null
-      ? "engine"
-      : "agent";
   return (
     <div className="flex flex-col gap-4">
-      <Lead view={view} lang={lang} />
+      <ReleveurLead lang={lang} />
       {view.demo ? (
         <p className="meta m-0">
           {t(
@@ -463,22 +292,18 @@ export function AccessSection({
         </p>
       ) : null}
       <div className="grid items-start gap-4 md:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
-        <WhatItDoes view={view} lang={lang} />
-        <Connections view={view} lang={lang} />
+        <ReleveurState state={deposit} lang={lang} now={now} tz={tz} />
+        <ReleveurConnections view={view} lang={lang} />
       </div>
-      {children}
+      <WhatItDoes view={view} lang={lang} />
       <Who view={view} lang={lang} nasId={nasId} now={now} tz={tz} />
+      {view.link === "releveur" || view.demo ? (
+        <ReleveurTools nasId={nasId} host={host} lang={lang} />
+      ) : null}
       <div className="grid items-start gap-4 md:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
-        <CutFromDsm view={view} lang={lang} where={where} />
-        {member ? (
+        <ReleveurCut lang={lang} />
+        {member && !view.demo ? (
           <RemoveNas nasId={nasId} name={nasName} />
-        ) : view.canDetach && !view.demo ? (
-          <DetachNas
-            nasId={nasId}
-            name={nasName}
-            account={view.dsm.account}
-            members={view.fleetMembers ?? 0}
-          />
         ) : null}
       </div>
       <Journal view={view} lang={lang} now={now} tz={tz} />

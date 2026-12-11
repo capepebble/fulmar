@@ -5,89 +5,14 @@ mots de passe, protection des comptes, heure du NAS, redémarrage en attente.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 from nas_agent.catalog.ops.checks_base import (
     Reads,
     Spec,
     Verdict,
-    minutes_text,
     plural,
     plural_en,
 )
 from nas_agent.i18n import Text, say
-
-# Fermer un accès resté ouvert (conception 2026-11-26-fermer-acces) -----------------------------
-
-_NAMES = {"ssh": "SSH", "telnet": "Telnet"}
-# Le rappel de la règle « Fermer » sonne dans les dix dernières minutes.
-CLOSING_NOTICE = timedelta(minutes=10)
-
-
-def local_clock(iso: str, r: Reads) -> str:
-    """Une heure UTC dite à l'heure du NAS (« 15:30 »), sinon en UTC."""
-    at = datetime.fromisoformat(iso)
-    clock = r.get("system.time")
-    offset = clock.utc_offset_minutes if clock else None
-    if offset is None:
-        return at.astimezone(UTC).strftime("%H:%M UTC")
-    return (at.astimezone(UTC) + timedelta(minutes=offset)).strftime("%H:%M")
-
-
-def deadline_note(w, service: str, r: Reads) -> str:
-    """Ce que la règle fera d'un accès ouvert : « Fulmar le ferme à 15:30. » ; vide sans règle."""
-    s = next((x for x in w.services if x.service == service), None) if w else None
-    if s is None or not s.open or not s.deadline or s.policy.mode == "off":
-        return ""
-    hh = local_clock(s.deadline, r)
-    if s.policy.mode == "close":
-        return r.say(fr=f" Fulmar le ferme à {hh}.", en=f" Fulmar closes it at {hh}.")
-    return r.say(fr=f" Rappel à {hh}.", en=f" Reminder at {hh}.")
-
-
-def _closing(w, r: Reads) -> Verdict:
-    now = r.now or datetime.now(UTC)
-    due: list[str] = []
-    later: list[str] = []
-    names: list[str] = []
-    for s in w.services:
-        if not s.open or not s.deadline or s.policy.mode == "off":
-            continue
-        name = _NAMES[s.service]
-        deadline = datetime.fromisoformat(s.deadline)
-        hh = local_clock(s.deadline, r)
-        if s.policy.mode == "close":
-            if deadline - now <= CLOSING_NOTICE:
-                due.append(r.say(fr=f"{name} se ferme à {hh}", en=f"{name} closes at {hh}"))
-                names.append(name)
-            else:
-                later.append(r.say(fr=f"{name} se ferme à {hh}", en=f"{name} closes at {hh}"))
-        elif deadline <= now:
-            since = s.open_since or s.deadline
-            open_for = minutes_text(
-                (now - datetime.fromisoformat(since)).total_seconds() / 60, r.lang
-            )
-            due.append(
-                r.say(
-                    fr=f"{name} ouvert depuis {open_for}, à fermer s'il ne sert plus",
-                    en=f"{name} open for {open_for}, to close if no longer in use",
-                )
-            )
-            names.append(name)
-        else:
-            later.append(r.say(fr=f"rappel pour {name} à {hh}", en=f"reminder for {name} at {hh}"))
-    if due:
-        return Verdict("warning", "; ".join(due) + ".", items=tuple(names))
-    if later:
-        text = "; ".join(later)
-        return Verdict("ok", text[0].upper() + text[1:] + ".")
-    return Verdict(
-        "ok",
-        r.say(
-            fr="Aucun accès ouvert sous une règle de fermeture.",
-            en="No open access under a closing rule.",
-        ),
-    )
 
 
 def _smb1(s, r: Reads) -> Verdict:
@@ -373,24 +298,6 @@ SPECS_ACCESS = (
             en="Turn on automatic redirection to HTTPS (Control Panel, Login Portal, DSM).",
         ),
         _https,
-    ),
-    Spec(
-        "access.closing",
-        Text(fr="Accès à fermer", en="Access to close"),
-        "medium",
-        ("access.watch",),
-        lambda _t, lang: say(
-            lang,
-            fr="Aucun accès oublié ouvert : SSH et Telnet fermés, ou fermés à l'heure dite.",
-            en="No access left open: SSH and Telnet closed, or closed on time.",
-        ),
-        Text(
-            fr="Prolonger depuis la console (onglet Sécurité) si l'accès sert encore ; sinon le "
-            "fermer.",
-            en="Push the deadline back from the console (Security tab) if the access is still in "
-            "use; otherwise close it.",
-        ),
-        _closing,
     ),
 )
 

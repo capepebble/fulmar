@@ -24,11 +24,10 @@ from fastapi.testclient import TestClient
 from nas_agent import relay
 from nas_agent.app_factory import build_runtime
 from nas_agent.catalog.ops import build_catalog
-from nas_agent.config import DsmSettings, NotifySettings, NtfySettings, Settings
+from nas_agent.config import NotifySettings, NtfySettings, Settings
 
 data, fixtures = Path(sys.argv[1]), Path(sys.argv[2])
 settings = Settings(
-    dsm=DsmSettings(host="172.17.0.1", tls_mode="pin", tls_fingerprint="ab" * 32),
     data_dir=data,
     public_hosts=["nas-agent-test.example.ts.net"],
     notify=NotifySettings(ntfy=NtfySettings(url="https://ntfy.example.org/fulmar-test")),

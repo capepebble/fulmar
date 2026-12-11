@@ -14,9 +14,9 @@ def real(name):
     return load_fixture(f"ds420p_dsm741_{name}")
 
 
-async def run(responses, audit, settings, op, *scopes, service_account="claude", **params):
+async def run(responses, audit, settings, op, *scopes, **params):
     dsm = FakeDsm(responses)
-    engine = Engine(build_catalog(), dsm, audit, settings, service_account=service_account)
+    engine = Engine(build_catalog(), dsm, audit, settings)
     p = principal(*(scopes or ("system:read", "personal:read")))
     env = await engine.run(op, params, p, channel="rest", client_ip=None)
     return env.data, dsm
@@ -89,7 +89,7 @@ async def test_users_real_ds420p_dsm741(audit, settings):
         "total": 4,
         "active": 2,
         "active_admins": 2,
-        "admins_without_two_factor": 1,
+        "admins_without_two_factor": 2,
         "builtin_admin_enabled": False,
         "guest_enabled": False,
     }
@@ -100,7 +100,6 @@ async def test_users_real_ds420p_dsm741(audit, settings):
             "disabled": True,
             "expires_on": None,
             "two_factor": False,
-            "agent_account": False,
         },
         {
             "name": "utilisateur",
@@ -108,7 +107,6 @@ async def test_users_real_ds420p_dsm741(audit, settings):
             "disabled": False,
             "expires_on": None,
             "two_factor": False,
-            "agent_account": False,
         },
         {
             "name": "claude",
@@ -116,7 +114,6 @@ async def test_users_real_ds420p_dsm741(audit, settings):
             "disabled": False,
             "expires_on": None,
             "two_factor": False,
-            "agent_account": True,
         },
         {
             "name": "guest",
@@ -124,7 +121,6 @@ async def test_users_real_ds420p_dsm741(audit, settings):
             "disabled": True,
             "expires_on": None,
             "two_factor": False,
-            "agent_account": False,
         },
     ]
     # Ni adresse de messagerie ni description : seulement ce que demandent les contrôles.
@@ -145,7 +141,7 @@ async def test_users_expiry_date_and_unknown_state(audit, settings):
         },
         ADMINS: {"users": [{"name": "a"}]},
     }
-    data, _ = await run(responses, audit, settings, "users.list", service_account=None)
+    data, _ = await run(responses, audit, settings, "users.list")
     a, b = data["accounts"]
     assert (a["disabled"], a["expires_on"], a["two_factor"], a["admin"]) == (
         False,

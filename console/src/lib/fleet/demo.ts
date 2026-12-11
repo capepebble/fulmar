@@ -31,6 +31,10 @@ function newOk(lang: Locale, model: string): Verdicts {
   ];
   return {
     "system.reachable": ok("DSM answers.", "DSM répond."),
+    "system.releveur": ok(
+      "The task runs this version's program.",
+      "La tâche fait tourner le programme de cette version.",
+    ),
     "system.cpu": ok(
       "Processor at 6 % on average over 15 min.",
       "Processeur à 6 % en moyenne sur 15 min.",
@@ -70,10 +74,6 @@ function newOk(lang: Locale, model: string): Verdicts {
     "access.https": ok(
       "DSM redirects HTTP to HTTPS.",
       "DSM redirige HTTP vers HTTPS.",
-    ),
-    "access.closing": ok(
-      "No open access under a closing rule.",
-      "Aucun accès ouvert sous une règle de fermeture.",
     ),
     "access.logins": ok(
       "2 failed sign-ins in 24 h.",
@@ -491,15 +491,6 @@ function base(lang: Locale): DemoBase[] {
           twoFactor: false,
         },
         { name: user, role: administrator, state: active, twoFactor: false },
-        {
-          name: "claude",
-          role: t({
-            en: "Administrator, the agent’s account",
-            fr: "Administrateur, compte de l'agent",
-          }),
-          state: active,
-          twoFactor: false,
-        },
         { name: "guest", role: guestRole, state: disabled, twoFactor: false },
       ],
       ups: t({ en: "No UPS configured", fr: "Aucun onduleur configuré" }),
@@ -511,27 +502,8 @@ function base(lang: Locale): DemoBase[] {
           since: en ? "9:58 AM" : "9:58",
           device: "Safari, macOS",
         },
-        {
-          who: "claude",
-          protocol: t({ en: "DSM API", fr: "API de DSM" }),
-          from: "192.0.2.20",
-          since: en ? "10:37 AM" : "10:37",
-          device: "nas-agent",
-          isAgent: true,
-        },
       ],
       activity: [
-        {
-          day: today,
-          time: en ? "10:37 AM" : "10:37",
-          level: "ok",
-          source: "connections",
-          who: "claude",
-          text: t({
-            en: "Signed in to DSM, through the API.",
-            fr: "Connexion à DSM réussie, par l'API.",
-          }),
-        },
         {
           day: today,
           time: en ? "10:35 AM" : "10:35",
@@ -729,8 +701,8 @@ function base(lang: Locale): DemoBase[] {
           "accounts.admin_two_factor": [
             "failed",
             t({
-              en: "1 active administrator without two-factor authentication, the agent’s account excluded; two-factor authentication enforced for: nobody.",
-              fr: "1 administrateur actif sans double authentification, compte de l'agent exclu ; double authentification imposée : à personne.",
+              en: "1 active administrator without two-factor authentication; two-factor authentication enforced for: nobody.",
+              fr: "1 administrateur actif sans double authentification ; double authentification imposée : à personne.",
             }),
             [user],
           ],

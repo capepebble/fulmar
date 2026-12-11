@@ -1,11 +1,10 @@
-"""Carte sur table : ce que Fulmar fait sur ce NAS, qui y accède, vers où il se connecte, et
-comment l'en détacher (conception 2026-11-26-carte-sur-table).
+"""Carte sur table : ce que Fulmar fait sur ce NAS, qui y accède, vers où il se connecte
+(conception 2026-11-26-carte-sur-table).
 
-`agent.access` ne rend jamais un secret (ni mot de passe, ni jeton) ni l'adresse d'un appelant ;
-la liste des jetons et le journal entier vont à l'installateur (`agent:setup`) et au droit du
-journal (`audit:read`), chacun des autres ne voit que son jeton et ses appels.
-`agent.detach` est l'inverse de l'installation : droit `agent:setup`, que seul le jeton de la
-console du projet reçoit.
+`agent.access` ne rend jamais un secret (ni jeton) ni l'adresse d'un appelant ; la liste des
+jetons et le journal entier vont à l'installateur (`agent:setup`) et au droit du journal
+(`audit:read`), chacun des autres ne voit que son jeton et ses appels. Depuis le bloc 1 du
+2026-12-08, Fulmar n'écrit rien dans DSM et n'y a aucun compte : le NAS se lit par son releveur.
 """
 
 from __future__ import annotations
@@ -13,16 +12,15 @@ from __future__ import annotations
 from collections import Counter
 from datetime import UTC, datetime
 from functools import cache
-from typing import Any, Literal
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
 from nas_agent import __version__
-from nas_agent.catalog.model import OpContext, Operation, OpRefused
+from nas_agent.catalog.model import OpContext, Operation
 
-# Les droits qui modifient DSM, et ceux qui modifient Fulmar lui-même.
-DSM_WRITES = ("packages:update", "dsm:update", "access:close")
+# Les droits qui modifient Fulmar lui-même.
 FULMAR_WRITES = ("devices:pair", "fleet:manage", "agent:setup")
 # Voir tous les jetons et tous les appels : l'installateur (qui peut tous les révoquer) ou le
 # droit du journal (agent.audit). Les autres ne voient que le leur.
@@ -31,30 +29,19 @@ JOURNAL_LINES = 20
 
 
 @cache
-def _catalog_counts() -> tuple[dict[str, int], list[tuple[str, str, str]]]:
+def _catalog_counts() -> dict[str, int]:
     from nas_agent.catalog.ops import build_catalog
 
     reads: Counter[str] = Counter()
-    writes: list[tuple[str, str, str]] = []
     for op in build_catalog():
-        if op.kind == "read" and op.scope not in (*DSM_WRITES, *FULMAR_WRITES):
+        if op.kind == "read" and op.scope not in FULMAR_WRITES:
             reads[op.scope] += 1
-        elif op.kind == "action" and op.scope in DSM_WRITES:
-            writes.append((op.id, op.scope, op.title))
-    return dict(sorted(reads.items())), writes
+    return dict(sorted(reads.items()))
 
 
-class DsmLink(BaseModel):
-    host: str = Field(description="DSM address the agent reads.")
-    port: int
-    tls_mode: str = Field(description='"pin" (certificate pinned) or "hostname".')
-    account: str | None = Field(description="DSM account the agent signs in with.")
-
-
-class WriteOp(BaseModel):
-    op: str
-    scope: str
-    title: str
+# Comment ce NAS se lit : par le dernier relevé de son releveur, par des réponses enregistrées
+# (développement, essais), ou pas du tout (la racine d'un hub).
+Link = Literal["releveur", "fixtures", "none"]
 
 
 class TokenOut(BaseModel):
@@ -65,7 +52,6 @@ class TokenOut(BaseModel):
     created_at: str
     expires_at: str
     last_used_at: str | None
-    changes_dsm: bool = Field(description="Holds a right that changes DSM (updates).")
 
 
 Why = Literal["synology_advisories", "phones_relay", "alert_ntfy", "alert_email", "alert_webhook"]
@@ -86,9 +72,12 @@ class JournalLine(BaseModel):
 
 class AccessReport(BaseModel):
     agent_version: str
-    dsm: DsmLink
+    link: Link = Field(
+        description="How this NAS is read: the releveur's latest deposit (no account, no "
+        "password), recorded answers, or nothing (the root of a hub). Fulmar changes nothing "
+        "in DSM."
+    )
     reads: dict[str, int] = Field(description="Read operations, by scope.")
-    writes: list[WriteOp] = Field(description="The only operations that change DSM.")
     tokens: list[TokenOut] = Field(
         description="Active tokens (neither revoked nor expired); only the caller's without "
         "agent:setup or audit:read."
@@ -99,7 +88,6 @@ class AccessReport(BaseModel):
     fleet_members: int | None = Field(
         description="NAS added to this hub; null when this agent is not a hub."
     )
-    can_detach: bool = Field(description="This token may detach the NAS (agent.detach).")
     journal_ok: bool = Field(description="The hash chain of the call log is intact.")
     journal_all: bool = Field(
         description="The journal shows every call; otherwise only the caller's own."
@@ -116,7 +104,7 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _access(ctx: OpContext, _responses) -> AccessReport:
-    reads, writes = _catalog_counts()
+    reads = _catalog_counts()
     sources = ctx.access
     tokens = sources.tokens.list() if sources is not None else []
     now = datetime.now(UTC)
@@ -143,14 +131,8 @@ def _access(ctx: OpContext, _responses) -> AccessReport:
     verify = ctx.audit.verify(incremental=True)
     return AccessReport(
         agent_version=__version__,
-        dsm=DsmLink(
-            host=s.dsm.host,
-            port=s.dsm.port,
-            tls_mode=s.dsm.tls_mode,
-            account=ctx.service_account,
-        ),
+        link=sources.link if sources is not None else "none",
         reads=reads,
-        writes=[WriteOp(op=o, scope=sc, title=t) for o, sc, t in writes],
         tokens=[
             TokenOut(
                 id=t.id,
@@ -160,7 +142,6 @@ def _access(ctx: OpContext, _responses) -> AccessReport:
                 created_at=t.created_at.isoformat(),
                 expires_at=t.expires_at.isoformat(),
                 last_used_at=_iso(t.last_used_at),
-                changes_dsm=any(sc in t.scopes for sc in DSM_WRITES),
             )
             for t in sorted(shown, key=lambda t: t.created_at)
         ],
@@ -168,9 +149,6 @@ def _access(ctx: OpContext, _responses) -> AccessReport:
         phones=len(ctx.relay.devices()) if ctx.relay is not None else None,
         outbound=outbound,
         fleet_members=sources.fleet_size() if sources is not None else None,
-        can_detach="agent:setup" in ctx.principal.scopes
-        and sources is not None
-        and sources.detach is not None,
         journal_ok=verify.ok,
         journal_all=see_all,
         journal=[
@@ -186,61 +164,21 @@ def _access(ctx: OpContext, _responses) -> AccessReport:
     )
 
 
-class Detached(BaseModel):
-    phones_removed: int
-    tokens_revoked: int
-    credentials_removed: bool
-    restarting: bool = Field(
-        description="The agent stops now; restarted by Container Manager, it waits for a new "
-        "installation."
-    )
-
-
-def _detach(ctx: OpContext, _responses) -> Detached:
-    sources = ctx.access
-    if sources is None or sources.detach is None:
-        raise OpRefused("not_offered", 409, "This agent cannot be detached from here.")
-    members = sources.fleet_size()
-    if members:
-        raise OpRefused(
-            "fleet_not_empty",
-            409,
-            f"Remove the {members} NAS added to this hub first.",
-        )
-    result: dict[str, Any] = sources.detach(keep_token=ctx.principal.token_id)
-    return Detached(**result)
-
-
 OPERATIONS = [
     Operation(
         id="agent.access",
         title="Agent: everything on the table",
         description=(
-            "What Fulmar does on this NAS: the DSM account it uses, what it reads, the only "
-            "operations that change DSM, active tokens with their rights and last use, paired "
-            "phones, connections outside the NAS, NAS added to this hub, latest calls. Never a "
-            "secret nor a caller's address."
+            "What Fulmar does on this NAS: how it reads it (the releveur, no account, no "
+            "password; nothing changes DSM), what it reads, active tokens with their rights and "
+            "last use, paired phones, connections outside the NAS, NAS of this hub, latest "
+            "calls. Never a secret nor a caller's address."
         ),
         kind="read",
         scope="system:read",
         path="/agent/access",
         result_model=AccessReport,
         transform=_access,
-        cache_ttl=0,
-    ),
-    Operation(
-        id="agent.detach",
-        title="Agent: detach this NAS",
-        description=(
-            "Detach this NAS from Fulmar: remove the paired phones, revoke every token but the "
-            "caller's, forget DSM's credentials, then stop; restarted, the agent waits for a "
-            "new installation. Refused while NAS are added to this hub."
-        ),
-        kind="action",
-        scope="agent:setup",
-        path="/agent/detach",
-        result_model=Detached,
-        transform=_detach,
         cache_ttl=0,
     ),
 ]

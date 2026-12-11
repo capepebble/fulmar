@@ -10,7 +10,7 @@ CONN = "SYNO.Core.CurrentConnection.get"
 
 async def run(responses, audit, settings, *scopes, **params):
     dsm = FakeDsm(responses)
-    engine = Engine(build_catalog(), dsm, audit, settings, service_account="claude")
+    engine = Engine(build_catalog(), dsm, audit, settings)
     p = principal(*(scopes or ("personal:read",)))
     env = await engine.run("connections.current", params, p, channel="rest", client_ip=None)
     return env.data, dsm
@@ -30,7 +30,6 @@ async def test_connections_real_ds420p_dsm741(audit, settings):
             "address": "192.0.2.1",
             "since": "2026-11-09T07:43:23",
             "client": None,
-            "is_agent": True,
         },
         {
             "account": "utilisateur",
@@ -39,7 +38,6 @@ async def test_connections_real_ds420p_dsm741(audit, settings):
             "address": "192.0.2.1",
             "since": "2026-11-06T15:49:04",
             "client": None,
-            "is_agent": False,
         },
     ]
     assert dsm.calls == [("SYNO.Core.CurrentConnection", "get", {})]
@@ -57,7 +55,6 @@ async def test_connections_shape_tolerates_odd_items(audit, settings):
             "address": None,
             "since": None,
             "client": "macOS",
-            "is_agent": False,
         }
     ]
 

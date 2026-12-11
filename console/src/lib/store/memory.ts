@@ -9,8 +9,9 @@ import type { Status } from "@/lib/fleet/types";
 
 // Mémoire de la console : depuis quand chaque contrôle a son état, la dernière lecture réussie
 // de chaque agent, le suivi choisi (quel contrôle on ne suit plus, sur un NAS ou partout) et
-// les groupes de NAS (conception 2026-11-26-groupes-protections-parc, section 1).
-// Rien d'autre : ni éléments, ni valeurs, ni texte venu d'un NAS.
+// les groupes de NAS (conception 2026-11-26-groupes-protections-parc, section 1), et le nom que
+// DSM donne à chaque NAS, pour le reconnaître quand il ne répond plus.
+// Rien d'autre : ni éléments, ni valeurs, ni autre texte venu d'un NAS.
 // Fichier `NAS_CONSOLE_MEMORY_FILE` ; sans lui, une mémoire vide qui ne retient rien.
 
 export interface Memory {
@@ -28,6 +29,9 @@ export interface Memory {
   /** Note une lecture réussie de l'agent. */
   agentRead(nasId: string, at: string): void;
   lastAgentRead(nasId: string): string | null;
+  /** Le nom que DSM donne au NAS, à sa dernière lecture. */
+  rememberName(nasId: string, name: string): void;
+  name(nasId: string): string | null;
   /** Les contrôles qu'on ne suit plus : `scope` est un NAS ou « * » (tout le parc). */
   unfollowed(): FollowRule[];
   /** Suivre ou ne plus suivre un contrôle, sur un NAS ou sur tout le parc. */
@@ -65,16 +69,25 @@ export interface FollowRule {
   checkId: string;
 }
 
+/** Sans fichier, les noms tiennent le temps du processus. */
+const loose = new Map<string, string>();
+
 const NONE: Memory = {
   persistent: false,
   observe() {},
   seenSince: () => null,
   agentRead() {},
   lastAgentRead: () => null,
+  rememberName(nasId, name) {
+    loose.set(nasId, name);
+  },
+  name: (nasId) => loose.get(nasId) ?? null,
   unfollowed: () => [],
   setFollow() {},
   prune() {},
-  forget() {},
+  forget(nasId) {
+    loose.delete(nasId);
+  },
   folders: () => [],
   createFolder() {
     throw new Error("The console has no memory.");
@@ -97,6 +110,10 @@ CREATE TABLE IF NOT EXISTS check_state (
 CREATE TABLE IF NOT EXISTS agent_read (
   nas_id TEXT PRIMARY KEY,
   at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nas_name (
+  nas_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS unfollow (
   scope TEXT NOT NULL,
@@ -135,6 +152,11 @@ export function openMemory(file: string | null): Memory {
     ON CONFLICT (nas_id) DO UPDATE SET at = excluded.at
       WHERE excluded.at > agent_read.at`);
   const lastRead = db.prepare("SELECT at FROM agent_read WHERE nas_id = ?");
+  const nameSet = db.prepare(`
+    INSERT INTO nas_name (nas_id, name) VALUES (?, ?)
+    ON CONFLICT (nas_id) DO UPDATE SET name = excluded.name
+      WHERE nas_name.name != excluded.name`);
+  const nameGet = db.prepare("SELECT name FROM nas_name WHERE nas_id = ?");
   const unfollowAll = db.prepare(
     "SELECT scope, check_id FROM unfollow ORDER BY scope, check_id",
   );
@@ -191,6 +213,13 @@ export function openMemory(file: string | null): Memory {
       const row = lastRead.get(nasId) as { at?: string } | undefined;
       return row?.at ?? null;
     },
+    rememberName(nasId, name) {
+      nameSet.run(nasId, name);
+    },
+    name(nasId) {
+      const row = nameGet.get(nasId) as { name?: string } | undefined;
+      return row?.name ?? null;
+    },
     unfollowed() {
       return (unfollowAll.all() as { scope: string; check_id: string }[]).map(
         (r) => ({ scope: r.scope, checkId: r.check_id }),
@@ -202,7 +231,7 @@ export function openMemory(file: string | null): Memory {
     },
     prune(keep) {
       const list = JSON.stringify(keep);
-      for (const table of ["check_state", "agent_read"]) {
+      for (const table of ["check_state", "agent_read", "nas_name"]) {
         db.prepare(
           `DELETE FROM ${table} WHERE nas_id NOT IN (SELECT value FROM json_each(?))`,
         ).run(list);
@@ -216,7 +245,12 @@ export function openMemory(file: string | null): Memory {
       ).run(list);
     },
     forget(nasId) {
-      for (const table of ["check_state", "agent_read", "nas_folder"])
+      for (const table of [
+        "check_state",
+        "agent_read",
+        "nas_name",
+        "nas_folder",
+      ])
         db.prepare(`DELETE FROM ${table} WHERE nas_id = ?`).run(nasId);
       db.prepare("DELETE FROM unfollow WHERE scope = ?").run(nasId);
     },

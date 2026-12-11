@@ -2,6 +2,7 @@
 
 import { Zap } from "lucide-react";
 import Link from "next/link";
+import { type RefObject, useEffect, useRef } from "react";
 import { useLocale, usePathname } from "@/i18n/client";
 import type { Tone } from "./tone";
 
@@ -22,6 +23,36 @@ function isActive(pathname: string, item: TabItem): boolean {
     : pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
+/** Quand les onglets ne tiennent pas, le bord qui en cache s'efface (`data-more`, voir
+ * `.tabs` dans globals.css), et l'onglet courant est amené à vue : rien n'est coupé sans
+ * indice. */
+function useEdgeFade(ref: RefObject<HTMLDivElement | null>, current: string) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refait à chaque adresse, pour amener à vue l'onglet devenu courant.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const mark = () => {
+      // 4 px de tolérance : la marge intérieure de la barre (2 px) et les arrondis.
+      const start = el.scrollLeft > 4;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+      el.dataset.more =
+        start && end ? "both" : start ? "start" : end ? "end" : "";
+    };
+    el.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+    mark();
+    el.addEventListener("scroll", mark, { passive: true });
+    const seen = new ResizeObserver(mark);
+    seen.observe(el);
+    return () => {
+      el.removeEventListener("scroll", mark);
+      seen.disconnect();
+    };
+  }, [ref, current]);
+}
+
 /** Onglets en contrôle segmenté ; la lecture d'un côté, les actions à part, étiquetées.
  * Sur téléphone, des pastilles qui défilent à l'horizontale. */
 export function Tabs({ items, label }: { items: TabItem[]; label: string }) {
@@ -29,10 +60,15 @@ export function Tabs({ items, label }: { items: TabItem[]; label: string }) {
   const pathname = usePathname();
   const read = items.filter((i) => !i.action);
   const act = items.filter((i) => i.action);
+  const strip = useRef<HTMLDivElement>(null);
+  useEdgeFade(strip, pathname);
   return (
     <>
-      <nav className="hidden items-center gap-3 md:flex" aria-label={label}>
-        <div className="tabs">
+      <nav
+        className="hidden min-w-0 items-center gap-3 md:flex"
+        aria-label={label}
+      >
+        <div className="tabs min-w-0" ref={strip}>
           {read.map((item) => (
             <Link
               key={item.href}

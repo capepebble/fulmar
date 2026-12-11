@@ -6,7 +6,7 @@ import pytest
 
 from nas_agent import relay as relay_module
 from nas_agent.audit import AuditLog
-from nas_agent.config import DsmSettings, Settings
+from nas_agent.config import Settings
 from nas_agent.db import open_db
 from nas_agent.tokens import Principal, TokenStore
 
@@ -17,6 +17,32 @@ FIXTURES = Path(__file__).parent / "fixtures" / "dsm"
 needs_relay = pytest.mark.skipif(
     not relay_module.available(), reason="moteur sans le chiffrement du relais"
 )
+
+
+@pytest.fixture(autouse=True)
+def _releveur_has_its_own_clock(monkeypatch):
+    """Les essais du releveur remplacent son horloge (`rv.time.monotonic`, `sleep`, `time`), ses
+    fils et ses processus : ils
+    la remplacent dans une copie qui n'est qu'à lui, jamais dans le module `time` de tout Python,
+    que lit aussi ce qui tourne en fond (un remplacement global faisait échouer un essai, une
+    fois sur quatre, le 2026-12-08)."""
+    import subprocess
+    import threading
+    import time as real
+    from types import SimpleNamespace
+
+    from nas_agent.releveur import releveur as rv
+
+    monkeypatch.setattr(
+        rv, "time", SimpleNamespace(monotonic=real.monotonic, sleep=real.sleep, time=real.time)
+    )
+    # De même pour les fils et les processus qu'il lance.
+    monkeypatch.setattr(rv, "threading", SimpleNamespace(Thread=threading.Thread))
+    monkeypatch.setattr(
+        rv,
+        "subprocess",
+        SimpleNamespace(run=subprocess.run, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +85,6 @@ class FakeDsm:
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(
-        dsm=DsmSettings(host="172.17.0.1", tls_mode="pin", tls_fingerprint="ab" * 32),
         data_dir=tmp_path,
         public_hosts=["nas-agent-test.example.ts.net"],
         # Les tests lisent les textes en français ; l'anglais, langue par défaut, a les siens.

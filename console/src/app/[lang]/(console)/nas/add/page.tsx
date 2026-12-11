@@ -1,15 +1,17 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { DsmWizard } from "@/components/setup/dsm-wizard";
+import { ReleveurAdd } from "@/components/setup/releveur-add";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { isHub } from "@/lib/agents/config";
+import { depositAddress } from "@/lib/agents/releveur";
 import { localSetupStatus } from "@/lib/agents/setup";
-import { addNasAction, fleetCertificateAction } from "./actions";
+import { addReleveurAction, releveurStateAction } from "./actions";
 
-// Ajouter un NAS au hub (conception 2026-11-26-parc-du-moteur) : dans le moteur seulement,
-// une fois le NAS du hub relié à DSM.
+// Ajouter un NAS au hub, par le releveur (bloc 1 du 2026-12-08) : un texte à coller dans une
+// tâche de démarrage de DSM. Ni compte, ni mot de passe.
 
 type Props = { params: Promise<{ lang: string }> };
 
@@ -21,13 +23,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 async function Add({ lang }: { lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const status = await localSetupStatus();
-  if (status.kind === "waiting") redirect("/setup");
-  if (status.kind === "none")
+  if (status.kind === "none" || !isHub())
     return (
       <p className="m-0 text-[15px] text-fg-2">
         {t(
-          "This console has no project agent: its NAS are declared in agents.json.",
-          "Cette console n'a pas d'agent de projet : ses NAS se déclarent dans agents.json.",
+          "This console has no hub: a NAS is added to the engine's hub (deploy/INSTALL.md).",
+          "Cette console n'a pas de hub : un NAS s'ajoute au hub du moteur (deploy/INSTALL.md).",
         )}
       </p>
     );
@@ -45,13 +46,14 @@ async function Add({ lang }: { lang: Locale }) {
         </Link>
       </>
     );
+  // L'adresse de dépôt proposée : l'hôte de cette page, suivi du port du dépôt.
+  const host = (await headers()).get("host");
+  const port = Number(process.env.NAS_CONSOLE_DEPOSIT_PORT ?? 0);
   return (
-    <DsmWizard
-      mode="add"
-      host=""
-      port={5001}
-      readCertificate={fleetCertificateAction}
-      link={addNasAction}
+    <ReleveurAdd
+      deposit={depositAddress(host, port)}
+      add={addReleveurAction}
+      state={releveurStateAction}
     />
   );
 }

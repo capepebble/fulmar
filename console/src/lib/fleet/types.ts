@@ -176,7 +176,6 @@ export interface Connection {
   from: string;
   since: string;
   device: string;
-  isAgent?: boolean;
 }
 
 export type ActivitySource = "connections" | "settings" | "files";

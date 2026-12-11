@@ -12,10 +12,10 @@ from nas_agent.catalog.ops import (
     checks_access,
     checks_backup,
     checks_disks,
+    checks_releveur,
     checks_synology,
     checks_vitals,
 )
-from nas_agent.catalog.ops.checks_access import deadline_note
 from nas_agent.catalog.ops.checks_base import (
     AuditReport,
     AuditSummary,
@@ -34,6 +34,7 @@ from nas_agent.catalog.ops.checks_base import worst as _worst
 from nas_agent.i18n import Lang, Text, say
 
 COMPOSES = (
+    "agent.releveur",
     "system.info",
     "system.utilization",
     "system.time",
@@ -58,8 +59,6 @@ COMPOSES = (
     "backup.activebackup_cloud",
     # Failles et fin de vie (conception 2026-11-26-failles-fin-de-vie).
     "updates.synology",
-    # Fermer un accès resté ouvert (conception 2026-11-26-fermer-acces).
-    "access.watch",
 )
 
 
@@ -144,20 +143,16 @@ _ENFORCED = {
 
 def _admin_two_factor(a, r: _Reads) -> _Verdict:
     active_admins = [x for x in a.accounts if x.admin and x.disabled is False]
-    missing = [x for x in active_admins if not x.agent_account and x.two_factor is not True]
-    agent = any(x.agent_account for x in active_admins)
+    missing = [x for x in active_admins if x.two_factor is not True]
     settings = r.get("security.settings")
     enforced = settings.two_factor_enforced if settings else None
     to = _ENFORCED.get(enforced or "", Text(fr="inconnu", en="unknown"))(r.lang)
     n = len(missing)
-    excluded = Text(fr=", compte de l'agent exclu", en=", the agent’s account excluded")
     observed = r.say(
         fr=f"{_n(n, 'administrateur actif', 'administrateurs actifs')} sans double "
-        f"authentification{excluded.fr if agent else ''} ; double "
-        f"authentification imposée : {to}.",
+        f"authentification ; double authentification imposée : {to}.",
         en=f"{_n(n, 'active administrator', 'active administrators')} without two-factor "
-        f"authentication{excluded.en if agent else ''}; two-factor "
-        f"authentication enforced for: {to}.",
+        f"authentication; two-factor authentication enforced for: {to}.",
     )
     items = tuple(x.name for x in missing) if r.personal else ()
     if not missing:
@@ -204,24 +199,20 @@ def _on_off(r: _Reads, value: bool | None, on: _Verdict, off: _Verdict, what: Te
 
 def _ssh(s, r: _Reads) -> _Verdict:
     port = s.ssh.port
-    note = deadline_note(r.get("access.watch"), "ssh", r)
     return _on_off(
         r,
         s.ssh.enabled,
-        _Verdict(
-            "warning", r.say(fr=f"SSH ouvert, port {port}.", en=f"SSH open, port {port}.") + note
-        ),
+        _Verdict("warning", r.say(fr=f"SSH ouvert, port {port}.", en=f"SSH open, port {port}.")),
         _Verdict("ok", r.say(fr="SSH coupé.", en="SSH off.")),
         Text(fr="de SSH", en="SSH"),
     )
 
 
 def _telnet(s, r: _Reads) -> _Verdict:
-    note = deadline_note(r.get("access.watch"), "telnet", r)
     return _on_off(
         r,
         s.telnet_enabled,
-        _Verdict("failed", r.say(fr="Telnet ouvert.", en="Telnet open.") + note),
+        _Verdict("failed", r.say(fr="Telnet ouvert.", en="Telnet open.")),
         _Verdict("ok", r.say(fr="Telnet coupé.", en="Telnet off.")),
         Text(fr="de Telnet", en="Telnet"),
     )
@@ -716,12 +707,12 @@ _BASE_SPECS = (
             en="Every active administrator has two-factor authentication.",
         ),
         Text(
-            fr="Activer la double authentification sur chaque compte administrateur. L'imposer "
-            "aux administrateurs bloquerait aussi le compte de l'agent, tant qu'il n'a pas de "
-            "jeton d'appareil.",
-            en="Turn on two-factor authentication for each administrator account. Enforcing it "
-            "for administrators would also lock out the agent’s account, until it has a device "
-            "token.",
+            fr="Activer la double authentification sur chaque compte administrateur, puis "
+            "l'imposer aux administrateurs (Panneau de configuration, Sécurité, Compte). Fulmar "
+            "n'a pas de compte : rien de son côté ne s'en trouve bloqué.",
+            en="Turn on two-factor authentication for each administrator account, then enforce "
+            "it for administrators (Control Panel, Security, Account). Fulmar has no account: "
+            "nothing on its side gets locked out.",
         ),
         _admin_two_factor,
     ),
@@ -1043,6 +1034,7 @@ def _ordered() -> tuple[_Spec, ...]:
     vitals = {s.id: s for s in checks_vitals.SPECS}
     return (
         vitals["system.reachable"],
+        *checks_releveur.SPECS,
         vitals["system.cpu"],
         vitals["system.memory"],
         vitals["system.temperature"],
@@ -1072,10 +1064,10 @@ def _ordered() -> tuple[_Spec, ...]:
 _SPECS = _ordered()
 
 _UNKNOWN_ADVICE = Text(
-    fr="Relancer le contrôle ; si la lecture échoue encore, vérifier le paquet concerné et les "
-    "droits du compte de l'agent.",
-    en="Run the check again; if the read still fails, check the package concerned and the "
-    "rights of the agent’s account.",
+    fr="Relancer le contrôle ; si la lecture échoue encore, vérifier le paquet concerné et que "
+    "la tâche « Fulmar » tourne dans le Planificateur de tâches de DSM.",
+    en="Run the check again; if the read still fails, check the package concerned and that "
+    "the “Fulmar” task runs in DSM's Task Scheduler.",
 )
 
 
@@ -1092,6 +1084,12 @@ def _unreadable(op_id: str, sub: SubResult | None, lang: Lang) -> str:
             fr=f"Lecture impossible : DSM a refusé {op_id} (code {sub.dsm_code}).",
             en=f"Could not read: DSM refused {op_id} (code {sub.dsm_code}).",
         )
+    if sub is not None and sub.error == "no_answer":
+        return say(
+            lang,
+            fr=f"Lecture impossible : {op_id} n'a pas répondu à temps.",
+            en=f"Could not read: {op_id} did not answer in time.",
+        )
     return say(
         lang,
         fr=f"Lecture impossible : réponse inattendue de DSM pour {op_id}.",
@@ -1103,8 +1101,15 @@ def _check(spec: _Spec, reads: _Reads) -> Check:
     source = spec.sources[0]
     sub = reads.subs.get(source)
     lang = reads.lang
+    reads.asked.clear()
     if sub is not None and sub.result is not None:
         verdict = spec.evaluate(sub.result, reads)
+        if silent := reads.silent():
+            verdict = _Verdict(
+                "unknown",
+                _unreadable(silent, reads.subs[silent], lang),
+                advice=_UNKNOWN_ADVICE(lang),
+            )
     elif spec.always:
         verdict = spec.evaluate(None, reads)
     elif spec.when_unsupported is not None and sub is not None and sub.error == "unsupported":
@@ -1132,7 +1137,8 @@ def _report(ctx: OpContext, subs: Mapping[str, SubResult]) -> AuditReport:
         "personal:read" in ctx.principal.scopes,
         lang=ctx.lang,
         history=ctx.history,
-        now=ctx.fetched_at,
+        # L'heure du calcul, pas celle de la plus ancienne lecture en cache (vu le 2026-12-01).
+        now=ctx.now or ctx.fetched_at,
     )
     checks = [_check(spec, reads) for spec in _SPECS]
     counted = [c.status for c in checks]

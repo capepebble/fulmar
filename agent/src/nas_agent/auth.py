@@ -18,6 +18,26 @@ from nas_agent.tokens import Principal, TokenStore
 _ID_RE = re.compile(r"^nag_([a-z0-9]{8})_")
 
 
+def _trusted(peer: str, trusted: Sequence[str]) -> bool:
+    """Le pair est-il un mandataire de confiance ? Une adresse, ou un réseau (« 172.29.54.0/24 » :
+    la console du projet, dont Docker choisit l'adresse dans son réseau)."""
+    if peer in trusted:
+        return True
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    for entry in trusted:
+        if "/" not in entry:
+            continue
+        try:
+            if address in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def client_ip(
     peer: str | None, headers: Headers | Mapping[str, str], trusted: Sequence[str]
 ) -> str:
@@ -27,7 +47,7 @@ def client_ip(
     adresse IP valide.
     """
     peer = peer or "unknown"
-    if peer not in trusted:
+    if not _trusted(peer, trusted):
         return peer
     values = (
         headers.getlist("x-forwarded-for")

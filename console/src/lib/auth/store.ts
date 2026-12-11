@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { hashPassword, verifyPassword } from "./password";
+import type { Passkey } from "./webauthn";
 
 // Le compte, la clé de session et le code d'installation de la console du projet, en fichiers
 // privés (mode 600) dans son dossier de données. Le contrôle d'accès les lit sans base.
@@ -59,6 +60,9 @@ export class AuthStore {
       { mode: 0o600, flag: "wx" },
     );
     rmSync(this.path("install-code"), { force: true });
+    // Un nouveau compte (premier ou mot de passe oublié) repart sans clé d'accès, verrou actif.
+    rmSync(this.path("passkeys.json"), { force: true });
+    rmSync(this.path("lock.json"), { force: true });
   }
 
   async checkPassword(password: string): Promise<boolean> {
@@ -92,6 +96,63 @@ export class AuthStore {
     writePrivate(this.path("session.key"), randomBytes(32).toString("hex"));
   }
 
+  /** Le verrou de la console (conception du 2026-12-08) : actif tant qu'on ne l'a pas coupé. */
+  lockEnabled(): boolean {
+    try {
+      const raw = JSON.parse(readFileSync(this.path("lock.json"), "utf8"));
+      return raw?.enabled !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  setLock(enabled: boolean): void {
+    this.ensureDir();
+    writePrivate(
+      this.path("lock.json"),
+      JSON.stringify({ v: 1, enabled, changed: new Date().toISOString() }),
+    );
+  }
+
+  /** Les clés d'accès de la console ; une entrée mal formée est ignorée. */
+  passkeys(): Passkey[] {
+    try {
+      const raw = JSON.parse(readFileSync(this.path("passkeys.json"), "utf8"));
+      const keys: unknown[] = Array.isArray(raw?.keys) ? raw.keys : [];
+      return keys.filter(isPasskey);
+    } catch {
+      return [];
+    }
+  }
+
+  private savePasskeys(keys: Passkey[]): void {
+    this.ensureDir();
+    writePrivate(this.path("passkeys.json"), JSON.stringify({ v: 1, keys }));
+  }
+
+  addPasskey(key: Passkey): void {
+    const keys = this.passkeys();
+    if (keys.some((k) => k.id === key.id)) return;
+    this.savePasskeys([...keys, key]);
+  }
+
+  removePasskey(id: string): boolean {
+    const keys = this.passkeys();
+    const kept = keys.filter((k) => k.id !== id);
+    if (kept.length === keys.length) return false;
+    this.savePasskeys(kept);
+    return true;
+  }
+
+  /** Une clé vient de servir : son compteur et l'heure. */
+  usedPasskey(id: string, counter: number, at: string): void {
+    this.savePasskeys(
+      this.passkeys().map((k) =>
+        k.id === id ? { ...k, counter, lastUsed: at } : k,
+      ),
+    );
+  }
+
   /** Le code d'installation, tiré une fois ; null quand le compte existe. */
   installCode(): string | null {
     if (this.hasAccount()) return null;
@@ -118,4 +179,20 @@ export class AuthStore {
     if (ok) rmSync(file, { force: true });
     return ok;
   }
+}
+
+function isPasskey(v: unknown): v is Passkey {
+  const k = v as Partial<Passkey> | null;
+  return (
+    !!k &&
+    typeof k === "object" &&
+    typeof k.id === "string" &&
+    typeof k.publicKey === "string" &&
+    typeof k.alg === "number" &&
+    typeof k.counter === "number" &&
+    typeof k.rpId === "string" &&
+    typeof k.origin === "string" &&
+    typeof k.name === "string" &&
+    typeof k.created === "string"
+  );
 }

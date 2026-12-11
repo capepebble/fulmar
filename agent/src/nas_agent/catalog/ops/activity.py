@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
@@ -46,34 +45,27 @@ _RENAME = {"rename", "move"}
 _FILE_TYPES = "ftp,filestation,webdav,cifs,afp,tftp"
 
 
-def _since() -> int:
-    """Début de la fenêtre, à la minute : le cache tient le temps d'une minute."""
-    now = int(time.time())
-    return now - now % 60 - WINDOW_H * 3600
-
-
-def _log_params(logtype: str, limit: int):
-    def params(_p) -> dict:
-        return {
+def _log_call(logtype: str, limit: int) -> DsmCall:
+    """Le journal depuis 24 heures : `date_from` est une fenêtre, calculée à la lecture."""
+    return DsmCall(
+        "SYNO.Core.SyslogClient.Log",
+        "list",
+        1,
+        params={
             "target": "LOCAL",
             "logtype": logtype,
-            "date_from": _since(),
             "date_to": 0,
             "keyword": "",
             "level": "",
             "start": 0,
             "limit": limit,
-        }
+        },
+        since={"date_from": WINDOW_H * 3600},
+    )
 
-    return params
 
-
-CONNECTION_LOG = DsmCall(
-    "SYNO.Core.SyslogClient.Log", "list", 1, params=_log_params("connection", MAX_CONNECTIONS)
-)
-TRANSFER_LOG = DsmCall(
-    "SYNO.Core.SyslogClient.Log", "list", 1, params=_log_params(_FILE_TYPES, MAX_TRANSFERS)
-)
+CONNECTION_LOG = _log_call("connection", MAX_CONNECTIONS)
+TRANSFER_LOG = _log_call(_FILE_TYPES, MAX_TRANSFERS)
 
 
 def _burst(times: list[datetime]) -> int:

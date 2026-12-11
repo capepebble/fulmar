@@ -19,7 +19,7 @@ RUN pnpm build
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 RUN addgroup -S -g 10001 console \
     && adduser -S -D -u 10001 -G console -H -h /nonexistent console \
-    && mkdir -p /data /shared && chown 10001:10001 /data /shared
+    && mkdir -p /data /shared /deposit && chown 10001:10001 /data /shared /deposit
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \

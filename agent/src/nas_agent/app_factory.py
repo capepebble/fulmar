@@ -1,4 +1,8 @@
-"""Assemblage de l'agent : base, jetons, journal, passerelle DSM, moteur, REST et MCP."""
+"""Assemblage de l'agent : base, jetons, journal, lecteur des relevés, moteur, REST et MCP.
+
+Depuis le bloc 1 du 2026-12-08, l'agent ne se connecte à aucun DSM et n'y écrit rien : la racine
+d'un hub sert le parc et l'adresse de dépôt, chaque NAS lit le dernier relevé de son releveur.
+Sans hub, l'agent ne sert que des réponses enregistrées (développement, essais)."""
 
 from __future__ import annotations
 
@@ -6,43 +10,41 @@ import asyncio
 import json
 import logging
 import sqlite3
-from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import uvicorn
 from fastapi import FastAPI
 
 from nas_agent import relay as relay_module
-from nas_agent.access import AccessSources, Control, Detacher
-from nas_agent.access_guard import AccessGuard
+from nas_agent.access import AccessSources
 from nas_agent.api import create_app
 from nas_agent.audit import AuditLog
 from nas_agent.auth import Authenticator
 from nas_agent.catalog.ops import build_catalog
-from nas_agent.catalog.ops.updates import prepare as prepare_update
-from nas_agent.config import Settings
+from nas_agent.config import ConfigError, Settings
 from nas_agent.db import open_db
-from nas_agent.dsm.credentials import load_credentials, save_credentials
-from nas_agent.dsm.gateway import DsmCaller, DsmGateway, DsmUnsupported
+from nas_agent.deposit.caller import HubHasNoDsm
+from nas_agent.deposit.model import METRICS as RELEVEUR_METRICS
+from nas_agent.deposit.server import deposit_app
+from nas_agent.deposit.store import DepositStore
+from nas_agent.dsm.gateway import DsmCaller, DsmUnsupported
 from nas_agent.engine import Engine
-from nas_agent.fleet import Fleet, MemberRoute, add_fleet_routes, add_rollout_routes
+from nas_agent.fleet import FLEET_DIR, Fleet, MemberRoute, add_fleet_routes
 from nas_agent.history import HistoryStore
 from nas_agent.mcp_server import McpEndpoint
 from nas_agent.notify.service import NotifyService, build_channels
-from nas_agent.protections import ProtectionStore
 from nas_agent.ratelimit import Lockout
 from nas_agent.relay.client import Transport
 from nas_agent.relay.state import StateCache, build_state
 from nas_agent.relay.store import RelayStore
-from nas_agent.rollout import HUB, RolloutService, Target, rollout_allows
-from nas_agent.sampler import Sampler
-from nas_agent.setup import Enroller, add_setup_status, ensure_console_token
+from nas_agent.sampler import SAMPLED_OPS, Sampler
+from nas_agent.setup import add_setup_status, ensure_console_token
 from nas_agent.synology import SynologyFeed
 from nas_agent.tokens import TokenStore
-from nas_agent.updates import UpdateService, token_allows
 from nas_agent.verdicts import VerdictLog
 
 if TYPE_CHECKING:
@@ -63,11 +65,9 @@ class Runtime:
     notify: NotifyService | None = None
     conn: sqlite3.Connection | None = None
     fleet: Fleet | None = None
-    control: Control = field(default_factory=Control)
-    # Pour les mises à jour du parc : le DSM de ce NAS et ses protections.
-    dsm: DsmCaller | None = None
-    protections: ProtectionStore | None = None
-    prepare: Any = None
+    # Les relevés déposés par les releveurs du parc (hub sans mot de passe).
+    deposit_store: DepositStore | None = None
+    sampler: Sampler | None = None
 
     def close(self) -> None:
         """Les bases fermées, une fois l'application arrêtée (NAS retiré du hub)."""
@@ -75,6 +75,8 @@ class Runtime:
             self.history.close()
         if self.conn is not None:
             self.conn.close()
+        if self.deposit_store is not None:
+            self.deposit_store.close()
 
 
 class FixtureDsm:
@@ -109,18 +111,49 @@ class FixtureDsm:
         return {k: v for k, v in data.items() if not k.startswith("_")}
 
 
+class _DepositServer(uvicorn.Server):
+    """Le serveur de l'adresse de dépôt, dans le processus de l'agent : les signaux restent à
+    celui de l'agent, qui l'arrête."""
+
+    @contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        yield
+
+
+def forget_dsm_passwords(data_dir: Path) -> None:
+    """L'ancien moteur gardait le mot de passe d'un compte DSM : celui du NAS qui le portait, et
+    celui de chaque NAS ajouté (`secrets/dsm.json`). Le hub n'en garde aucun : il les efface au
+    démarrage, et dit de supprimer aussi ces comptes dans DSM."""
+    paths = [data_dir / "secrets" / "dsm.json"]
+    paths += sorted((data_dir / FLEET_DIR).glob("*/secrets/dsm.json"))
+    for path in paths:
+        if path.exists() or path.is_symlink():
+            path.unlink()
+            log.warning(
+                "DSM password erased: %s. The engine no longer connects to DSM: delete this "
+                "account in DSM too, then link the NAS with the releveur.",
+                path,
+            )
+
+
 def build_runtime(
     settings: Settings,
     *,
     fixtures: Path | None = None,
     relay_transport: Transport | None = None,
-    enroller: Enroller | None = None,
-    member_fixtures: Path | None = None,
     synology: SynologyFeed | None = None,
+    caller: DsmCaller | None = None,
 ) -> Runtime:
-    """L'agent assemblé. `fixtures` remplace le DSM de ce NAS par des réponses enregistrées
-    (développement) ; les NAS ajoutés au hub joignent leur vrai DSM, sauf `member_fixtures`
-    (tests)."""
+    """L'agent assemblé. Un hub (`settings.hub`) n'a pas de DSM à lui : sa racine sert le parc,
+    et rien d'autre. `caller` : le NAS se lit par le dernier relevé de son releveur (un NAS du
+    hub). `fixtures` : des réponses enregistrées (développement, essais)."""
+    if caller is None and fixtures is None and not settings.hub:
+        raise ConfigError(
+            "Nothing to read: this engine connects to no DSM. Run it as a hub "
+            "(NAS_AGENT_HUB=1, deploy/INSTALL.md), or with recorded answers (--fixtures)."
+        )
+    if settings.hub:
+        forget_dsm_passwords(settings.data_dir)
     conn = open_db(settings.db_path)
     audit, tokens = AuditLog(conn), TokenStore(conn)
     catalog = build_catalog()
@@ -128,35 +161,28 @@ def build_runtime(
         # Projet du moteur : la console lit son jeton dans un volume partagé.
         ensure_console_token(tokens, settings.console_token_file, settings.console_cidrs)
 
-    control = Control()
-    gateway: DsmGateway | None = None
+    # La racine d'un hub : ni DSM, ni relevé, ni alertes, ni téléphones ; elle sert le parc.
+    bare = settings.hub and caller is None and fixtures is None
     dsm: DsmCaller
-    service_account: str | None = None
-    if fixtures is not None:
+    if caller is not None:
+        dsm = caller
+    elif fixtures is not None:
         dsm = FixtureDsm(fixtures)
     else:
-        path = settings.credentials_path
-        creds = load_credentials(path)
-        service_account = creds.username
-
-        def remember(token: str) -> None:
-            # Détaché : les identifiants sont effacés, un jeton d'appareil tardif ne les récrit pas.
-            if not control.detached:
-                save_credentials(path, replace(creds, device_token=token))
-
-        gateway = DsmGateway(
-            settings.dsm,
-            creds,
-            concurrency=settings.limits.dsm_concurrency,
-            on_device_token=remember,
-        )
-        dsm = gateway
+        dsm = HubHasNoDsm()
 
     history = HistoryStore(settings.history_path) if settings.history.enabled else None
-    engine = Engine(catalog, dsm, audit, settings, service_account=service_account, history=history)
+    engine = Engine(catalog, dsm, audit, settings, history=history)
     authenticator = Authenticator(tokens, audit, settings.limits)
     mcp = McpEndpoint(engine, catalog, authenticator, settings)
-    sampler = Sampler(engine, history, audit) if history is not None else None
+    sampler = None
+    if history is not None and not bare:
+        # Un NAS relié par le releveur : ses constantes viennent de lui, pas du relevé.
+        sampler = (
+            Sampler(engine, history, audit, skip=RELEVEUR_METRICS, once=frozenset(SAMPLED_OPS))
+            if caller is not None
+            else Sampler(engine, history, audit)
+        )
     # L'état des téléphones et des alertes du moteur, gardé 30 secondes : un seul jeu de lectures
     # DSM pour les deux.
     state = StateCache(
@@ -169,7 +195,9 @@ def build_runtime(
     # Le relais (téléphones) n'est là qu'avec PyNaCl et son code : le moteur publié avant le
     # classement « grand public » de l'ANSSI n'a ni l'un ni l'autre.
     relay: RelayService | None = None
-    if relay_module.available():
+    if bare:
+        pass
+    elif relay_module.available():
         from nas_agent.relay.service import RelayService
 
         relay = RelayService(
@@ -184,43 +212,14 @@ def build_runtime(
     if feed is None and settings.synology.enabled:
         feed = SynologyFeed(settings.data_dir / "synology")
     engine.synology = feed
-    # Mises à jour des paquets : sur le DSM de ce NAS, puis les réponses gardées oubliées.
-    # L'état des travaux et des rendez-vous survit au redémarrage du NAS (mise à jour de DSM).
-    updates = UpdateService(
-        dsm,
-        audit,
-        path=settings.data_dir / "updates.json",
-        on_done=lambda: engine.invalidate("SYNO.Core."),
-        # Un rendez-vous ne part que si le jeton qui l'a posé vaut encore, avec ses droits.
-        authorize=lambda token_id, target: token_allows(
-            tokens, token_id, target, datetime.now(UTC)
-        ),
-    )
-    engine.updates = updates
-    # Ce que Fulmar ne met jamais à jour sur ce NAS (conception 2026-11-26-groupes-protections-
-    # parc, section 2) : appliqué à chaque mise à jour, rendez-vous et parc compris.
-    protections = ProtectionStore(settings.data_dir / "protections.json")
-    engine.protections = protections
     # Le journal des verdicts, pour le bilan du mois (conception 2026-11-26-bilan-du-mois).
     verdicts = VerdictLog(conn)
     engine.verdicts = verdicts
 
-    async def prepare_held(caller, schedule):
-        return await prepare_update(caller, schedule, protections.get())
-
-    # Le gardien des accès (conception 2026-11-26-fermer-acces) : SSH et Telnet lus chaque
-    # minute, fermés à l'échéance si la règle le veut ; jamais ouverts.
-    guard = AccessGuard(
-        dsm,
-        audit,
-        path=settings.data_dir / "access.json",
-        on_closed=lambda: engine.invalidate("SYNO.Core.Terminal"),
-    )
-    engine.guard = guard
     # Les alertes du moteur (conception, 4.11) : sur l'état partagé avec le relais, gardé 30
     # secondes. Un secret illisible arrête le démarrage.
     notify = None
-    if settings.notify.configured:
+    if settings.notify.configured and not bare:
         notify = NotifyService(
             RelayStore(conn),
             audit,
@@ -234,55 +233,30 @@ def build_runtime(
     # Le parc du hub (conception 2026-11-26) : dans le projet du moteur seulement. Un NAS ajouté
     # se construit comme celui-ci, sans jeton de projet, donc sans parc à lui.
     fleet: Fleet | None = None
+    deposits: DepositStore | None = None
     if settings.console_token_file is not None:
+        if settings.hub:
+            # Les relevés des releveurs : l'adresse de dépôt et le parc les partagent.
+            deposits = DepositStore(settings.data_dir / "deposit.db")
         fleet = Fleet(
             settings,
             audit,
-            lambda member: build_runtime(
+            lambda member, member_caller: build_runtime(
                 member,
-                fixtures=member_fixtures,
                 relay_transport=relay_transport,
                 synology=feed,
+                caller=member_caller,
             ),
-            enroller=enroller,
+            deposits=deposits,
         )
         fleet.load()
 
-    # Les mises à jour du parc (conception 2026-11-26-groupes-protections-parc, section 3) : le
-    # hub mène, un NAS après l'autre, lui-même en dernier.
-    rollouts: RolloutService | None = None
-    if fleet is not None:
-        hub_fleet = fleet
-
-        def targets() -> dict[str, Target]:
-            out = {HUB: Target(updates=updates, dsm=dsm, prepare=prepare_held)}
-            for member_id, rt in hub_fleet.runtimes().items():
-                out[member_id] = Target(updates=rt.engine.updates, dsm=rt.dsm, prepare=rt.prepare)
-            return out
-
-        rollouts = RolloutService(
-            targets,
-            audit,
-            path=settings.data_dir / "rollouts.json",
-            authorize=lambda token_id, target: rollout_allows(
-                tokens, token_id, target, datetime.now(UTC)
-            ),
-        )
-
-    # Carte sur table (conception 2026-11-26) : le détachement n'est offert qu'au NAS du moteur,
-    # qui revient alors en attente d'installation ; un NAS ajouté se retire du parc.
+    # Carte sur table (conception 2026-11-26) : les jetons, et la taille du parc.
     engine.access = AccessSources(
         tokens=tokens,
         fleet_size=lambda: len(fleet.members) if fleet is not None else None,
-        detach=Detacher(
-            credentials=settings.credentials_path,
-            tokens=tokens,
-            relay=relay,
-            updates=updates,
-            control=control,
-        )
-        if fleet is not None
-        else None,
+        link="releveur" if caller is not None else "fixtures" if fixtures is not None else "none",
+        releveur_text=getattr(caller, "text", None),
     )
 
     @asynccontextmanager
@@ -296,11 +270,38 @@ def build_runtime(
             tasks.append(asyncio.create_task(notify.run()))
         if synology is None and feed is not None:
             tasks.append(asyncio.create_task(feed.run()))
-        tasks.append(asyncio.create_task(updates.run(prepare_held)))
-        tasks.append(asyncio.create_task(guard.run()))
-        tasks.append(asyncio.create_task(verdicts.run(engine)))
-        if rollouts is not None:
-            tasks.append(asyncio.create_task(rollouts.run()))
+        if not bare:
+            tasks.append(asyncio.create_task(verdicts.run(engine)))
+        # L'adresse de dépôt d'un hub, sur son port interne : la console seule la joint, et la
+        # relaie en HTTPS aux releveurs (plan 2026-12-08-bloc-1, décision 2).
+        depot = None
+        depot_task = None
+        if deposits is not None and fleet is not None:
+            depot = _DepositServer(
+                uvicorn.Config(
+                    deposit_app(deposits, fleet.history_for),
+                    host=settings.bind_host,
+                    port=settings.deposit_port,
+                    # Même processus que l'agent : ne pas régler le journal de uvicorn pour tous
+                    # (le hub n'écrivait plus « Application startup complete »), ni noter chaque
+                    # dépôt et l'adresse d'où il vient.
+                    log_config=None,
+                    log_level=None,
+                    access_log=False,
+                    proxy_headers=False,
+                    server_header=False,
+                    limit_concurrency=64,
+                    h11_max_incomplete_event_size=16 * 1024,
+                )
+            )
+            depot_task = asyncio.create_task(depot.serve())
+            # Prêt avant que l'agent ne serve : la console relaie dès son premier dépôt.
+            for _ in range(200):
+                if depot.started or depot_task.done():
+                    break
+                await asyncio.sleep(0.025)
+            if depot_task.done():
+                depot_task.result()  # un port déjà pris arrête le démarrage, et le dit
         try:
             async with mcp.run():
                 if fleet is not None:
@@ -311,13 +312,15 @@ def build_runtime(
                     if fleet is not None:
                         await fleet.stop()
         finally:
+            if depot is not None and depot_task is not None:
+                depot.should_exit = True
+                with suppress(asyncio.CancelledError):
+                    await depot_task
             for task in tasks:
                 task.cancel()
             for task in tasks:
                 with suppress(asyncio.CancelledError):
                     await task
-            if gateway is not None:
-                await gateway.close()
 
     app = create_app(settings, engine, catalog, authenticator, mcp_app=mcp, lifespan=lifespan)
     limits = settings.limits
@@ -327,10 +330,9 @@ def build_runtime(
 
         add_direct_routes(app, relay, settings, audit, lockout)
     if settings.console_token_file is not None:
-        add_setup_status(app, authenticator, settings.trusted_proxies)
+        add_setup_status(app, authenticator, settings.trusted_proxies, hub=settings.hub)
     if fleet is not None:
         add_fleet_routes(app, fleet, authenticator, settings.trusted_proxies)
-        add_rollout_routes(app, rollouts, authenticator, settings.trusted_proxies)
         # Avant toute autre route : /nas/<id>/… appartient au NAS ajouté.
         app.router.routes.insert(0, MemberRoute(fleet))
     return Runtime(
@@ -343,8 +345,6 @@ def build_runtime(
         notify=notify,
         conn=conn,
         fleet=fleet,
-        control=control,
-        dsm=dsm,
-        protections=protections,
-        prepare=prepare_held,
+        deposit_store=deposits,
+        sampler=sampler,
     )

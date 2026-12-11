@@ -53,7 +53,6 @@ export function ConnectedCard({ connected }: { connected: Connection[] }) {
           className="row flex-wrap"
         >
           <span className="font-semibold">{c.who}</span>
-          {c.isAgent ? <span className="tag">agent</span> : null}
           <span className="text-fg-2">
             {c.protocol} · {c.device}
           </span>

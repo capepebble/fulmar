@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowDownUp,
   ChevronDown,
   Columns3,
   Folder,
@@ -228,6 +229,91 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
     folders.length > 0;
   const now = Date.now();
 
+  const stateChips = STATE_GROUPS.filter((g) => groupCounts.has(g.id)).map(
+    (g) => (
+      <FilterChip
+        key={`state-${g.id}`}
+        on={groups.includes(g.id)}
+        onClick={() => toggle("state", groups, g.id)}
+      >
+        <span className={cn("dot", GROUP_DOT[g.id])} aria-hidden="true" />
+        {g.label[lang]}
+        <span className="text-fg-3 tabular-nums">{groupCounts.get(g.id)}</span>
+      </FilterChip>
+    ),
+  );
+  const causeChips = causeCounts.map((c) => (
+    <FilterChip
+      key={`cause-${c.id}`}
+      on={causes.includes(c.id)}
+      onClick={() => toggle("cause", causes, c.id)}
+      label={t(
+        `${LIGHT_LABEL[c.id].en} at fault: ${c.count} NAS`,
+        `${LIGHT_LABEL[c.id].fr} en cause : ${c.count} NAS`,
+      )}
+    >
+      <LightDot id={c.id} light="warning" />
+      <span className="max-md:hidden">{LIGHT_LABEL[c.id][lang]}</span>
+      <span className="text-fg-3 tabular-nums">{c.count}</span>
+    </FilterChip>
+  ));
+  const folderChips = allFolders.length
+    ? [
+        ...allFolders.map((f) => ({ id: f.id, name: f.name })),
+        ...(hasLoose
+          ? [{ id: "none", name: t("No group", "Sans groupe") }]
+          : []),
+      ].map((f) => (
+        <FilterChip
+          key={`folder-${f.id}`}
+          on={folders.includes(f.id)}
+          onClick={() => toggle("folder", folders, f.id)}
+        >
+          {f.name}
+        </FilterChip>
+      ))
+    : [];
+  const placeChips =
+    allPlaces.length > 1
+      ? allPlaces.map((p) => (
+          <FilterChip
+            key={`place-${p}`}
+            on={places.includes(p)}
+            onClick={() => toggle("place", places, p)}
+          >
+            {p}
+          </FilterChip>
+        ))
+      : [];
+  // Les familles rangées derrière « Filtres », séparées d'un filet.
+  const families = [causeChips, folderChips, placeChips].filter(
+    (f) => f.length,
+  );
+  const extraChips = families.flatMap((family, i) =>
+    i === 0
+      ? family
+      : [
+          <span
+            key={`sep-${family[0].key}`}
+            className="mx-1 h-4 w-px bg-border-2"
+            aria-hidden="true"
+          />,
+          ...family,
+        ],
+  );
+  // Panneau fermé : les filtres actifs restent à vue, pour qu'une liste réduite dise pourquoi.
+  const activeExtraChips = [
+    ...causeChips,
+    ...folderChips,
+    ...placeChips,
+  ].filter((chip) => chip.props.on);
+  // Ce que cache le bouton : au téléphone, les états aussi.
+  const hiddenCount = (phone: boolean) =>
+    causes.length +
+    folders.length +
+    places.length +
+    (phone ? groups.length : 0);
+
   return (
     <section aria-label={t("Fleet", "Le parc")} className="flex flex-col gap-3">
       {/* Barre d'outils : recherche, présentation, tri, regroupement. */}
@@ -282,6 +368,10 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
           </button>
         </fieldset>
         <label className="flex items-center gap-1.5 text-[13px] text-fg-2">
+          <ArrowDownUp
+            className="size-4 text-fg-3 md:hidden"
+            aria-hidden="true"
+          />
           <span className="max-md:sr-only">{t("Sort by", "Trier par")}</span>
           <select
             value={sort}
@@ -328,103 +418,33 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
         </button>
       </div>
 
-      {/* Filtres : des pastilles qui se cumulent ; le compte dit ce qu'elles cachent. Au
-          téléphone, elles se rangent derrière un bouton. */}
-      <div className="flex items-center gap-2 md:hidden">
+      {/* Filtres : des pastilles qui se cumulent. Sur Mac, les états restent à vue ; le reste
+          (voyant en cause, groupe, lieu) se range derrière « Filtres », comme au téléphone, où
+          les états y vont aussi. Un filtre actif reste toujours à vue, panneau fermé ou non. */}
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           className="btn"
           aria-expanded={showFilters}
+          aria-controls="fleet-filters"
           onClick={() => setShowFilters((v) => !v)}
         >
           <ListFilter className="size-4" aria-hidden="true" />
           {t("Filters", "Filtres")}
-          {groups.length + causes.length + places.length ? (
-            <span className="pill b-off">
-              {groups.length + causes.length + places.length}
+          {hiddenCount(true) ? (
+            <span className="pill b-off md:hidden">{hiddenCount(true)}</span>
+          ) : null}
+          {hiddenCount(false) ? (
+            <span className="pill b-off max-md:hidden">
+              {hiddenCount(false)}
             </span>
           ) : null}
         </button>
-        <span className="meta ml-auto tabular-nums">
-          {filtered
-            ? t(
-                `${shown.length} of ${items.length} NAS`,
-                `${shown.length} sur ${items.length} NAS`,
-              )
-            : `${items.length} NAS`}
-        </span>
-      </div>
-      <div
-        className={cn(
-          "flex-wrap items-center gap-1.5 md:flex",
-          showFilters ? "flex" : "hidden",
+        <span className="contents max-md:hidden">{stateChips}</span>
+        {showFilters ? null : (
+          <span className="contents max-md:hidden">{activeExtraChips}</span>
         )}
-      >
-        {STATE_GROUPS.filter((g) => groupCounts.has(g.id)).map((g) => (
-          <FilterChip
-            key={g.id}
-            on={groups.includes(g.id)}
-            onClick={() => toggle("state", groups, g.id)}
-          >
-            <span className={cn("dot", GROUP_DOT[g.id])} aria-hidden="true" />
-            {g.label[lang]}
-            <span className="text-fg-3 tabular-nums">
-              {groupCounts.get(g.id)}
-            </span>
-          </FilterChip>
-        ))}
-        {causeCounts.length ? (
-          <span className="mx-1 h-4 w-px bg-border-2" aria-hidden="true" />
-        ) : null}
-        {causeCounts.map((c) => (
-          <FilterChip
-            key={c.id}
-            on={causes.includes(c.id)}
-            onClick={() => toggle("cause", causes, c.id)}
-            label={t(
-              `${LIGHT_LABEL[c.id].en} at fault: ${c.count} NAS`,
-              `${LIGHT_LABEL[c.id].fr} en cause : ${c.count} NAS`,
-            )}
-          >
-            <LightDot id={c.id} light="warning" />
-            <span className="max-md:hidden">{LIGHT_LABEL[c.id][lang]}</span>
-            <span className="text-fg-3 tabular-nums">{c.count}</span>
-          </FilterChip>
-        ))}
-        {allFolders.length ? (
-          <span className="mx-1 h-4 w-px bg-border-2" aria-hidden="true" />
-        ) : null}
-        {allFolders.length
-          ? [
-              ...allFolders.map((f) => ({ id: f.id, name: f.name })),
-              ...(hasLoose
-                ? [{ id: "none", name: t("No group", "Sans groupe") }]
-                : []),
-            ].map((f) => (
-              <FilterChip
-                key={f.id}
-                on={folders.includes(f.id)}
-                onClick={() => toggle("folder", folders, f.id)}
-              >
-                {f.name}
-              </FilterChip>
-            ))
-          : null}
-        {allPlaces.length > 1 ? (
-          <span className="mx-1 h-4 w-px bg-border-2" aria-hidden="true" />
-        ) : null}
-        {allPlaces.length > 1
-          ? allPlaces.map((p) => (
-              <FilterChip
-                key={p}
-                on={places.includes(p)}
-                onClick={() => toggle("place", places, p)}
-              >
-                {p}
-              </FilterChip>
-            ))
-          : null}
-        <span className="meta ml-auto tabular-nums max-md:hidden">
+        <span className="meta ml-auto tabular-nums">
           {filtered
             ? t(
                 `${shown.length} of ${items.length} NAS`,
@@ -452,6 +472,17 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
           </button>
         ) : null}
       </div>
+      {showFilters ? (
+        <div id="fleet-filters" className="flex flex-wrap items-center gap-1.5">
+          <span className="contents md:hidden">
+            {stateChips}
+            {extraChips.length ? (
+              <span className="mx-1 h-4 w-px bg-border-2" aria-hidden="true" />
+            ) : null}
+          </span>
+          {extraChips}
+        </div>
+      ) : null}
 
       {shown.length === 0 ? (
         <div className="card flex flex-col items-center gap-2 px-6 py-12 text-center">

@@ -37,14 +37,6 @@ export interface MonthReport {
     endPct: number | null;
     grownBytes: number | null;
   }[];
-  updates: {
-    kind: "packages" | "dsm";
-    name: string;
-    from: string;
-    to: string;
-    state: string;
-    endedAt: string | null;
-  }[];
   fulmar: {
     calls: number;
     denied: number;
@@ -136,22 +128,6 @@ export function mapReport(data: unknown): MonthReport | null {
           ]
         : [];
     }),
-    updates: list(d.updates, 60).flatMap((raw) => {
-      const u = rec(raw);
-      const name = str(u.name);
-      return name
-        ? [
-            {
-              kind: u.kind === "dsm" ? ("dsm" as const) : ("packages" as const),
-              name,
-              from: str(u.from_version, 40) ?? "?",
-              to: str(u.to_version, 40) ?? "?",
-              state: str(u.state, 20) ?? "?",
-              endedAt: str(u.ended_at, 40),
-            },
-          ]
-        : [];
-    }),
     fulmar: {
       calls: count(fulmar.calls),
       denied: count(fulmar.denied),
@@ -210,13 +186,6 @@ export function briefLine(r: MonthReport, lang: Locale): string {
           fr: `${volumeName(v.volume)} à ${Math.round(v.endPct)} %`,
         }),
       );
-  const done = r.updates.filter((u) => u.state === "done").length;
-  if (done)
-    parts.push(
-      lang === "en"
-        ? plural(done, "update done", "updates done", lang)
-        : plural(done, "mise à jour faite", "mises à jour faites", lang),
-    );
   const text = parts.join(lang === "en" ? "; " : " ; ");
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
@@ -279,34 +248,16 @@ export function demoReport(month: string, lang: Locale): MonthReport {
     volumes: [
       { volume: "volume_1", startPct: 61.2, endPct: 63.8, grownBytes: 2.6e11 },
     ],
-    updates: [
-      {
-        kind: "packages",
-        name: "Hyper Backup",
-        from: "4.2.1",
-        to: "4.2.2",
-        state: "done",
-        endedAt: at(8, 2),
-      },
-    ],
     fulmar: {
       calls: 43200,
       denied: 0,
-      writes: [{ op: "packages.update", count: 1 }],
+      writes: [{ op: "devices.pair", count: 1 }],
     },
   };
 }
 
+// Ce que Fulmar change chez lui, jamais dans DSM (bloc 1 du 2026-12-08).
 const WRITES: Record<string, [en: string, fr: string]> = {
-  "packages.update": ["package updates", "mises à jour de paquets"],
-  "dsm.update_run": ["DSM updates", "mises à jour de DSM"],
-  "updates.schedule": ["updates scheduled", "mises à jour programmées"],
-  "updates.unschedule": ["schedules cancelled", "rendez-vous annulés"],
-  "updates.protect": ["protections changed", "protections changées"],
-  "access.close": ["access closed", "accès fermés"],
-  "access.extend": ["deadlines pushed back", "échéances repoussées"],
-  "access.policy": ["access rules set", "règles d'accès posées"],
-  "agent.detach": ["NAS detached", "NAS détaché"],
   "devices.pair": ["pairing codes opened", "codes d'appairage ouverts"],
   "devices.revoke": ["phones removed", "téléphones retirés"],
 };

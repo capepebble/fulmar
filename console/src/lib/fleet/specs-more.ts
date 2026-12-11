@@ -1,11 +1,12 @@
 import type { SpecDef } from "./specs";
 
-// Les 26 contrôles ajoutés par l'agent le 2026-11-26 (conceptions
+// Les contrôles ajoutés par l'agent depuis le 2026-11-26 (dont « Tâche Fulmar », le 2026-12-08) (conceptions
 // 2026-11-26-meilleur-produit et 2026-11-26-failles-fin-de-vie), mêmes textes que l'agent,
-// seuils par défaut. `AGENT_ORDER` donne l'ordre de l'agent pour les 48 contrôles (un essai de l'agent le vérifie).
+// seuils par défaut. `AGENT_ORDER` donne l'ordre de l'agent pour tous ses contrôles (un essai de l'agent le vérifie).
 
 export const AGENT_ORDER = [
   "system.reachable",
+  "system.releveur",
   "system.cpu",
   "system.memory",
   "system.temperature",
@@ -28,7 +29,6 @@ export const AGENT_ORDER = [
   "access.smb1",
   "access.cleartext",
   "access.https",
-  "access.closing",
   "access.logins",
   "certificates.validity",
   "backup.recent_success",
@@ -66,10 +66,25 @@ export const MORE_DEFS: SpecDef[] = [
       fr: "DSM répond à l'agent ; une alerte au bout de 5 min de silence.",
     },
     advice: {
-      en: "Check that the NAS is on and connected (cable, router, power cut), then that DSM answers on its address.",
-      fr: "Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant), puis que DSM répond sur son adresse.",
+      en: "Check that the NAS is on and connected (cable, router, power cut), then that its “Fulmar” task runs (Control Panel, Task Scheduler) and reaches the engine.",
+      fr: "Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant), puis que sa tâche « Fulmar » tourne (Panneau de configuration, Planificateur de tâches) et joint le moteur.",
     },
     sources: ["system.info"],
+  },
+  {
+    id: "system.releveur",
+    title: { en: "Fulmar task", fr: "Tâche Fulmar" },
+    short: { en: "Task", fr: "Tâche" },
+    severity: "medium",
+    expected: {
+      en: "The NAS’s “Fulmar” task runs this version’s program.",
+      fr: "La tâche « Fulmar » du NAS fait tourner le programme de cette version.",
+    },
+    advice: {
+      en: "In the console, remove this NAS from the fleet then add it again, and paste the new text in place of the old one in the “Fulmar” task (Control Panel, Task Scheduler).",
+      fr: "Dans la console, retirer ce NAS du parc puis l'ajouter de nouveau, et coller le nouveau texte à la place de l'ancien dans la tâche « Fulmar » (Panneau de configuration, Planificateur de tâches).",
+    },
+    sources: ["agent.releveur"],
   },
   {
     id: "system.cpu",
@@ -217,21 +232,6 @@ export const MORE_DEFS: SpecDef[] = [
       fr: "Activer la redirection automatique vers HTTPS (Panneau de configuration, Portail de connexion, DSM).",
     },
     sources: ["services.list"],
-  },
-  {
-    id: "access.closing",
-    title: { en: "Access to close", fr: "Accès à fermer" },
-    short: { en: "To close", fr: "À fermer" },
-    severity: "medium",
-    expected: {
-      en: "No access left open: SSH and Telnet closed, or closed on time.",
-      fr: "Aucun accès oublié ouvert : SSH et Telnet fermés, ou fermés à l'heure dite.",
-    },
-    advice: {
-      en: "Push the deadline back from the console (Security tab) if the access is still in use; otherwise close it.",
-      fr: "Prolonger depuis la console (onglet Sécurité) si l'accès sert encore ; sinon le fermer.",
-    },
-    sources: ["access.watch"],
   },
   {
     id: "access.logins",

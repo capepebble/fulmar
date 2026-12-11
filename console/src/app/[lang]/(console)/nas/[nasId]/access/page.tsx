@@ -1,12 +1,12 @@
+import { headers } from "next/headers";
 import { AccessSection } from "@/components/nas/access";
-import { ProtectionsCard } from "@/components/nas/protections";
 import { NoAgent, WithNas } from "@/components/with-nas";
 import type { Locale } from "@/i18n";
 import { readAccess } from "@/lib/agents/access-read";
 import { loadAgents } from "@/lib/agents/config";
-import type { ProtectionsView } from "@/lib/agents/protections";
+import type { DepositState } from "@/lib/agents/releveur";
+import { releveurState } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
-import { readProtections } from "@/lib/agents/updates-read";
 import { tabMetadata } from "@/lib/fleet/page";
 import type { Nas } from "@/lib/fleet/types";
 
@@ -30,51 +30,39 @@ export default function AccessPage({
   );
 }
 
-/** Un NAS fictif : Surveillance Station protégée, avec sa note. */
-function demoProtections(lang: Locale): ProtectionsView {
+/** Un NAS fictif : sa tâche a déposé il y a une minute, au programme de cette version. */
+function demoDeposit(): DepositState {
   return {
-    frozen: false,
-    dsmLocked: true,
-    packages: ["SurveillanceStation"],
-    note:
-      lang === "en"
-        ? "client cameras: never stop during the day"
-        : "caméras du client : jamais d'arrêt en journée",
-    held: { SurveillanceStation: "protected" },
+    lastAt: new Date(Date.now() - 60_000).toISOString(),
+    refused: null,
+    textCurrent: true,
+    restSince: null,
   };
 }
 
+/** L'hôte de la console tel que le navigateur l'emploie, s'il s'écrit simplement. */
+function consoleHost(host: string | null): string | null {
+  return host && /^[A-Za-z0-9.\-[\]:]{1,260}$/.test(host) ? host : null;
+}
+
 async function Access({ nas, lang }: { nas: Nas; lang: Locale }) {
-  const [view, held] = await Promise.all([
+  const agent = loadAgents().find((a) => a.id === nas.id);
+  // Un NAS du parc : l'état des dépôts de sa tâche, lu au hub.
+  const [view, deposit] = await Promise.all([
     readAccess(nas.id, nas.live, lang),
-    nas.live ? readProtections(nas.id, lang) : null,
+    !nas.live ? demoDeposit() : agent?.releveur ? releveurState(nas.id) : null,
   ]);
-  const protections = !nas.live
-    ? demoProtections(lang)
-    : held?.ok
-      ? held.value
-      : { reason: held?.reason ?? "–" };
-  const installed = (nas.packages ?? []).flatMap((p) =>
-    p.id ? [{ id: p.id, name: p.name }] : [],
-  );
-  // Un NAS ajouté au hub se retire du parc ; le NAS du projet se détache.
-  const member = loadAgents().some((a) => a.id === nas.id && a.member);
   return (
     <AccessSection
       view={view}
       lang={lang}
       nasId={nas.id}
       nasName={nas.name}
-      member={member}
+      member={Boolean(agent?.member)}
+      deposit={deposit}
+      host={consoleHost((await headers()).get("host"))}
       now={new Date()}
       tz={consoleTimeZone()}
-    >
-      <ProtectionsCard
-        nasId={nas.id}
-        initial={protections}
-        packages={installed}
-        live={nas.live}
-      />
-    </AccessSection>
+    />
   );
 }

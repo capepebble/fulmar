@@ -17,10 +17,10 @@ RUN groups=$([ "$WITH_RELAY" = 1 ] || ! grep -q '^relay = \[' pyproject.toml || 
     && uv sync --frozen --no-dev $groups --no-editable
 
 FROM python:3.15.1-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51
-# /shared : le jeton de la console dans le projet du moteur ; un volume nommé y prend ce
-# propriétaire à sa création.
+# /shared : le jeton de la console dans le projet du moteur ; /deposit : le certificat public de
+# l'adresse de dépôt, écrit par la console. Un volume nommé y prend ce propriétaire à sa création.
 RUN useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin agent \
-    && mkdir -p /data /shared && chown 10001:10001 /data /shared
+    && mkdir -p /data /shared /deposit && chown 10001:10001 /data /shared /deposit
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH \
     NAS_AGENT_DATA_DIR=/data \

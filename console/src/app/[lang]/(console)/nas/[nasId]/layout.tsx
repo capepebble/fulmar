@@ -117,7 +117,7 @@ async function NasHeader({ params }: { params: NasParams }) {
                 ) : null}
                 {warning ? (
                   <ToneBadge tone="warn">
-                    {t(`${warning} warning`, `${warning} à surveiller`)}
+                    {t(`${warning} to watch`, `${warning} à surveiller`)}
                   </ToneBadge>
                 ) : null}
               </>

@@ -3,6 +3,7 @@
 import { QrCode, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { forgetPhone, pairPhone, phonesOf } from "@/app/actions";
+import { useGesture } from "@/components/auth/gesture";
 import { type Locale, tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import type { PairingOffer, PhonesOk, PhonesView } from "@/lib/agents/phones";
@@ -77,6 +78,7 @@ export function PhonesSection({
   const [paired, setPaired] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date(nowIso));
+  const confirm = useGesture();
   const [pending, startTransition] = useTransition();
   const known = useRef<Set<string>>(new Set());
   const lang = useLocale();
@@ -105,14 +107,22 @@ export function PhonesSection({
     return () => window.clearInterval(id);
   }, [offer, nasId, lang]);
 
-  function open() {
+  async function open() {
     setError(null);
     setPaired(null);
+    const proof = await confirm(
+      `phone.pair:${nasId}`,
+      t(
+        "Pair a phone: it will read every reading of this NAS.",
+        "Appairer un téléphone : il lira tous les relevés de ce NAS.",
+      ),
+    );
+    if (!proof) return;
     known.current = new Set(
       view.kind === "ok" ? view.phones.map((p) => p.id) : [],
     );
     startTransition(async () => {
-      const result = await pairPhone(nasId, lang);
+      const result = await pairPhone(nasId, lang, proof);
       if (result.ok) {
         setOffer(result.offer);
         setNow(new Date());
@@ -122,11 +132,19 @@ export function PhonesSection({
     });
   }
 
-  function revoke(deviceId: string) {
+  async function revoke(deviceId: string) {
     setError(null);
     setPaired(null);
+    const proof = await confirm(
+      `phone.forget:${nasId}:${deviceId}`,
+      t(
+        "Forget this phone: its alerts stop.",
+        "Oublier ce téléphone : ses alertes s'arrêtent.",
+      ),
+    );
+    if (!proof) return setConfirming(null);
     startTransition(async () => {
-      const result = await forgetPhone(nasId, deviceId, lang);
+      const result = await forgetPhone(nasId, deviceId, lang, proof);
       setConfirming(null);
       if (!result.ok)
         setError(

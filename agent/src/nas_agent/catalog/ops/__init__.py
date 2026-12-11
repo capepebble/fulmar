@@ -14,7 +14,6 @@ from nas_agent.catalog.ops import (
     backup,
     certificates,
     checks,
-    close_access,
     connections,
     containers,
     devices,
@@ -29,7 +28,6 @@ from nas_agent.catalog.ops import (
     smart,
     storage,
     system,
-    updates,
     ups,
 )
 
@@ -39,7 +37,6 @@ def build_catalog() -> Catalog:
         [
             *agent.OPERATIONS,
             *access.OPERATIONS,
-            *close_access.OPERATIONS,
             *system.OPERATIONS,
             *storage.OPERATIONS,
             *smart.OPERATIONS,
@@ -50,7 +47,6 @@ def build_catalog() -> Catalog:
             *activebackup_cloud.OPERATIONS,
             *packages.OPERATIONS,
             *advisories.OPERATIONS,
-            *updates.OPERATIONS,
             *security.OPERATIONS,
             *services.OPERATIONS,
             *certificates.OPERATIONS,

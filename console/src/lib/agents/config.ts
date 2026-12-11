@@ -2,6 +2,7 @@ import "server-only";
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { plainLabel } from "./releveur";
 import type { AgentConfig } from "./types";
 
 // Liste des agents : console/data/agents.json, ignoré par git (adresses et noms des NAS des
@@ -68,45 +69,64 @@ export function tokenSource(agent: AgentConfig): string {
     : `variable ${agent.tokenEnv}`;
 }
 
-/** Un NAS ajouté au hub (conception 2026-11-26-parc-du-moteur) : l'agent du projet le sert
- * sous /nas/<id>, avec son propre jeton. */
+/** Un NAS du hub (conception 2026-11-26-parc-du-moteur, bloc 1 du 2026-12-08) : relié par le
+ * releveur, il n'a ni adresse ni port, c'est lui qui dépose ; l'agent du projet le sert sous
+ * /nas/<id>, avec son propre jeton, sous le nom et le lieu donnés à l'ajout. */
 export interface FleetMember {
+  kind: "releveur";
   id: string;
-  host: string;
-  port: number;
+  name: string;
+  place: string;
   addedAt: string;
 }
 
 const MEMBER_ID = /^[0-9a-f]{8}$/;
 
-/** Les NAS ajoutés, lus dans `fleet.json`, que l'agent tient à côté du jeton de la console :
- * un agent arrêté laisse ses NAS dans le parc, dits injoignables. */
-export function fleetMembers(local = localAgent()): FleetMember[] {
-  if (!local?.tokenFile) return [];
+interface Manifest {
+  hub: boolean;
+  members: FleetMember[];
+}
+
+function member(raw: unknown): FleetMember[] {
+  const v = (raw ?? {}) as Record<string, unknown>;
+  if (typeof v.id !== "string" || !MEMBER_ID.test(v.id)) return [];
+  const addedAt = typeof v.added_at === "string" ? v.added_at : "";
+  // Un NAS ajouté par mot de passe avant le bloc 1 : le hub ne le sert plus.
+  if (v.kind !== "releveur") return [];
+  if (typeof v.name !== "string" || !v.name || !plainLabel(v.name)) return [];
+  const place =
+    typeof v.place === "string" && plainLabel(v.place) ? v.place : "";
+  return [{ kind: "releveur", id: v.id, name: v.name, place, addedAt }];
+}
+
+/** `fleet.json`, que l'agent tient à côté du jeton de la console : les NAS ajoutés (un agent
+ * arrêté les laisse dans le parc, dits injoignables), et s'il est un hub sans DSM. */
+function manifest(local = localAgent()): Manifest {
+  const none = { hub: false, members: [] };
+  if (!local?.tokenFile) return none;
   const file = join(dirname(local.tokenFile), "fleet.json");
-  if (!existsSync(/*turbopackIgnore: true*/ file)) return [];
+  if (!existsSync(/*turbopackIgnore: true*/ file)) return none;
   try {
     const parsed = JSON.parse(
       readFileSync(/*turbopackIgnore: true*/ file, "utf8"),
-    ) as { nas?: unknown };
-    if (!Array.isArray(parsed.nas)) return [];
-    return parsed.nas.flatMap((raw: unknown) => {
-      const v = (raw ?? {}) as Record<string, unknown>;
-      if (typeof v.id !== "string" || !MEMBER_ID.test(v.id)) return [];
-      if (typeof v.host !== "string" || !v.host) return [];
-      return [
-        {
-          id: v.id,
-          host: v.host,
-          port: typeof v.port === "number" ? v.port : 5001,
-          addedAt: typeof v.added_at === "string" ? v.added_at : "",
-        },
-      ];
-    });
+    ) as { hub?: unknown; nas?: unknown };
+    return {
+      hub: parsed.hub === true,
+      members: Array.isArray(parsed.nas) ? parsed.nas.flatMap(member) : [],
+    };
   } catch (error) {
     console.error(`Console : ${file} illisible`, error);
-    return [];
+    return none;
   }
+}
+
+export function fleetMembers(local = localAgent()): FleetMember[] {
+  return manifest(local).members;
+}
+
+/** L'agent du projet est un hub sans DSM : sa racine n'est pas un NAS. */
+export function isHub(local = localAgent()): boolean {
+  return manifest(local).hub;
 }
 
 /** Le NAS ajouté vu comme un agent : l'adresse de l'agent du projet suivie de /nas/<id>. */
@@ -116,21 +136,23 @@ export function memberAgent(
 ): AgentConfig {
   return {
     id: member.id,
-    name: member.host,
-    place: "",
+    name: member.name,
+    place: member.place,
     url: `${local.url}/nas/${member.id}`,
     tokenEnv: "",
     tokenFile: join(dirname(local.tokenFile ?? ""), "nas", member.id),
-    autoName: true,
+    autoName: false,
     member: true,
+    releveur: true,
   };
 }
 
 export function loadAgents(): AgentConfig[] {
   const local = localAgent();
-  const fromHub = local
-    ? [local, ...fleetMembers(local).map((m) => memberAgent(local, m))]
-    : [];
+  const fleet = local ? manifest(local) : { hub: false, members: [] };
+  const members = local ? fleet.members.map((m) => memberAgent(local, m)) : [];
+  // Un hub sans DSM ne se liste pas lui-même : il ne lit aucun NAS à sa racine.
+  const fromHub = local ? (fleet.hub ? members : [local, ...members]) : [];
   const ids = new Set(fromHub.map((a) => a.id));
   return [...fromHub, ...fileAgents().filter((a) => !ids.has(a.id))];
 }
@@ -160,7 +182,8 @@ function fileAgents(): AgentConfig[] {
   }
 }
 
-/** Les NAS fictifs s'affichent sans agent, ou à côté des agents si NAS_CONSOLE_DEMO=1. */
-export function demoEnabled(agents: AgentConfig[]): boolean {
-  return agents.length === 0 || process.env.NAS_CONSOLE_DEMO === "1";
+/** Les NAS fictifs s'affichent sans agent, ou à côté des agents si NAS_CONSOLE_DEMO=1. Un hub
+ * qui n'a encore aucun NAS montre un parc vide : des NAS fictifs y feraient croire à un parc. */
+export function demoEnabled(agents: AgentConfig[], hub = isHub()): boolean {
+  return (agents.length === 0 && !hub) || process.env.NAS_CONSOLE_DEMO === "1";
 }

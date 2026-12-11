@@ -24,7 +24,6 @@ async def audit_of(audit, settings, responses=None, *, history=None, lang=None):
         audit,
         settings,
         wall_clock=lambda: AT,
-        service_account="claude",
         history=history,
     )
     env = await engine.run(

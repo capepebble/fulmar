@@ -28,10 +28,9 @@ from nas_agent.catalog.model import (
 )
 from nas_agent.config import Settings
 from nas_agent.dsm.gateway import (
-    DsmAuthError,
     DsmCaller,
-    DsmCertificateError,
     DsmError,
+    DsmNoAnswer,
     DsmUnreachable,
     DsmUnsupported,
 )
@@ -52,6 +51,9 @@ INTERNAL = Principal(
 _CACHE_MAX = 256
 # Un échec de DSM est gardé ce temps-là : les appels en attente échouent vite au lieu d'insister.
 _FAILURE_TTL = 5.0
+# Une réponse de DSM depuis moins que cela prouve qu'il vit (le relevé le lit chaque minute) : une
+# lecture sans réponse ne coûte alors qu'elle-même dans une opération composée.
+_ALIVE_WINDOW = 90.0
 # Les refus pour débit excessif ne sont journalisés qu'une fois par fenêtre et par jeton.
 _THROTTLE_LOG_S = 60.0
 _UNSAFE = re.compile(r"[^a-z0-9._-]")
@@ -91,6 +93,13 @@ class _Cached:
     mono: float
     wall: datetime
     data: dict[str, Any]
+    # Ce que servait l'appelant à ce moment-là (un relevé déposé) ; None : DSM en direct.
+    generation: Any = None
+
+
+# Une lecture qui dépasse ce délai est dite sans réponse. Elle se lit dans un relevé déposé ou
+# dans des réponses enregistrées : rien ne part sur le réseau.
+_READ_TIMEOUT_S = 30.0
 
 
 class Engine:
@@ -103,7 +112,6 @@ class Engine:
         *,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-        service_account: str | None = None,
         history: HistoryStore | None = None,
     ):
         self.catalog = catalog
@@ -112,25 +120,20 @@ class Engine:
         self._settings = settings
         self._clock = clock
         self._wall = wall_clock
-        self._service_account = service_account
         self._history = history
         self._limiter = RateLimiter(settings.limits.calls_per_minute, 60.0, clock)
         self._cache: OrderedDict[str, _Cached] = OrderedDict()
-        self._failures: dict[str, tuple[float, Exception]] = {}
+        # Un échec gardé, avec le relevé servi à ce moment-là (un relevé neuf l'efface).
+        self._failures: dict[str, tuple[float, Exception, Any]] = {}
+        self._answered_at: float | None = None
         self._locks: dict[str, asyncio.Lock] = {}
         self._throttle_logged: dict[str, float] = {}
         # Module relay, posé par l'assemblage (opérations devices.*).
         self.relay: Any = None
         # Lecteur des pages de Synology (avis, statut des modèles) ; None : rien de lu.
         self.synology: Any = None
-        # Mises à jour des paquets (première écriture de l'agent) ; None : impossible.
-        self.updates: Any = None
-        # Carte sur table (agent.access, agent.detach) ; None : jetons et parc inconnus.
+        # Carte sur table (agent.access) ; None : jetons et parc inconnus.
         self.access: Any = None
-        # Gardien des accès (fermer SSH ou Telnet resté ouvert) ; None : aucune règle.
-        self.guard: Any = None
-        # Protections : ce que Fulmar ne met jamais à jour sur ce NAS ; None : rien.
-        self.protections: Any = None
         # Journal des verdicts (bilan du mois) ; None : aucun incident gardé.
         self.verdicts: Any = None
 
@@ -215,7 +218,7 @@ class Engine:
             raise deny("invalid_params", 422, str(exc)) from None
 
         try:
-            async with asyncio.timeout(self._settings.dsm.timeout * 3):
+            async with asyncio.timeout(_READ_TIMEOUT_S):
                 if op.composes:
                     responses, cached, fetched_at = await self._compose(op, principal)
                 else:
@@ -228,13 +231,6 @@ class Engine:
         except DsmUnsupported:
             raise deny(
                 "unsupported", 501, f"{op.id} is not supported by this NAS.", outcome="error"
-            ) from None
-        except DsmCertificateError:
-            raise deny(
-                "dsm_certificate",
-                503,
-                "DSM's certificate has changed: check it, then enroll again.",
-                outcome="error",
             ) from None
         except (DsmUnreachable, TimeoutError):
             raise deny("dsm_unreachable", 503, "DSM does not answer.", outcome="error") from None
@@ -287,7 +283,7 @@ class Engine:
         if op is None or op.kind != "read":
             raise ValueError(f"Cannot read internally: {safe_name(op_id)}")
         validated = _validate_params(op, params or {})
-        async with asyncio.timeout(self._settings.dsm.timeout * 3):
+        async with asyncio.timeout(_READ_TIMEOUT_S):
             if op.composes:
                 responses, _cached, fetched_at = await self._compose(op, principal)
             else:
@@ -309,14 +305,11 @@ class Engine:
             settings=self._settings,
             visible_ops=tuple(o.id for o in self.catalog.visible_to(principal)),
             fetched_at=fetched_at,
-            service_account=self._service_account,
+            now=self._wall(),
             history=self._history,
             relay=self.relay,
             synology=self.synology,
-            updates=self.updates,
             access=self.access,
-            guard=self.guard,
-            protections=self.protections,
             verdicts=self.verdicts,
             lang=lang or self._settings.language,
         )
@@ -326,20 +319,28 @@ class Engine:
     ) -> tuple[dict[str, SubResult], bool, datetime]:
         """Lectures d'une opération composée, en parallèle ; un échec n'arrête que la sienne.
 
-        DSM injoignable, certificat changé ou connexion refusée font échouer le tout.
+        DSM injoignable, certificat changé ou connexion refusée font échouer le tout ; une lecture
+        sans réponse aussi, quand DSM n'a rien répondu d'autre depuis peu.
         """
         subs = [self.catalog.get(sub_id) for sub_id in op.composes]
         reads = await asyncio.gather(*(self._read(sub, principal) for sub in subs if sub))
         results = {sub_id: read[0] for sub_id, read in zip(op.composes, reads, strict=True)}
+        if any(r.error == "no_answer" for r in results.values()) and not self._dsm_alive():
+            raise DsmUnreachable("DSM unreachable (no answer to any recent call)")
         oldest = min((r.fetched_at for r in results.values() if r.fetched_at), default=None)
         return results, all(read[1] for read in reads), oldest or self._wall()
+
+    def _dsm_alive(self) -> bool:
+        return self._answered_at is not None and self._clock() - self._answered_at <= _ALIVE_WINDOW
 
     async def _read(self, sub: Operation, principal: Principal) -> tuple[SubResult, bool]:
         try:
             responses, cached, fetched_at = await self._fetch_all(sub, None)
             result = sub.transform(self._context(principal, None, fetched_at), responses)
             return SubResult(sub.result_model.model_validate(result), fetched_at=fetched_at), cached
-        except (DsmAuthError, DsmUnreachable):
+        except DsmNoAnswer:
+            return SubResult(None, "no_answer"), False
+        except DsmUnreachable:
             raise
         except DsmUnsupported:
             return SubResult(None, "unsupported"), False
@@ -355,7 +356,7 @@ class Engine:
         all_cached = bool(op.calls)
         oldest = self._wall()
         for call in op.calls:
-            base = _call_params(call, params)
+            base = {**_call_params(call, params), **self._windows(call)}
             if call.each is None:
                 fetched = [(None, await self._fetch_one(call, base, op.cache_ttl))]
             else:
@@ -382,13 +383,18 @@ class Engine:
                     oldest = min(oldest, got[0].wall)
         return responses, all_cached, oldest
 
+    def _windows(self, call: DsmCall) -> dict[str, int]:
+        """Début de chaque fenêtre de temps de l'appel, à la minute : le cache tient une minute."""
+        if not call.since:
+            return {}
+        now = int(self._wall().timestamp())
+        return {name: now - now % 60 - seconds for name, seconds in call.since.items()}
+
     async def _fetch_one(
         self, call: DsmCall, params: Mapping[str, Any], ttl: float
     ) -> tuple[_Cached, bool] | None:
         try:
             return await self._fetch(call, params, ttl)
-        except DsmAuthError:
-            raise
         except DsmError as exc:
             if call.keep_error:
                 error = {"_dsm_error": {"code": exc.code, "details": exc.details}}
@@ -406,12 +412,31 @@ class Engine:
     ) -> tuple[_Cached, bool]:
         key = f"{call.key}?v{call.max_version}&{json.dumps(params, sort_keys=True, default=str)}"
         lock = self._locks.setdefault(key, asyncio.Lock())
+        # Un appelant qui sert des relevés déposés (nas_agent.deposit.caller) dit lequel il sert :
+        # une réponse gardée d'un relevé précédent ne vaut plus.
+        current = getattr(self._dsm, "generation", None)
+        generation = current() if callable(current) else None
+        # Il reçoit aussi la fenêtre telle que le catalogue la déclare : la date qu'a calculée le
+        # NAS n'est pas celle du hub.
+        relative = (
+            {"since": call.since}
+            if call.since and getattr(self._dsm, "relative_windows", False)
+            else {}
+        )
         async with lock:
             entry = self._cache.get(key)
-            if entry is not None and self._clock() - entry.mono < ttl:
+            if (
+                entry is not None
+                and self._clock() - entry.mono < ttl
+                and entry.generation == generation
+            ):
                 return entry, True
             failure = self._failures.get(key)
-            if failure is not None and self._clock() - failure[0] < _FAILURE_TTL:
+            if (
+                failure is not None
+                and self._clock() - failure[0] < _FAILURE_TTL
+                and failure[2] == generation
+            ):
                 raise failure[1]
             try:
                 data = await self._dsm.call(
@@ -420,14 +445,18 @@ class Engine:
                     max_version=call.max_version,
                     min_version=call.min_version,
                     params=params,
+                    **relative,
                 )
             except (DsmUnreachable, DsmError) as exc:
                 # Un refus gardé pour la transformation n'est pas une panne à retenir.
                 if not (call.keep_error and isinstance(exc, DsmError)):
-                    self._failures[key] = (self._clock(), exc)
+                    self._failures[key] = (self._clock(), exc, generation)
                 raise
             self._failures.pop(key, None)
-            entry = _Cached(self._clock(), self._wall(), data)
+            self._answered_at = self._clock()
+            # Heure de la lecture : celle que porte la réponse (relevé déposé), sinon maintenant.
+            read_at = getattr(data, "read_at", None) or self._wall()
+            entry = _Cached(self._clock(), read_at, data, generation)
             self._cache[key] = entry
             self._cache.move_to_end(key)
             while len(self._cache) > _CACHE_MAX:

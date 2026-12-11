@@ -545,6 +545,22 @@
     background: var(--segmented);
     overflow-x: auto;
   }
+  /* Bord qui s'efface (« scroll edge effect ») du côté où des onglets sont cachés. */
+  .tabs[data-more="end"] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
+  .tabs[data-more="start"] {
+    mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+  }
+  .tabs[data-more="both"] {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 28px,
+      #000 calc(100% - 28px),
+      transparent
+    );
+  }
   .tab {
     display: flex;
     align-items: center;
@@ -763,6 +779,46 @@
       height: 30px;
       font-size: 13.5px;
     }
+  }
+}
+
+/* Transparence réduite (réglage d'accessibilité du système) : les matières deviennent pleines,
+   le flou disparaît ; le texte ne se lit plus jamais à travers. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --blur: var(--bg);
+    --sidebar: #eaeaee;
+  }
+  .dark {
+    --blur: var(--bg);
+    --sidebar: #1c1c1e;
+  }
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: le réglage du système l'emporte. */
+    backdrop-filter: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: le réglage du système l'emporte. */
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* Contraste renforcé (réglage d'accessibilité du système) : filets et encres secondaires plus
+   francs, comme le fait macOS ; les teintes d'état ne changent pas, elles portent toujours un mot. */
+@media (prefers-contrast: more) {
+  :root {
+    --border: #b8b8bf;
+    --border-2: #8e8e93;
+    --text-2: #1d1d1f;
+    --text-3: #3a3a3c;
+    --segmented: rgb(118 118 128 / 0.24);
+  }
+  .dark {
+    --border: #636366;
+    --border-2: #8e8e93;
+    --text-2: #f2f2f7;
+    --text-3: #c7c7cc;
+    --segmented: rgb(118 118 128 / 0.4);
   }
 }
 

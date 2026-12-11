@@ -3,14 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { tr } from "@/i18n";
 import { isLocale } from "@/i18n/locales";
-import { type DetachResult, detachLocal } from "@/lib/agents/access-read";
-import type { AccessService, WatchView } from "@/lib/agents/close-access";
-import {
-  type AccessChange,
-  type ChangeResult,
-  changeAccess,
-  readWatch,
-} from "@/lib/agents/close-access-read";
 import { loadAgents } from "@/lib/agents/config";
 import type { PhonesView } from "@/lib/agents/phones";
 import {
@@ -19,36 +11,10 @@ import {
   readPhones,
   revokePhone,
 } from "@/lib/agents/phones-read";
-import type { ProtectionsView } from "@/lib/agents/protections";
 import { forgetReads } from "@/lib/agents/read";
-import { mapRollouts, type Rollout } from "@/lib/agents/rollouts";
-import {
-  cancelFleetRollout,
-  fleetRollouts,
-  planFleetRollout,
-  removeFromFleet,
-} from "@/lib/agents/setup";
-import type {
-  DsmPlan,
-  Scheduled,
-  UpdateJob,
-  UpdatePlan,
-  UpdatesState,
-} from "@/lib/agents/updates";
-import { packageIds } from "@/lib/agents/updates";
-import {
-  checkDsm,
-  checkUpdates,
-  type ProtectionChange,
-  protectNas,
-  readProtections,
-  scheduleUpdate,
-  startDsm,
-  startUpdates,
-  type UpdateResult,
-  unscheduleUpdate,
-  updateStatus,
-} from "@/lib/agents/updates-read";
+import { removeFromFleet } from "@/lib/agents/setup";
+import { validPurpose } from "@/lib/auth/gesture";
+import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
 import { listNasIds } from "@/lib/fleet";
 import {
@@ -70,18 +36,22 @@ export async function reread(): Promise<void> {
   forgetReads();
 }
 
-/** Ouvre un code d'appairage de 10 minutes sur l'agent du NAS (devices.pair). */
+/** Ouvre un code d'appairage de 10 minutes sur l'agent du NAS (devices.pair). Un téléphone
+ * appairé lit ensuite tous les relevés du NAS : geste exigé (verrou de la console). */
 export async function pairPhone(
   nasId: string,
   locale?: string,
+  proof?: unknown,
 ): Promise<PairResult> {
   await requireSession();
   const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string")
+  if (typeof nasId !== "string" || !validPurpose(`phone.pair:${nasId}`))
     return {
       ok: false,
       reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
     };
+  const gesture = await confirmGesture(proof, `phone.pair:${nasId}`);
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
   return openPairing(nasId, lang);
 }
 
@@ -100,149 +70,28 @@ export async function phonesOf(
   return readPhones(nasId, true, lang);
 }
 
-/** Retire un téléphone appairé (devices.revoke). */
+/** Retire un téléphone appairé (devices.revoke) : ses alertes s'arrêtent, geste exigé. */
 export async function forgetPhone(
   nasId: string,
   deviceId: string,
   locale?: string,
+  proof?: unknown,
 ): Promise<{ ok: boolean; reason?: string }> {
   await requireSession();
   const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string" || typeof deviceId !== "string")
+  const purpose = `phone.forget:${nasId}:${deviceId}`;
+  if (
+    typeof nasId !== "string" ||
+    typeof deviceId !== "string" ||
+    !validPurpose(purpose)
+  )
     return {
       ok: false,
       reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
     };
+  const gesture = await confirmGesture(proof, purpose);
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
   return revokePhone(nasId, deviceId, lang);
-}
-
-/** Ce que DSM dit avant de mettre à jour ces paquets (packages.update_check). */
-export async function checkPackageUpdates(
-  nasId: string,
-  ids: string[],
-  locale?: string,
-): Promise<UpdateResult<UpdatePlan>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string")
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  return checkUpdates(nasId, packageIds(ids), lang);
-}
-
-/** Lance la mise à jour de ces paquets (packages.update) ; l'agent revérifie tout. */
-export async function startPackageUpdates(
-  nasId: string,
-  ids: string[],
-  acceptWarnings: boolean,
-  locale?: string,
-): Promise<UpdateResult<UpdateJob>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string")
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  const result = await startUpdates(
-    nasId,
-    packageIds(ids),
-    acceptWarnings === true,
-    lang,
-  );
-  forgetReads();
-  return result;
-}
-
-/** L'avancement des mises à jour d'un NAS et ses rendez-vous (updates.status). */
-export async function packageUpdateStatus(
-  nasId: string,
-  locale?: string,
-): Promise<UpdateResult<UpdatesState>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string")
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  const result = await updateStatus(nasId, lang);
-  if (result.ok && !result.value.running) forgetReads();
-  return result;
-}
-
-const unknownNas = (lang: "en" | "fr") => ({
-  ok: false as const,
-  reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-});
-
-/** Ce que DSM dit avant d'installer sa mise à jour (dsm.update_check). */
-export async function checkDsmUpdate(
-  nasId: string,
-  locale?: string,
-): Promise<UpdateResult<DsmPlan>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string") return unknownNas(lang);
-  return checkDsm(nasId, lang);
-}
-
-/** Lance la mise à jour de DSM (dsm.update_run) : le NAS redémarre. */
-export async function startDsmUpdate(
-  nasId: string,
-  acceptWarnings: boolean,
-  locale?: string,
-): Promise<UpdateResult<UpdateJob>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string") return unknownNas(lang);
-  const result = await startDsm(nasId, acceptWarnings === true, lang);
-  forgetReads();
-  return result;
-}
-
-/** Programme une mise à jour de paquets ou de DSM (updates.schedule). */
-export async function scheduleNasUpdate(
-  nasId: string,
-  target: "packages" | "dsm",
-  ids: string[],
-  at: string,
-  acceptWarnings: boolean,
-  locale?: string,
-): Promise<UpdateResult<Scheduled>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string" || (target !== "packages" && target !== "dsm"))
-    return unknownNas(lang);
-  const when = typeof at === "string" ? new Date(at) : null;
-  if (!when || Number.isNaN(when.getTime()))
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Invalid date.", fr: "Date invalide." }),
-    };
-  return scheduleUpdate(
-    nasId,
-    target,
-    packageIds(ids),
-    when.toISOString(),
-    acceptWarnings === true,
-    lang,
-  );
-}
-
-/** Retire une mise à jour programmée (updates.unschedule). */
-export async function cancelScheduledUpdate(
-  nasId: string,
-  id: string,
-  locale?: string,
-): Promise<UpdateResult<boolean>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string" || typeof id !== "string")
-    return unknownNas(lang);
-  return unscheduleUpdate(nasId, id, lang);
 }
 
 /** Suivre ou ne plus suivre un contrôle, sur un NAS ou sur tout le parc (« * ») : une
@@ -279,33 +128,13 @@ export async function setFollow(
   return { ok: true };
 }
 
-/** Détache de Fulmar le NAS qui porte ce projet (agent.detach) : l'agent retire les
- * téléphones, révoque les jetons sauf celui de la console, oublie DSM et attend une nouvelle
- * installation. Rien ne change dans DSM : la page dit quoi y faire pour finir. */
-export async function detachNas(
-  nasId: string,
-  locale?: string,
-): Promise<DetachResult> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string")
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  const result = await detachLocal(nasId, lang);
-  if (result.ok) {
-    forgetReads();
-    revalidatePath("/", "layout");
-  }
-  return result;
-}
-
 /** Retire du parc un NAS ajouté au hub : l'agent l'arrête et efface ses identifiants, son
- * historique et ses téléphones ; la console oublie sa mémoire. Jamais le NAS du hub. */
+ * historique et ses téléphones ; la console oublie sa mémoire. Jamais le NAS du hub. Le NAS
+ * cesse d'être surveillé : geste exigé (verrou de la console). */
 export async function removeNas(
   nasId: string,
   locale?: string,
+  proof?: unknown,
 ): Promise<{ ok: boolean; reason?: string }> {
   await requireSession();
   const lang = isLocale(locale) ? locale : "en";
@@ -321,6 +150,8 @@ export async function removeNas(
         fr: "Ce NAS n'a pas été ajouté à ce hub.",
       }),
     };
+  const gesture = await confirmGesture(proof, `nas.remove:${member.id}`);
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
   const result = await removeFromFleet(member.id);
   if (!result.ok) return { ok: false, reason: result.error[lang] };
   memory().forget(member.id);
@@ -458,138 +289,4 @@ export async function assignGroup(
   if (folderId !== null && !knownFolder(folderId)) return invalid(lang);
   memory().setNasFolder(nasId, folderId);
   return groupsChanged();
-}
-
-// Fermer un accès resté ouvert (conception 2026-11-26-fermer-acces) : fermer maintenant,
-// prolonger, choisir la règle ; l'agent revérifie le droit access:close.
-
-export async function accessWatchOf(
-  nasId: string,
-  locale?: string,
-): Promise<WatchView> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string" || !listNasIds().includes(nasId))
-    return {
-      kind: "down",
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  return readWatch(nasId, true, lang);
-}
-
-export async function changeNasAccess(
-  nasId: string,
-  service: AccessService,
-  change: AccessChange,
-  locale?: string,
-): Promise<ChangeResult> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string" || !listNasIds().includes(nasId))
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  const result = await changeAccess(nasId, service, change, lang);
-  if (result.ok) forgetReads();
-  return result;
-}
-
-// Protections et mises à jour du parc (conception 2026-11-26-groupes-protections-parc).
-
-export async function nasProtections(
-  nasId: string,
-  locale?: string,
-): Promise<UpdateResult<ProtectionsView>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string" || !listNasIds().includes(nasId))
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  return readProtections(nasId, lang);
-}
-
-export async function changeProtections(
-  nasId: string,
-  change: ProtectionChange,
-  locale?: string,
-): Promise<UpdateResult<ProtectionsView>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof nasId !== "string" || !listNasIds().includes(nasId))
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Unknown NAS.", fr: "NAS inconnu." }),
-    };
-  const result = await protectNas(nasId, change, lang);
-  if (result.ok) revalidatePath("/updates");
-  return result;
-}
-
-export async function rolloutsOf(
-  locale?: string,
-): Promise<UpdateResult<{ running: boolean; rollouts: Rollout[] }>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  const got = await fleetRollouts();
-  return got.ok
-    ? { ok: true, value: mapRollouts(got.body) }
-    : { ok: false, reason: got.error[lang] };
-}
-
-const ROLLOUT_NAS = /^(hub|[0-9a-f]{8})$/;
-
-export async function planRollout(
-  input: {
-    target: string;
-    nas: string[];
-    at: string | null;
-    acceptWarnings: boolean;
-  },
-  locale?: string,
-): Promise<UpdateResult<Rollout>> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  const bad = {
-    ok: false as const,
-    reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
-  };
-  if (
-    !input ||
-    (input.target !== "packages" && input.target !== "dsm") ||
-    !Array.isArray(input.nas) ||
-    input.nas.length === 0 ||
-    input.nas.length > 501 ||
-    !input.nas.every((n) => typeof n === "string" && ROLLOUT_NAS.test(n)) ||
-    (input.at !== null &&
-      (typeof input.at !== "string" || Number.isNaN(Date.parse(input.at))))
-  )
-    return bad;
-  const got = await planFleetRollout({
-    target: input.target,
-    nas: input.nas,
-    at: input.at ? new Date(input.at).toISOString() : null,
-    acceptWarnings: input.acceptWarnings === true,
-  });
-  if (!got.ok) return { ok: false, reason: got.error[lang] };
-  const [rollout] = mapRollouts({ rollouts: [got.body] }).rollouts;
-  forgetReads();
-  return rollout ? { ok: true, value: rollout } : bad;
-}
-
-export async function cancelRollout(
-  id: string,
-  locale?: string,
-): Promise<{ ok: boolean; reason?: string }> {
-  await requireSession();
-  const lang = isLocale(locale) ? locale : "en";
-  if (typeof id !== "string" || !/^[0-9a-f]{8}$/.test(id))
-    return {
-      ok: false,
-      reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
-    };
-  const got = await cancelFleetRollout(id);
-  return got.ok ? { ok: true } : { ok: false, reason: got.error?.[lang] };
 }

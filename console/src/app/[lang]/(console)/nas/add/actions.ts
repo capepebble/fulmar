@@ -1,79 +1,64 @@
 "use server";
 
-import type { LinkResult } from "@/components/setup/dsm-wizard";
-import type { Texts } from "@/i18n";
+import { revalidatePath } from "next/cache";
 import {
-  addToFleet,
-  type CertificateResult,
-  HOST_PATTERN,
-  readFleetCertificate,
-} from "@/lib/agents/setup";
+  type AddReleveurResult,
+  type DepositState,
+  plainLabel,
+  validDeposit,
+} from "@/lib/agents/releveur";
+import { addReleveur, releveurState } from "@/lib/agents/setup";
+import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
 
-// Ajouter un NAS au hub (conception 2026-11-26-parc-du-moteur) : les gestes de l'installation,
-// vers l'API du parc de l'agent du projet. Le mot de passe de DSM va de la console à l'agent
-// par le réseau du projet, sans être gardé par la console.
+// Ajouter un NAS au hub : un nom, un lieu, l'adresse de dépôt ; le hub rend le texte à coller
+// dans DSM. Aucun compte ni mot de passe ne passe par ici (bloc 1 du 2026-12-08).
 
 function text(form: FormData, key: string): string {
   return String(form.get(key) ?? "").trim();
 }
 
-function port(form: FormData): number {
-  const value = Number(text(form, "port") || 5001);
-  return Number.isInteger(value) && value > 0 && value < 65536 ? value : 5001;
-}
-
-/** L'adresse et le nom du certificat, vérifiés avant d'aller à l'agent ; `null` s'ils vont. */
-function addressProblem(form: FormData): Texts | null {
-  const host = text(form, "host");
-  const name = text(form, "server_name");
-  if (!host)
-    return {
-      en: "The NAS address is missing.",
-      fr: "L'adresse du NAS manque.",
-    };
-  if (!HOST_PATTERN.test(host) || (name && !HOST_PATTERN.test(name)))
-    return {
-      en: "Write an IP address or a name: letters, digits, dots and dashes only.",
-      fr: "Écrivez une adresse IP ou un nom : lettres, chiffres, points et tirets seulement.",
-    };
-  return null;
-}
-
-export async function fleetCertificateAction(
+export async function addReleveurAction(
   form: FormData,
-): Promise<CertificateResult> {
+  proof?: unknown,
+): Promise<AddReleveurResult> {
   await requireSession();
-  const problem = addressProblem(form);
-  if (problem) return { ok: false, error: problem };
-  return readFleetCertificate(
-    text(form, "host"),
-    port(form),
-    text(form, "server_name") || null,
-  );
-}
-
-export async function addNasAction(form: FormData): Promise<LinkResult> {
-  await requireSession();
-  const problem = addressProblem(form);
-  if (problem) return { ok: false, error: problem };
-  const username = text(form, "username");
-  const password = String(form.get("password") ?? "");
-  if (!username || !password)
+  const name = text(form, "name");
+  const place = text(form, "place");
+  const deposit = text(form, "deposit");
+  if (!name || !plainLabel(name) || !plainLabel(place))
     return {
       ok: false,
       error: {
-        en: "The account and its password are required.",
-        fr: "Le compte et son mot de passe sont requis.",
+        en: "Give the NAS a name of 64 characters at most.",
+        fr: "Donnez au NAS un nom de 64 caractères au plus.",
       },
     };
-  return addToFleet({
-    host: text(form, "host"),
-    port: port(form),
-    serverName: text(form, "server_name") || null,
-    fingerprint: text(form, "fingerprint"),
-    username,
-    password,
-    otp: text(form, "otp") || null,
-  });
+  if (!validDeposit(deposit))
+    return {
+      ok: false,
+      error: {
+        en: "Write the deposit address as name:port or IP:port, for example nas.local:3420.",
+        fr: "Écrivez l'adresse de dépôt sous la forme nom:port ou IP:port, par exemple nas.local:3420.",
+      },
+    };
+  // Le texte porte un jeton qui relie un NAS au hub : geste exigé (verrou de la console).
+  const gesture = await confirmGesture(proof, "nas.add");
+  if (!gesture.ok)
+    return {
+      ok: false,
+      error: { en: refusal(gesture, "en"), fr: refusal(gesture, "fr") },
+    };
+  const result = await addReleveur({ name, place, deposit });
+  // Le NAS entre au parc tout de suite (injoignable jusqu'à son premier relevé).
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+export async function releveurStateAction(
+  id: string,
+): Promise<DepositState | null> {
+  await requireSession();
+  if (typeof id !== "string" || !/^[0-9a-f]{8}$/.test(id)) return null;
+  return releveurState(id);
 }

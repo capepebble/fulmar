@@ -22,8 +22,8 @@ export default async function Welcome({ params }: Props) {
         </h1>
         <p className="m-0 text-[15px] text-fg-2">
           {t(
-            "Choose this console's password. To prove you administer this NAS, first enter the install code: it is in the console log (Container Manager, Project, Log).",
-            "Choisissez le mot de passe de cette console. Pour prouver que vous administrez ce NAS, saisissez d'abord le code d'installation : il est dans le journal de la console (Container Manager, Projet, Journal).",
+            "Choose this console's password. To prove you administer the machine it runs on, first enter the install code: it is in the console log (Container Manager, Project, Log; or docker compose logs console).",
+            "Choisissez le mot de passe de cette console. Pour prouver que vous administrez la machine où elle tourne, saisissez d'abord le code d'installation : il est dans le journal de la console (Container Manager, Projet, Journal ; ou docker compose logs console).",
           )}
         </p>
       </div>

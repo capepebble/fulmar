@@ -26,6 +26,7 @@ const FRENCH: Record<string, string> = {
   fleet_not_empty: "retirer d'abord les NAS ajoutés à ce hub",
   update_running: "une mise à jour est en cours, attendre sa fin",
   not_offered: "ce NAS ne se détache pas d'ici",
+  read_only: "agent en lecture seule",
 };
 
 /** Le refus d'un agent par son statut HTTP et son code stable, en anglais et en français. */

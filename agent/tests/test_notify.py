@@ -26,7 +26,7 @@ compose = functools.partial(messages.compose, lang="fr")
 trial_message = functools.partial(messages.trial_message, lang="fr")
 
 T0 = datetime(2026, 11, 24, 8, 0, tzinfo=UTC)
-DSM = '[dsm]\nhost = "127.0.0.1"\ntls_mode = "hostname"\ntls_server_name = "nas.local"\n'
+DSM = ""  # le moteur ne nomme plus aucun DSM (bloc 1 du 2026-12-08)
 
 
 def built(checks: dict[str, str], backups: dict[str, tuple[bool, str]] | None = None) -> BuiltState:

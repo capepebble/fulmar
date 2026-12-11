@@ -36,7 +36,7 @@ ALL_ON = {"afp": False, "cifs": True, "filestation": True, "ftp": False, "webdav
 
 async def run(responses, audit, settings, *scopes, **params):
     dsm = FakeDsm(responses)
-    engine = Engine(build_catalog(), dsm, audit, settings, service_account="claude")
+    engine = Engine(build_catalog(), dsm, audit, settings)
     p = principal(*(scopes or ("personal:read",)))
     env = await engine.run("logs.files", params, p, channel="rest", client_ip=None)
     return env.data, dsm

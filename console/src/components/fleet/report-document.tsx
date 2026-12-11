@@ -239,42 +239,6 @@ function NasSheet({
             </p>
           )}
 
-          <H3>{t("Updates", "Mises à jour")}</H3>
-          {r.updates.length ? (
-            <Table
-              head={[
-                t("What", "Quoi"),
-                t("From", "De"),
-                t("To", "À"),
-                t("When", "Quand"),
-              ]}
-              rows={r.updates.map((u) => ({
-                key: `${u.name}-${u.endedAt}`,
-                cells: [
-                  <span key="n">
-                    {u.name}
-                    {u.state !== "done" ? (
-                      <span className={TONE.failed}>
-                        {" "}
-                        · {t("failed", "en échec")}
-                      </span>
-                    ) : null}
-                  </span>,
-                  u.from,
-                  u.to,
-                  when(u.endedAt),
-                ],
-              }))}
-            />
-          ) : (
-            <p className="m-0 text-[13px] text-[#424245]">
-              {t(
-                "Fulmar updated nothing this month.",
-                "Fulmar n'a rien mis à jour ce mois-ci.",
-              )}
-            </p>
-          )}
-
           <H3>{t("What Fulmar did", "Ce que Fulmar a fait")}</H3>
           <p className="m-0 text-[13px] text-[#424245]">
             {t(

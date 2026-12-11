@@ -106,8 +106,8 @@ function pem(label, der) {
 }
 
 /**
- * Un certificat autosigné ECDSA P-256 pour la console.
- * @param {{ names?: string[], now?: Date, days?: number }} [options]
+ * Un certificat autosigné ECDSA P-256 pour la console, ou pour l'adresse de dépôt.
+ * @param {{ names?: string[], now?: Date, days?: number, subject?: string }} [options]
  * @returns {{ key: string, cert: string, fingerprint: string, notAfter: Date }}
  */
 export function selfSignedCertificate(options = {}) {
@@ -123,7 +123,7 @@ export function selfSignedCertificate(options = {}) {
     namedCurve: "P-256",
   });
   const algorithm = seq(oid(OID.ecdsaWithSha256));
-  const subject = name("Fulmar console");
+  const subject = name(options.subject ?? "Fulmar console");
   const extensions = tlv(
     0xa3,
     seq(

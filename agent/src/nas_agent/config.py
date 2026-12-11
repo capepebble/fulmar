@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
+import os
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlsplit
-
-TlsMode = Literal["hostname", "pin"]
 
 DEFAULT_DATA_DIR = Path("/data")
 
@@ -20,20 +21,8 @@ class ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
-class DsmSettings:
-    host: str
-    port: int = 5001
-    https: bool = True
-    tls_mode: TlsMode = "pin"
-    tls_server_name: str | None = None
-    tls_fingerprint: str | None = None
-    timeout: float = 10.0
-
-
-@dataclass(frozen=True)
 class Limits:
     calls_per_minute: int = 60
-    dsm_concurrency: int = 2
     auth_failures: int = 10
     auth_window_s: int = 300
     lockout_s: int = 900
@@ -139,7 +128,6 @@ class NotifySettings:
 
 @dataclass(frozen=True)
 class Settings:
-    dsm: DsmSettings
     data_dir: Path = DEFAULT_DATA_DIR
     bind_host: str = "127.0.0.1"
     bind_port: int = 8765
@@ -162,6 +150,15 @@ class Settings:
     # NAS ajoutés au hub au plus (conception 2026-11-26) : une protection de la mémoire du hub,
     # pas une limite du produit ; 0 ferme l'ajout.
     fleet_max: int = 50
+    # Hub sans mot de passe (plan 2026-12-08-bloc-1) : l'agent du projet ne lit aucun DSM ; chaque
+    # NAS, celui qui le porte compris, se relie par le releveur. Sans hub, l'agent ne sert que
+    # des réponses enregistrées (développement, essais).
+    hub: bool = False
+    # Certificat public de l'adresse de dépôt, écrit par la console (jamais sa clé) : le texte à
+    # coller en épingle l'empreinte.
+    deposit_cert: Path | None = None
+    # Port interne de l'adresse de dépôt, joint par la console seule, sur le réseau du projet.
+    deposit_port: int = 8770
 
     @property
     def db_path(self) -> Path:
@@ -170,10 +167,6 @@ class Settings:
     @property
     def history_path(self) -> Path:
         return self.data_dir / "history.db"
-
-    @property
-    def credentials_path(self) -> Path:
-        return self.data_dir / "secrets" / "dsm.json"
 
     @property
     def relay_path(self) -> Path:
@@ -193,17 +186,18 @@ _ENV: dict[str, tuple[str | None, str, type]] = {
     "NAS_AGENT_BIND_HOST": (None, "bind_host", str),
     "NAS_AGENT_BIND_PORT": (None, "bind_port", int),
     "NAS_AGENT_PUBLIC_HOSTS": (None, "public_hosts", list),
-    "NAS_AGENT_DSM_HOST": ("dsm", "host", str),
-    "NAS_AGENT_DSM_PORT": ("dsm", "port", int),
-    "NAS_AGENT_DSM_TLS_MODE": ("dsm", "tls_mode", str),
-    "NAS_AGENT_DSM_TLS_SERVER_NAME": ("dsm", "tls_server_name", str),
-    "NAS_AGENT_DSM_TLS_FINGERPRINT": ("dsm", "tls_fingerprint", str),
     "NAS_AGENT_RELAY_URL": ("relay", "url", str),
     "NAS_AGENT_ALLOW_NON_LOOPBACK": (None, "allow_non_loopback", bool),
     "NAS_AGENT_CONSOLE_TOKEN_FILE": (None, "console_token_file", Path),
     "NAS_AGENT_CONSOLE_CIDR": (None, "console_cidrs", list),
+    # Le frontal de la console relaie l'API et le MCP du hub (`/api/…`) : son réseau fait foi
+    # pour X-Forwarded-For.
+    "NAS_AGENT_TRUSTED_PROXIES": (None, "trusted_proxies", list),
     "NAS_AGENT_LANGUAGE": (None, "language", str),
     "NAS_AGENT_FLEET_MAX": (None, "fleet_max", int),
+    "NAS_AGENT_HUB": (None, "hub", bool),
+    "NAS_AGENT_DEPOSIT_CERT": (None, "deposit_cert", Path),
+    "NAS_AGENT_DEPOSIT_PORT": (None, "deposit_port", int),
 }
 
 
@@ -224,12 +218,56 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def normalize_fingerprint(value: str) -> str:
-    """« AB:CD:… » ou « abcd… » -> 64 caractères hexadécimaux en minuscules."""
-    fp = value.replace(":", "").replace(" ", "").lower()
-    if len(fp) != 64 or any(c not in "0123456789abcdef" for c in fp):
-        raise ConfigError("tls_fingerprint must be a SHA-256 fingerprint (64 hex characters).")
-    return fp
+log = logging.getLogger("nas_agent.config")
+
+_TABLE = re.compile(r"^\s*\[\[?\s*([A-Za-z0-9_.\"-]+)\s*\]\]?\s*(?:#.*)?$")
+_READ_ONLY = re.compile(r"^\s*read_only\s*=")
+
+
+def _old_settings(raw: dict[str, Any]) -> bool:
+    top = {k: v for k, v in raw.items() if not isinstance(v, dict)}
+    return "dsm" in raw or "read_only" in top
+
+
+def drop_old_dsm_settings(path: Path) -> bool:
+    """La mise à jour depuis un moteur à compte DSM (0.2.x) : son enrôlement écrivait lui-même
+    `config.toml`, avec la connexion à DSM (`[dsm]`, `read_only`). Le hub les retire du fichier,
+    garde le reste et le note au journal, au lieu de refuser de démarrer : sans cela, il ne
+    démarrerait plus et n'effacerait jamais le mot de passe gardé (essai du 2026-12-08). Vrai si
+    le fichier a changé ; un fichier illisible reste tel quel, et le chargement le refuse."""
+    try:
+        text = path.read_text()
+        raw = tomllib.loads(text)
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    if not _old_settings(raw):
+        return False
+    kept: list[str] = []
+    in_table = skipping = False
+    for line in text.splitlines(keepends=True):
+        header = _TABLE.match(line)
+        if header:
+            name = header.group(1).strip('"')
+            in_table = True
+            skipping = name == "dsm" or name.startswith("dsm.")
+        if skipping or (not in_table and _READ_ONLY.match(line)):
+            continue
+        kept.append(line)
+    new = "".join(kept)
+    try:
+        if _old_settings(tomllib.loads(new)):
+            return False
+    except tomllib.TOMLDecodeError:
+        return False
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(new)
+    os.chmod(tmp, path.stat().st_mode & 0o777)
+    tmp.replace(path)
+    log.warning(
+        "Old DSM connection settings removed from %s: the engine no longer connects to DSM.",
+        path.name,
+    )
+    return True
 
 
 def load_settings(path: Path | None, env: Mapping[str, str]) -> Settings:
@@ -237,7 +275,12 @@ def load_settings(path: Path | None, env: Mapping[str, str]) -> Settings:
     if path is not None and path.exists():
         raw = tomllib.loads(path.read_text())
     top = {k: v for k, v in raw.items() if not isinstance(v, dict)}
-    dsm = dict(raw.get("dsm", {}))
+    if _old_settings(raw):
+        # L'ancien moteur, qui se connectait à DSM avec un compte : plus rien ne s'y lit.
+        raise ConfigError(
+            "[dsm] and read_only are gone: the engine no longer connects to DSM. Each NAS is "
+            "linked by the releveur (deploy/INSTALL.md)."
+        )
     limits = dict(raw.get("limits", {}))
     audit = dict(raw.get("audit", {}))
     history = dict(raw.get("history", {}))
@@ -247,23 +290,19 @@ def load_settings(path: Path | None, env: Mapping[str, str]) -> Settings:
 
     for name, (section, key, kind) in _ENV.items():
         if name in env:
-            target = {"dsm": dsm, "relay": relay}.get(section or "", top)
+            target = {"relay": relay}.get(section or "", top)
             target[key] = _convert(env[name], kind)
     if not relay.get("url"):
         # Variable vide ou absente : pas de relais.
         relay.pop("url", None)
 
-    for key in ("data_dir", "console_token_file"):
+    for key in ("data_dir", "console_token_file", "deposit_cert"):
         if key in top:
             top[key] = Path(top[key])
-    if dsm.get("tls_fingerprint"):
-        dsm["tls_fingerprint"] = normalize_fingerprint(dsm["tls_fingerprint"])
-    if "host" not in dsm:
-        raise ConfigError("DSM host missing ([dsm] host or NAS_AGENT_DSM_HOST).")
-
+    if not isinstance(top.get("hub", False), bool):
+        raise ConfigError("hub: true or false, without quotes.")
     try:
         settings = Settings(
-            dsm=DsmSettings(**dsm),
             limits=Limits(**limits),
             audit=AuditThresholds(**audit),
             history=HistorySettings(**history),
@@ -340,6 +379,18 @@ def _validate(s: Settings) -> None:
 
     if s.language not in LANGS:
         raise ConfigError(f"language: {' or '.join(LANGS)}, not '{s.language[:20]}'.")
+    for entry in s.trusted_proxies:
+        try:
+            net = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            raise ConfigError(
+                f"trusted_proxies: not an address or a network: {entry[:40]}"
+            ) from None
+        # Au plus un /8 (IPv4) ou un /16 (IPv6) : au-delà, n'importe qui serait cru sur son adresse.
+        if net.prefixlen < (8 if net.version == 4 else 16):
+            raise ConfigError(f"trusted_proxies: network too broad: {entry[:40]}")
+    if not 1 <= s.deposit_port <= 65535:
+        raise ConfigError("deposit_port: between 1 and 65535.")
     if not 0 <= s.fleet_max <= 1000:
         raise ConfigError("fleet_max: between 0 and 1000.")
     _validate_notify(s.notify)
@@ -347,18 +398,6 @@ def _validate(s: Settings) -> None:
         raise ConfigError(
             f"The agent must listen on 127.0.0.1; {s.bind_host} requires allow_non_loopback = true."
         )
-    if s.dsm.tls_mode not in ("hostname", "pin"):
-        raise ConfigError('tls_mode must be "hostname" or "pin": TLS is always verified.')
-    if s.dsm.tls_mode == "pin" and not s.dsm.tls_fingerprint:
-        raise ConfigError(
-            'The "pin" mode requires tls_fingerprint (SHA-256 of DSM\'s certificate).'
-        )
-    if s.dsm.tls_mode == "hostname" and not s.dsm.tls_server_name:
-        raise ConfigError(
-            'The "hostname" mode requires tls_server_name (name on DSM\'s certificate).'
-        )
-    if not s.dsm.https:
-        raise ConfigError("DSM is reached over HTTPS only.")
     a = s.audit
     if not 0 < a.volume_warning_pct < a.volume_failure_pct <= 100:
         raise ConfigError("[audit]: 0 < volume_warning_pct < volume_failure_pct <= 100.")

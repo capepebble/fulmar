@@ -247,7 +247,6 @@ describe("mapNas", () => {
       from: "192.0.2.1",
       since: "ven. 6 nov., 15:49",
       device: "HTTP/HTTPS",
-      isAgent: false,
     });
     // Transferts réels du NAS d'essai : actions File Station du compte de l'agent.
     expect(

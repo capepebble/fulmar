@@ -1,6 +1,7 @@
 // Carte sur table (conception 2026-11-26-carte-sur-table) : ce que rend agent.access de l'agent
-// (ce que Fulmar fait sur le NAS, qui y accède, vers où il se connecte, son journal) et
-// agent.detach, lu sans confiance. Fonctions pures.
+// (comment Fulmar lit le NAS, qui y accède, vers où il se connecte, son journal), lu sans
+// confiance. Fonctions pures. Depuis le bloc 1 du 2026-12-08, ni compte de DSM, ni écriture, ni
+// détachement : le NAS se lit par son releveur.
 
 import { type Locale, tr } from "@/i18n";
 
@@ -21,7 +22,6 @@ export interface AccessToken {
   createdAt: string;
   expiresAt: string;
   lastUsedAt: string | null;
-  changesDsm: boolean;
 }
 
 export interface JournalLine {
@@ -35,21 +35,16 @@ export interface JournalLine {
 export interface AccessOk {
   kind: "ok";
   agentVersion: string | null;
-  dsm: {
-    host: string | null;
-    port: number | null;
-    pinned: boolean;
-    account: string | null;
-  };
+  /** Comment ce NAS se lit : son releveur, des réponses enregistrées, ou rien (racine d'un
+   * hub). */
+  link: "releveur" | "fixtures" | "none";
   reads: { scope: string; count: number }[];
-  writes: { op: string; scope: string }[];
   tokens: AccessToken[];
   tokensOthers: number;
   phones: number | null;
   outbound: { to: string; why: Why }[];
   /** NAS ajoutés au hub ; null : ce NAS n'est pas le hub. */
   fleetMembers: number | null;
-  canDetach: boolean;
   journalOk: boolean;
   journalAll: boolean;
   journal: JournalLine[];
@@ -60,13 +55,6 @@ export interface AccessOk {
 export type AccessView =
   | AccessOk
   | { kind: "denied" | "old" | "down"; reason: string };
-
-export interface Detached {
-  phonesRemoved: number;
-  tokensRevoked: number;
-  credentialsRemoved: boolean;
-  restarting: boolean;
-}
 
 export const CONSOLE_LABEL = "console-projet";
 
@@ -93,6 +81,7 @@ const SCOPE = /^[a-z]+:[a-z]+$/;
 const OP = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 const TOKEN_ID = /^[a-z0-9]{8}$/;
 const HOST = /^[A-Za-z0-9.-]{1,253}$/;
+const LINKS = new Set<AccessOk["link"]>(["releveur", "fixtures", "none"]);
 const WHYS = new Set<Why>([
   "synology_advisories",
   "phones_relay",
@@ -126,7 +115,6 @@ function mapToken(raw: unknown): AccessToken | null {
     createdAt,
     expiresAt,
     lastUsedAt: str(t.last_used_at),
-    changesDsm: t.changes_dsm === true,
   };
 }
 
@@ -149,7 +137,6 @@ function mapLine(raw: unknown): JournalLine | null {
 
 export function mapAccess(data: unknown): AccessOk {
   const d = rec(data);
-  const dsm = rec(d.dsm);
   const reads = Object.entries(rec(d.reads))
     .filter(([scope, n]) => SCOPE.test(scope) && int(n) !== null)
     .slice(0, 20)
@@ -157,23 +144,10 @@ export function mapAccess(data: unknown): AccessOk {
   return {
     kind: "ok",
     agentVersion: str(d.agent_version, 40),
-    dsm: {
-      host: str(dsm.host, 253),
-      port: int(dsm.port),
-      pinned: dsm.tls_mode === "pin",
-      account: str(dsm.account, 64),
-    },
+    link: LINKS.has(d.link as AccessOk["link"])
+      ? (d.link as AccessOk["link"])
+      : "none",
     reads,
-    // Un droit d'écriture par ligne : programmer une mise à jour relève du même droit.
-    writes: list(d.writes, 10).flatMap((raw, i, all) => {
-      const w = rec(raw);
-      const op = str(w.op);
-      const scope = str(w.scope);
-      const first = all.findIndex((o) => rec(o).scope === scope) === i;
-      return op && OP.test(op) && scope && SCOPE.test(scope) && first
-        ? [{ op, scope }]
-        : [];
-    }),
     tokens: list(d.tokens)
       .map(mapToken)
       .filter((t): t is AccessToken => t !== null),
@@ -186,25 +160,11 @@ export function mapAccess(data: unknown): AccessOk {
       return to && HOST.test(to) && why && WHYS.has(why) ? [{ to, why }] : [];
     }),
     fleetMembers: int(d.fleet_members),
-    canDetach: d.can_detach === true,
     journalOk: d.journal_ok === true,
     journalAll: d.journal_all === true,
     journal: list(d.journal, 20)
       .map(mapLine)
       .filter((l): l is JournalLine => l !== null),
-  };
-}
-
-export function mapDetached(data: unknown): Detached | null {
-  const d = rec(data);
-  const phones = int(d.phones_removed);
-  const tokens = int(d.tokens_revoked);
-  if (phones === null || tokens === null) return null;
-  return {
-    phonesRemoved: phones,
-    tokensRevoked: tokens,
-    credentialsRemoved: d.credentials_removed === true,
-    restarting: d.restarting === true,
   };
 }
 
@@ -244,15 +204,8 @@ const SCOPES: Record<string, { en: string; fr: string }> = {
   },
   "audit:read": { en: "Fulmar’s journal", fr: "journal de Fulmar" },
   "audit:checks": { en: "checks", fr: "contrôles" },
-  "backup:run": { en: "run a backup", fr: "lancer une sauvegarde" },
-  "packages:update": { en: "update packages", fr: "mettre à jour les paquets" },
-  "dsm:update": { en: "update DSM", fr: "mettre à jour DSM" },
-  "access:close": {
-    en: "close SSH or Telnet",
-    fr: "fermer SSH ou Telnet",
-  },
   "devices:pair": { en: "pair phones", fr: "appairer des téléphones" },
-  "agent:setup": { en: "install and detach", fr: "installer et détacher" },
+  "agent:setup": { en: "see every token", fr: "voir tous les jetons" },
   "fleet:manage": { en: "manage the fleet", fr: "gérer le parc" },
 };
 
@@ -269,31 +222,23 @@ export function tokenName(label: string, lang: Locale): string {
     : label;
 }
 
-/** Les droits d'écriture d'un jeton, puis ses lectures, en mots. */
-// Les droits qui changent quelque chose : DSM d'abord, puis Fulmar lui-même.
-const WRITE_SCOPES = [
-  "dsm:update",
+/** Les droits d'un jeton en mots : ses lectures, puis ce qu'il change chez Fulmar lui-même
+ * (jamais dans DSM). Un droit qui n'existe plus (« dsm:update » d'un ancien jeton) se tait. */
+// Les droits qui changent quelque chose chez Fulmar.
+const WRITE_SCOPES = ["devices:pair", "fleet:manage", "agent:setup"];
+// Les droits retirés avec les écritures dans DSM (bloc 1 du 2026-12-08).
+const GONE_SCOPES = [
   "packages:update",
+  "dsm:update",
   "access:close",
   "backup:run",
-  "devices:pair",
-  "fleet:manage",
-  "agent:setup",
 ];
-
-/** Le compte DSM de Fulmar, nommé : « le compte « fulmar » », ou le compte de service. */
-export function accountPhrase(name: string | null, lang: Locale): string {
-  if (!name)
-    return tr(lang, {
-      en: "Fulmar’s service account",
-      fr: "le compte de service de Fulmar",
-    });
-  return lang === "en" ? `the account “${name}”` : `le compte « ${name} »`;
-}
 
 export function rightsWords(scopes: string[], lang: Locale): string {
   const writes = WRITE_SCOPES.filter((s) => scopes.includes(s));
-  const reads = scopes.filter((s) => !WRITE_SCOPES.includes(s));
+  const reads = scopes.filter(
+    (s) => !WRITE_SCOPES.includes(s) && !GONE_SCOPES.includes(s),
+  );
   const parts: string[] = [];
   if (reads.length)
     parts.push(
@@ -338,33 +283,23 @@ export function demoAccess(lang: Locale): AccessOk {
     kind: "ok",
     demo: true,
     agentVersion: null,
-    dsm: { host: "192.0.2.10", port: 5001, pinned: true, account: "fulmar" },
+    link: "releveur",
     reads: [
       { scope: "system:read", count: 12 },
       { scope: "storage:read", count: 6 },
       { scope: "backup:read", count: 5 },
       { scope: "security:read", count: 6 },
     ],
-    writes: [
-      { op: "packages.update", scope: "packages:update" },
-      { op: "dsm.update_run", scope: "dsm:update" },
-    ],
     tokens: [
       {
         id: "demo0001",
         label: CONSOLE_LABEL,
         isConsole: true,
-        scopes: [
-          "system:read",
-          "storage:read",
-          "packages:update",
-          "dsm:update",
-        ],
+        scopes: ["system:read", "storage:read", "devices:pair"],
         networks: ["172.29.54.0/24"],
         createdAt: at(30),
         expiresAt: new Date(now + 335 * day).toISOString(),
         lastUsedAt: new Date(now - 60_000).toISOString(),
-        changesDsm: true,
       },
       {
         id: "demo0002",
@@ -375,14 +310,12 @@ export function demoAccess(lang: Locale): AccessOk {
         createdAt: at(12),
         expiresAt: new Date(now + 78 * day).toISOString(),
         lastUsedAt: at(2),
-        changesDsm: false,
       },
     ],
     tokensOthers: 0,
     phones: 2,
     outbound: [{ to: "www.synology.com", why: "synology_advisories" }],
     fleetMembers: null,
-    canDetach: false,
     journalOk: true,
     journalAll: true,
     journal: [

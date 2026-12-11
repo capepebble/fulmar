@@ -215,9 +215,10 @@ SPECS = (
         ),
         Text(
             fr="Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant), "
-            "puis que DSM répond sur son adresse.",
-            en="Check that the NAS is on and connected (cable, router, power cut), then that DSM "
-            "answers on its address.",
+            "puis que sa tâche « Fulmar » tourne (Panneau de configuration, Planificateur de "
+            "tâches) et joint le moteur.",
+            en="Check that the NAS is on and connected (cable, router, power cut), then that its "
+            "“Fulmar” task runs (Control Panel, Task Scheduler) and reaches the engine.",
         ),
         _reachable,
         always=True,

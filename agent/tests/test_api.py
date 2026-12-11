@@ -131,6 +131,34 @@ def test_forwarded_for_only_from_trusted_proxy():
     assert client_ip(None, {}, trusted) == "unknown"
 
 
+def test_a_trusted_proxy_can_be_a_network():
+    """La console du projet relaie l'API du hub (bloc 1) depuis une adresse que Docker choisit
+    dans le réseau du projet : on la désigne par ce réseau, pas par une adresse fixe."""
+    trusted = ["172.29.54.0/24"]
+    xff = {"x-forwarded-for": "192.168.1.50"}
+    assert client_ip("172.29.54.3", xff, trusted) == "192.168.1.50"
+    assert client_ip("172.29.55.3", xff, trusted) == "172.29.55.3"
+    assert client_ip("192.168.1.9", xff, trusted) == "192.168.1.9"
+    assert client_ip("unknown", xff, trusted) == "unknown"
+
+
+@pytest.mark.parametrize("value", ["0.0.0.0/0", "::/0", "10.0.0.0/7", "pas-une-adresse"])
+def test_a_trusted_proxy_too_broad_or_unreadable_is_refused(value):
+    """Croire n'importe qui sur son adresse rendrait sans effet les adresses permises d'un
+    jeton."""
+    from nas_agent.config import ConfigError, load_settings
+
+    with pytest.raises(ConfigError, match="trusted_proxies"):
+        load_settings(None, {"NAS_AGENT_HUB": "1", "NAS_AGENT_TRUSTED_PROXIES": value})
+
+
+def test_the_trusted_proxies_come_from_the_environment(tmp_path):
+    from nas_agent.config import load_settings
+
+    env = {"NAS_AGENT_HUB": "1", "NAS_AGENT_TRUSTED_PROXIES": "172.29.54.0/24"}
+    assert load_settings(None, env).trusted_proxies == ["172.29.54.0/24"]
+
+
 def test_forwarded_for_must_be_an_ip_and_last_hop_wins():
     from starlette.datastructures import Headers
 

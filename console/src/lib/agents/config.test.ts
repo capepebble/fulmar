@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   agentToken,
+  demoEnabled,
   fleetMembers,
+  isHub,
   LOCAL_AGENT_ID,
   loadAgents,
   tokenSource,
@@ -79,8 +81,8 @@ describe("les NAS ajoutés au hub", () => {
       nas: [
         {
           id: "3f9a2c10",
-          host: "192.168.1.20",
-          port: 5001,
+          kind: "releveur",
+          name: "Bureau",
           added_at: "2026-11-26T09:00:00+00:00",
         },
       ],
@@ -91,27 +93,24 @@ describe("les NAS ajoutés au hub", () => {
     expect(local.id).toBe(LOCAL_AGENT_ID);
     expect(member).toMatchObject({
       id: "3f9a2c10",
-      name: "192.168.1.20",
+      name: "Bureau",
       url: "http://agent:8765/nas/3f9a2c10",
       tokenFile: join(dir, "nas", "3f9a2c10"),
-      autoName: true,
       member: true,
     });
     expect(agentToken(member)).toBe("nag_member");
   });
 
-  it("écartent une entrée dont l'identifiant n'est pas celui de l'agent", () => {
+  it("écartent une entrée dont l'identifiant n'est pas celui de l'agent, ou ajoutée par mot de passe", () => {
     hub({
       nas: [
-        { id: "../etc", host: "192.168.1.20" },
-        { id: "ABCDEF12", host: "192.168.1.21" },
-        { id: "0123abcd", host: "" },
-        { id: "0123abcd", host: "nas.local" },
+        { id: "../etc", kind: "releveur", name: "A" },
+        { id: "ABCDEF12", kind: "releveur", name: "B" },
+        { id: "0123abce", host: "192.168.1.21", port: 5001 },
+        { id: "0123abcd", kind: "releveur", name: "C" },
       ],
     });
-    expect(fleetMembers().map((m) => [m.id, m.host, m.port])).toEqual([
-      ["0123abcd", "nas.local", 5001],
-    ]);
+    expect(fleetMembers().map((m) => m.id)).toEqual(["0123abcd"]);
   });
 
   it("n'existent pas sans agent de projet, ni sans liste lisible", () => {
@@ -135,11 +134,85 @@ describe("les NAS ajoutés au hub", () => {
         },
       ]),
     );
-    hub({ nas: [{ id: "0123abcd", host: "nas.local", port: 5001 }] }, file);
+    hub({ nas: [{ id: "0123abcd", kind: "releveur", name: "Cave" }] }, file);
     const ids = loadAgents().map((a) => [a.id, a.name]);
     expect(ids).toEqual([
       [LOCAL_AGENT_ID, "Ce NAS"],
-      ["0123abcd", "nas.local"],
+      ["0123abcd", "Cave"],
     ]);
+  });
+});
+
+describe("un hub sans DSM (bloc 1 du 2026-12-08)", () => {
+  function hubWith(manifest: unknown) {
+    const dir = mkdtempSync(join(tmpdir(), "shared-"));
+    writeFileSync(join(dir, "console-token"), "nag_hub_secret\n");
+    writeFileSync(join(dir, "fleet.json"), JSON.stringify(manifest));
+    vi.stubEnv("NAS_CONSOLE_AGENTS_FILE", noFile());
+    vi.stubEnv("NAS_CONSOLE_AGENT_URL", "http://agent:8765");
+    vi.stubEnv("NAS_CONSOLE_AGENT_TOKEN_FILE", join(dir, "console-token"));
+    return dir;
+  }
+
+  it("ne liste pas sa racine : seulement les NAS reliés, sous le nom donné à l'ajout", () => {
+    const dir = hubWith({
+      hub: true,
+      nas: [
+        {
+          id: "3f9a2c10",
+          kind: "releveur",
+          name: "Bureau",
+          place: "Salle serveur",
+          added_at: "2026-12-08T09:00:00+00:00",
+        },
+      ],
+    });
+    expect(isHub()).toBe(true);
+    const agents = loadAgents();
+    expect(agents).toHaveLength(1);
+    expect(agents[0]).toMatchObject({
+      id: "3f9a2c10",
+      name: "Bureau",
+      place: "Salle serveur",
+      url: "http://agent:8765/nas/3f9a2c10",
+      tokenFile: join(dir, "nas", "3f9a2c10"),
+      autoName: false,
+      member: true,
+      releveur: true,
+    });
+  });
+
+  it("écarte un NAS relié sans nom lisible", () => {
+    hubWith({
+      hub: true,
+      nas: [
+        { id: "0123abcd", kind: "releveur", name: "" },
+        { id: "0123abce", kind: "releveur", name: "a\u0007b" },
+        { id: "0123abcf", kind: "releveur", name: "x".repeat(65) },
+        { id: "0123abc0", kind: "releveur", name: "Cave", place: 3 },
+      ],
+    });
+    expect(fleetMembers()).toEqual([
+      expect.objectContaining({
+        id: "0123abc0",
+        kind: "releveur",
+        name: "Cave",
+        place: "",
+      }),
+    ]);
+  });
+
+  it("sans NAS, montre un parc vide, pas le parc de démonstration", () => {
+    hubWith({ hub: true, nas: [] });
+    expect(loadAgents()).toEqual([]);
+    expect(demoEnabled(loadAgents())).toBe(false);
+    vi.stubEnv("NAS_CONSOLE_DEMO", "1");
+    expect(demoEnabled(loadAgents())).toBe(true);
+  });
+
+  it("n'est pas un hub sans le dire : l'ancien moteur garde sa racine", () => {
+    hubWith({ nas: [] });
+    expect(isHub()).toBe(false);
+    expect(loadAgents().map((a) => a.id)).toEqual([LOCAL_AGENT_ID]);
   });
 });

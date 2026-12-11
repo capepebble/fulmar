@@ -7,6 +7,8 @@ SMART garde son cache de 6 heures : ses valeurs ne sont notées que quand la lec
 Une lecture facultative absente du NAS (Container Manager non installé) n'est pas une panne.
 Le journal ne note pas chaque relevé, seulement le démarrage et les changements d'état de
 chaque lecture, au plus une ligne par lecture toutes les 10 minutes (conception du 2026-11-23).
+Sur un NAS relié par le releveur (bloc 1 du 2026-12-08), le releveur écrit lui-même ses
+constantes : le relevé les laisse, et ne note les autres qu'une fois par relevé déposé.
 """
 
 from __future__ import annotations
@@ -26,7 +28,6 @@ from nas_agent.catalog.ops.storage import StorageOverview
 from nas_agent.catalog.ops.system import SystemInfo, Utilization
 from nas_agent.catalog.ops.ups import UpsStatus
 from nas_agent.dsm.gateway import (
-    DsmCertificateError,
     DsmError,
     DsmUnreachable,
     DsmUnsupported,
@@ -63,8 +64,6 @@ def error_code(exc: BaseException) -> tuple[str, int | None]:
     """Code stable d'une lecture ratée, comme l'API les rend."""
     if isinstance(exc, DsmUnsupported):
         return "unsupported", None
-    if isinstance(exc, DsmCertificateError):
-        return "dsm_certificate", None
     if isinstance(exc, (DsmUnreachable, TimeoutError)):
         return "dsm_unreachable", None
     if isinstance(exc, DsmError):
@@ -173,15 +172,23 @@ class Sampler:
         interval_s: int = 60,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        skip: frozenset[str] = frozenset(),
+        once: frozenset[str] = SLOW_OPS,
     ):
         self._engine = engine
+        # Les constantes qu'une autre source écrit déjà (le releveur, toutes les 5 secondes) :
+        # les réécrire d'après un relevé de dix minutes doublerait chaque point.
+        self._skip = skip
+        # Les lectures notées une fois par lecture neuve : SMART (cache de 6 heures), et toutes
+        # celles d'un NAS à releveur, dont la réponse ne change qu'à chaque relevé déposé.
+        self._once = once
         self._store = store
         self._audit = audit
         self._interval = interval_s
         self._clock = clock
         self._sleep = sleep
         self._last_prune: datetime | None = None
-        # Heure de la dernière lecture notée des lectures à cache long.
+        # Heure de la dernière lecture notée des lectures notées une fois.
         self._slow_seen: dict[str, datetime] = {}
         # Dernier état journalisé de chaque lecture (None : en ordre) et heure de la ligne.
         self._logged: dict[str, tuple[str | None, datetime]] = {}
@@ -224,14 +231,14 @@ class Sampler:
             else:
                 result, fetched_at = read
                 self._recovered(op_id, at)
-                if op_id in SLOW_OPS:
+                if op_id in self._once:
                     if self._slow_seen.get(op_id) == fetched_at:
                         continue
                     self._slow_seen[op_id] = fetched_at
                 results[op_id] = result
         count = 0
         if results:
-            count = self._store.record(at, extract(results))
+            count = self._store.record(at, [v for v in extract(results) if v[0] not in self._skip])
             self._store.status.last_sample_at = at
         if self._last_prune is None or at - self._last_prune >= _PRUNE_EVERY:
             self._store.prune(at)

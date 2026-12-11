@@ -23,7 +23,6 @@ class Session(BaseModel):
     address: str | None = Field(description="Address the connection comes from.")
     since: str | None = Field(description="Session start, NAS local time.")
     client: str | None = Field(description="Client software reported, when DSM knows it.")
-    is_agent: bool = Field(description="Session of the agent's own account.")
 
 
 class CurrentConnections(BaseModel):
@@ -45,7 +44,6 @@ def _connections(ctx: OpContext, responses) -> CurrentConnections:
                 address=as_str(item.get("from")),
                 since=local_time(item.get("time")),
                 client=as_str(item.get("user_agent")),
-                is_agent=account is not None and account == ctx.service_account,
             )
         )
     return CurrentConnections(total=len(sessions), sessions=sessions)

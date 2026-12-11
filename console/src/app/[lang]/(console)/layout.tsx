@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { GestureProvider } from "@/components/auth/gesture";
 import { CommandPalette } from "@/components/command-palette";
 import {
   ConsoleProvider,
@@ -80,25 +81,27 @@ export default async function ConsoleLayout({
       fleet={fleetEntries(fleet, lang)}
       issues={issueEntries(fleet, lang)}
     >
-      <div className="flex min-h-dvh">
-        <Suspense fallback={<SidebarSkeleton />}>
-          <SidebarSlot />
-        </Suspense>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Suspense fallback={<MobileBarsSkeleton />}>
-            <MobileSlot />
+      <GestureProvider>
+        <div className="flex min-h-dvh">
+          <Suspense fallback={<SidebarSkeleton />}>
+            <SidebarSlot />
           </Suspense>
-          <main className="flex-1 px-4 pt-5 pb-28 md:px-[clamp(16px,3vw,40px)] md:pt-7 md:pb-14">
-            <div className="mx-auto flex max-w-[1180px] flex-col gap-6">
-              {children}
-            </div>
-          </main>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Suspense fallback={<MobileBarsSkeleton />}>
+              <MobileSlot />
+            </Suspense>
+            <main className="flex-1 px-4 pt-5 pb-28 md:px-[clamp(16px,3vw,40px)] md:pt-7 md:pb-14">
+              <div className="mx-auto flex max-w-[1180px] flex-col gap-6">
+                {children}
+              </div>
+            </main>
+          </div>
         </div>
-      </div>
-      <Suspense fallback={null}>
-        <CommandPalette />
-        <Shortcuts />
-      </Suspense>
+        <Suspense fallback={null}>
+          <CommandPalette />
+          <Shortcuts />
+        </Suspense>
+      </GestureProvider>
     </ConsoleProvider>
   );
 }

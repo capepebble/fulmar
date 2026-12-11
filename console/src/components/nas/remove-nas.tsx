@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
 import { removeNas } from "@/app/actions";
+import { useGesture } from "@/components/auth/gesture";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 
-/** « Retirer du parc », pour un NAS ajouté au hub : une confirmation qui dit ce qui s'efface,
- * puis le parc. */
+/** « Retirer du parc » : une confirmation qui dit ce qui s'efface, et qu'il reste à supprimer la
+ * tâche « Fulmar » dans DSM, puis le parc. */
 export function RemoveNas({ nasId, name }: { nasId: string; name: string }) {
   const router = useRouter();
   const lang = useLocale();
@@ -16,11 +17,20 @@ export function RemoveNas({ nasId, name }: { nasId: string; name: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
   const headingId = useId();
+  const confirm = useGesture();
 
-  function remove() {
+  async function remove() {
     setError(null);
+    const proof = await confirm(
+      `nas.remove:${nasId}`,
+      t(
+        `Remove ${name} from the fleet: it will no longer be watched.`,
+        `Retirer ${name} du parc : il ne sera plus surveillé.`,
+      ),
+    );
+    if (!proof) return;
     start(async () => {
-      const result = await removeNas(nasId, lang);
+      const result = await removeNas(nasId, lang, proof);
       if (!result.ok) return setError(result.reason ?? null);
       router.replace("/");
     });
@@ -37,8 +47,8 @@ export function RemoveNas({ nasId, name }: { nasId: string; name: string }) {
         </h2>
         <p className="meta m-0">
           {t(
-            "This hub stops reading the NAS and erases what it kept of it: the service account's password, the history of its vitals, its paired phones. Nothing changes on the NAS.",
-            "Ce hub cesse de lire le NAS et efface ce qu'il en gardait : le mot de passe du compte de service, l'historique de ses constantes, ses téléphones appairés. Rien ne change sur le NAS.",
+            "This hub refuses the NAS's readings from now on and erases what it kept of it: the history of its vitals, its paired phones. Also delete the “Fulmar” task in DSM: otherwise it stays in place, silent, refused by the hub.",
+            "Ce hub refuse désormais les relevés du NAS et efface ce qu'il en gardait : l'historique de ses constantes, ses téléphones appairés. Supprimez aussi la tâche « Fulmar » dans DSM : sinon elle reste en place, muette, refusée par le hub.",
           )}
         </p>
       </div>

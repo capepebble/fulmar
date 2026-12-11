@@ -20,7 +20,10 @@ const ATTENTION_WORDS: Partial<
     en: ["agent unreachable", "agents unreachable"],
     fr: ["agent injoignable", "agents injoignables"],
   },
-  warning: { en: ["warning", "warning"], fr: ["à surveiller", "à surveiller"] },
+  warning: {
+    en: ["to watch", "to watch"],
+    fr: ["à surveiller", "à surveiller"],
+  },
 };
 
 export function fleetSentence(fleet: Nas[], lang: Locale): string {

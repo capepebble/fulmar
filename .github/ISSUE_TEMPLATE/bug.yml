@@ -11,8 +11,8 @@ body:
     id: version
     attributes:
       label: Fulmar version
-      description: Shown at the bottom of the console sidebar, and in the image tag. For example 0.2.5.
-      placeholder: "0.2.5"
+      description: Shown at the bottom of the console sidebar, and in the image tag. For example 0.3.0.
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: dropdown
