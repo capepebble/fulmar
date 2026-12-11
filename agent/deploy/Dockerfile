@@ -1,7 +1,7 @@
 # Image de l'agent : construite depuis agent/ (docker build -f deploy/Dockerfile .)
 # Images de base épinglées à leur empreinte (chaîne d'approvisionnement) : une étiquette se
 # déplace, une empreinte non ; Dependabot propose les nouvelles empreintes, après sept jours.
-FROM python:3.15.1-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51 AS build
+FROM python:3.16.0a2-slim@sha256:62de2628c6fb67671f1c6753e2227b2d65f0eef87bb59f14e09257acd44390c6 AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -16,7 +16,7 @@ COPY src ./src
 RUN groups=$([ "$WITH_RELAY" = 1 ] || ! grep -q '^relay = \[' pyproject.toml || echo "--no-group relay") \
     && uv sync --frozen --no-dev $groups --no-editable
 
-FROM python:3.15.1-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51
+FROM python:3.16.0a2-slim@sha256:62de2628c6fb67671f1c6753e2227b2d65f0eef87bb59f14e09257acd44390c6
 # /shared : le jeton de la console dans le projet du moteur ; /deposit : le certificat public de
 # l'adresse de dépôt, écrit par la console. Un volume nommé y prend ce propriétaire à sa création.
 RUN useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin agent \
