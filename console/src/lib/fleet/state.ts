@@ -106,3 +106,20 @@ export function checkCounts(nas: Nas): {
     muted: nas.checks.length - c.length,
   };
 }
+
+/** Ce que la barre latérale met à droite du nom d'un NAS : le nombre de ses points à traiter
+ * s'il est lu, un mot s'il ne l'est pas (hors ligne, ou jamais relié : en attente de son premier
+ * relevé). Jamais un nombre pour un NAS qu'on ne lit pas : « 1 » en rouge se lisait « relié,
+ * une erreur » (2026-12-16). */
+export function sidebarMark(
+  status: NasState,
+  issues: number,
+  waiting: boolean,
+):
+  | { kind: "count"; n: number }
+  | { kind: "word"; word: "offline" | "waiting" }
+  | null {
+  if (status === "offline")
+    return { kind: "word", word: waiting ? "waiting" : "offline" };
+  return issues ? { kind: "count", n: issues } : null;
+}

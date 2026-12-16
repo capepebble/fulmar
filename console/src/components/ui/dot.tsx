@@ -17,7 +17,8 @@ export function Dot({
   const text = label ?? NAS_STATE_LABEL[state][lang];
   return (
     <span
-      className={`dot d-${STATE_TONE[state]}`}
+      // Hors ligne : un anneau vide, pas une pastille pleine. Rien n'est lu.
+      className={`dot d-${STATE_TONE[state]}${state === "offline" ? " d-ring" : ""}`}
       role="img"
       aria-label={text}
       title={text}

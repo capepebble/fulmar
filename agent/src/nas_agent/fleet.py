@@ -457,20 +457,32 @@ class Fleet:
 
     def text_fingerprints(self) -> set[str]:
         """Les empreintes des textes de ce chargeur : le texte libre, celui qui épingle le
-        programme des actions en vigueur, et ceux qui épinglent un programme plus ancien signé
-        par Cape Pebble. Un NAS mis à jour par signature garde son texte collé, qui épingle
-        l'ancien programme : ce n'est pas un texte à recoller (conception
-        2026-12-13-mise-a-jour-signee) ; seul un autre chargeur l'est."""
-        from nas_agent.releveur.text import current_text_fingerprint as fingerprint
+        programme des actions en vigueur, et ceux qui épinglent un programme plus ancien que le
+        hub sert encore, signé par Cape Pebble ou gardé dans `published/`. Un NAS mis à jour par
+        signature garde son texte collé, qui épingle l'ancien programme : ce n'est pas un texte à
+        recoller (conception 2026-12-13-mise-a-jour-signee) ; seul un autre chargeur l'est. Chaque
+        texte est reconnu avec ou sans son saut de ligne final, qu'un collage perd."""
+        from importlib.resources import files
+
+        from nas_agent.releveur.text import pasted_text_fingerprints as fingerprints
         from nas_agent.update import signed_free_programs
 
-        out = {fingerprint()}
+        programs: set[str | None] = {None}
         current = self.licence.current_program() if self.licence is not None else None
         if current is not None:
-            out.add(fingerprint(current["r"]))
-        out.update(fingerprint(r) for r in signed_free_programs())
+            programs.add(current["r"])
+        programs.update(signed_free_programs())
         if self.licence is not None:
-            out.update(fingerprint(r) for r in self.licence.signed_programs())
+            programs.update(self.licence.signed_programs())
+        shelf = files("nas_agent.releveur") / "published"
+        programs.update(
+            p.name[:-3]
+            for p in shelf.iterdir()
+            if p.name.endswith(".py") and re.fullmatch(r"[0-9a-f]{64}", p.name[:-3])
+        )
+        out: set[str] = set()
+        for sha in programs:
+            out |= fingerprints(sha)
         return out
 
     async def _relay_box(self) -> str:
@@ -610,6 +622,7 @@ class Fleet:
         refused = store.last_refusal(member.id)
         text = store.text_of(member.id)
         rest = store.rest_since(member.id)
+        pending = store.pending_since(member.id)
         return {
             "last_at": datetime.fromtimestamp(seen, UTC).isoformat() if seen else None,
             "refused": {
@@ -621,6 +634,11 @@ class Fleet:
             else None,
             "text": text,
             "text_current": text in self.text_fingerprints() if text else None,
+            # Un texte préparé pour ce NAS, qui ne s'est pas encore présenté avec lui : collé
+            # mais tâche pas exécutée, ou pas encore collé. Depuis quand, ou None.
+            "text_pending_since": datetime.fromtimestamp(pending, UTC).isoformat()
+            if pending
+            else None,
             # Disques au repos, relevé complet en attente de leur réveil (conception du
             # 2026-12-09) : depuis quand, ou None.
             "rest_since": datetime.fromtimestamp(rest, UTC).isoformat() if rest else None,

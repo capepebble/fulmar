@@ -9,6 +9,7 @@ import { useLocale } from "@/i18n/client";
 import type { WriteAct } from "@/lib/agents/releveur";
 import { AllowSwitches } from "../setup/allow-switches";
 import { Field } from "../ui/field";
+import { ReplaceProgress } from "./text-watch";
 
 /** « Remplacer le texte » : un nouveau texte pour un NAS déjà relié, pour lui permettre d'autres
  * actions sur ordre signé ou d'autres clés (conception 2026-12-11-ecritures-ordre-signe,
@@ -139,8 +140,8 @@ export function ReplaceText({
                 "Onglet Paramètres de tâche : sélectionnez tout l'ancien texte sous « Exécuter la commande », collez le nouveau à sa place, puis OK.",
               ),
               t(
-                "Select the task again, then Run. The page of this NAS says when its first reading arrives.",
-                "Sélectionnez de nouveau la tâche, puis Exécuter. La page de ce NAS dit quand son premier relevé arrive.",
+                "Select the task again, then Run: without this, nothing starts before the NAS next restarts. DSM does not restart a task you edit.",
+                "Sélectionnez de nouveau la tâche, puis Exécuter : sans ce geste, rien ne démarre avant le prochain redémarrage du NAS. DSM ne relance pas une tâche qu'on modifie.",
               ),
             ].map((step, i) => (
               <li key={step} className="flex gap-3">
@@ -154,6 +155,7 @@ export function ReplaceText({
               </li>
             ))}
           </ol>
+          <ReplaceProgress nasId={nasId} />
           <p className="meta m-0">
             {t(
               "You can check the text on fulmar.watch/en/verify before pasting. Its one-time token is valid 24 hours.",

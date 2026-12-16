@@ -269,15 +269,31 @@ def current_text_fingerprint(program_sha: str | None = None) -> str:
     return _fingerprint(program_sha, tuple(sorted(release_keys().items())))
 
 
+def _generic(program_sha: str | None) -> str:
+    return build_text(
+        "hub.invalid:1",
+        ["00" * 32],
+        "t" * 43,
+        "00000000",
+        program_sha=program_sha,
+        hub_key="A" * 43,
+    )
+
+
 @cache
 def _fingerprint(program_sha: str | None, _keys: tuple) -> str:
-    return text_fingerprint(
-        build_text(
-            "hub.invalid:1",
-            ["00" * 32],
-            "t" * 43,
-            "00000000",
-            program_sha=program_sha,
-            hub_key="A" * 43,
-        )
-    )
+    return text_fingerprint(_generic(program_sha))
+
+
+def pasted_text_fingerprints(program_sha: str | None = None) -> frozenset[str]:
+    """Les empreintes que peut donner un NAS pour le texte de cette version : le texte tel que le
+    hub l'écrit, et le même texte avec un saut de ligne final en moins ou en plus. Le releveur
+    calcule l'empreinte de ce que DSM a gardé, et un collage perd facilement la dernière ligne
+    vide (vu le 2026-12-16 : un texte bon, dit « d'une version précédente » pour toujours)."""
+    return _pasted(program_sha, tuple(sorted(release_keys().items())))
+
+
+@cache
+def _pasted(program_sha: str | None, _keys: tuple) -> frozenset[str]:
+    text = _generic(program_sha).rstrip("\n")
+    return frozenset(text_fingerprint(text + "\n" * n) for n in range(3))

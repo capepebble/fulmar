@@ -39,6 +39,7 @@ function demoDeposit(): DepositState {
     restSince: null,
     allow: [],
     relay: false,
+    textPendingSince: null,
   };
 }
 

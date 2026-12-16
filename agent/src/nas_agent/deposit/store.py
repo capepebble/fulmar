@@ -617,6 +617,17 @@ class DepositStore:
             ).fetchone()
         return (row[0], row[1], row[2]) if row and row[0] else None
 
+    def pending_since(self, member_id: str) -> float | None:
+        """L'heure où un texte a été préparé pour ce NAS sans qu'il se soit encore présenté avec
+        lui (jeton pas encore servi, encore valable) ; rien sinon."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT issued_at FROM member WHERE id = ? AND token_hash IS NOT NULL "
+                "AND revoked_at IS NULL AND issued_at > ?",
+                (member_id, self._clock() - TOKEN_TTL_S),
+            ).fetchone()
+        return row[0] if row else None
+
     def seen(self, member_id: str) -> float | None:
         """Heure du dernier dépôt accepté de ce NAS, relevé ou constantes."""
         with self._lock:

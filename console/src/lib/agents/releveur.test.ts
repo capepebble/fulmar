@@ -6,6 +6,7 @@ import {
   depositSilence,
   depositState,
   NO_WRITER_KEY,
+  textWaiting,
   validDeposit,
   viaTailscale,
 } from "./releveur";
@@ -110,6 +111,7 @@ describe("où en est un NAS relié", () => {
       restSince: null,
       allow: [],
       relay: false,
+      textPendingSince: null,
     });
   });
 
@@ -146,6 +148,7 @@ describe("où en est un NAS relié", () => {
       restSince: null,
       allow: [],
       relay: false,
+      textPendingSince: null,
     });
   });
 
@@ -185,6 +188,7 @@ describe("un NAS qui ne dépose pas", () => {
     restSince: null,
     allow: [],
     relay: false,
+    textPendingSince: null,
   });
 
   it("n'a encore rien déposé", () => {
@@ -264,5 +268,60 @@ describe("viaTailscale", () => {
     expect(viaTailscale(`${ip(100, 63, 0, 1)}:3420`)).toBe(false);
     expect(viaTailscale(`${ip(100, 128, 0, 1)}:3420`)).toBe(false);
     expect(viaTailscale("")).toBe(false);
+  });
+});
+
+describe("un texte préparé qui attend son NAS", () => {
+  const base = {
+    lastAt: "2026-12-16T09:18:07+00:00",
+    refused: null,
+    textCurrent: false,
+    restSince: null,
+    allow: [],
+    relay: false,
+    textPendingSince: "2026-12-16T09:15:22+00:00",
+  };
+
+  it("rien n'attend sans texte préparé", () => {
+    const now = new Date("2026-12-16T09:20:00Z");
+    expect(textWaiting({ ...base, textPendingSince: null }, now)).toBeNull();
+    expect(textWaiting(null, now)).toBeNull();
+  });
+
+  it("à coller : l'ancien programme dépose encore, ou le NAS n'a jamais rien envoyé", () => {
+    expect(textWaiting(base, new Date("2026-12-16T09:18:40Z"))).toBe("paste");
+    expect(
+      textWaiting({ ...base, lastAt: null }, new Date("2026-12-16T09:30:00Z")),
+    ).toBe("paste");
+  });
+
+  it("à exécuter : l'ancien programme s'est tu après la préparation du texte", () => {
+    // Il a vu sa tâche changer et s'est arrêté ; le nouveau ne démarre qu'avec « Exécuter ».
+    expect(textWaiting(base, new Date("2026-12-16T09:20:30Z"))).toBe("run");
+  });
+
+  it("un NAS déjà muet avant la préparation reste « à coller »", () => {
+    const silent = { ...base, lastAt: "2026-12-16T08:00:00+00:00" };
+    expect(textWaiting(silent, new Date("2026-12-16T09:20:30Z"))).toBe("paste");
+  });
+
+  it("le parc donne depuis quand le texte attend", () => {
+    const fleet = {
+      nas: [
+        {
+          id: "3f9a2c10",
+          deposit: {
+            last_at: null,
+            refused: null,
+            text: null,
+            text_current: null,
+            text_pending_since: "2026-12-16T09:15:22+00:00",
+          },
+        },
+      ],
+    };
+    expect(depositState(fleet, "3f9a2c10")?.textPendingSince).toBe(
+      "2026-12-16T09:15:22+00:00",
+    );
   });
 });

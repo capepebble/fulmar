@@ -592,6 +592,107 @@ def test_replace_text_gives_a_new_text_for_the_same_nas(hub):
         assert runtime.fleet.deposits.writer(member_id)[0] == frozenset({"access.close"})
 
 
+def test_the_fleet_says_when_a_prepared_text_still_waits_for_its_nas(hub):
+    """Vu le 2026-12-16 : texte remplacé dans DSM, tâche pas exécutée, et la console ne disait
+    rien. Le parc dit qu'un texte préparé attend encore son NAS, et depuis quand ; le jour où le
+    NAS se présente avec lui, plus rien n'attend."""
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+
+        def state():
+            return c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]["deposit"]
+
+        # Ajouté, texte pas encore collé : il attend.
+        assert state()["text_pending_since"] is not None
+        assert deposit(runtime, "survey", survey_body(), token=token).status_code == 204
+        assert state()["text_pending_since"] is None
+        # Texte remplacé : le nouveau attend, l'ancien programme dépose encore.
+        body = {"deposit": "192.168.1.10:3420"}
+        r = c.post(f"/v1/fleet/{member_id}/text", json=body, headers=headers(project))
+        fresh = re.search(r"^T='([^']+)'$", r.json()["text"], re.MULTILINE).group(1)
+        waiting = state()
+        assert waiting["text_pending_since"] is not None and waiting["last_at"] is not None
+        # Le NAS relancé avec le nouveau texte : plus rien n'attend.
+        runtime.deposit_store._conn.execute("UPDATE member SET survey_at = NULL")
+        assert deposit(runtime, "survey", survey_body(seq=2), token=fresh).status_code == 204
+        assert state()["text_pending_since"] is None
+
+
+def test_a_pasted_text_that_lost_its_last_line_break_is_still_this_version(hub):
+    """Monstera-001, 2026-12-16 : le texte collé dans DSM avait perdu son saut de ligne final ; le
+    NAS en donnait une autre empreinte, et le hub le disait « d'une version précédente » pour
+    toujours. Le hub reconnaît le même texte avec ou sans ses sauts de ligne de fin."""
+    import hashlib
+
+    from nas_agent.releveur.text import _HEAD, build_text
+
+    project, _pin = hub
+    runtime = build_runtime(project)
+    generic = build_text("hub.invalid:1", ["00" * 32], "t" * 43, "00000000", hub_key="A" * 43)
+
+    def fingerprint(text):
+        return hashlib.sha256(_HEAD.sub(r"\1=''", text).encode()).hexdigest()
+
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+
+        def current_after(text, seq):
+            runtime.deposit_store._conn.execute("UPDATE member SET vitals_at = NULL")
+            body = {
+                "v": 1,
+                "k": "vitals",
+                "b": "5d0c3e0a-0000",
+                "n": seq,
+                "h": fingerprint(text),
+                "s": [],
+            }
+            assert (
+                deposit(runtime, "vitals", body, token=token if seq == 1 else None).status_code
+                == 204
+            )
+            return c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]["deposit"][
+                "text_current"
+            ]
+
+        assert current_after(generic, 1) is True
+        assert current_after(generic.rstrip("\n"), 2) is True
+        assert current_after(generic + "\n", 3) is True
+        # Un autre texte (un autre chargeur) reste un texte à remplacer.
+        assert current_after(generic.replace("#!/bin/sh", "#!/bin/bash"), 4) is False
+
+
+def test_a_text_that_pins_a_program_the_hub_still_serves_needs_no_new_paste(hub):
+    """Un texte au chargeur de cette version, qui épingle un programme plus ancien que le hub sert
+    encore (`published/`) : il se met à jour par signature, ce n'est pas un texte à recoller."""
+    from importlib.resources import files
+
+    from nas_agent.releveur.text import current_text_fingerprint
+
+    project, _pin = hub
+    runtime = build_runtime(project)
+    shelf = files("nas_agent.releveur") / "published"
+    served = sorted(p.name[:-3] for p in shelf.iterdir() if p.name.endswith(".py"))
+    assert served, "published/ garde au moins le programme de la version"
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        for seq, sha in enumerate(served, 1):
+            runtime.deposit_store._conn.execute("UPDATE member SET vitals_at = NULL")
+            body = {"v": 1, "k": "vitals", "b": "5d0c3e0a-0000", "n": seq, "s": []}
+            body["h"] = current_text_fingerprint(sha)
+            assert (
+                deposit(runtime, "vitals", body, token=token if seq == 1 else None).status_code
+                == 204
+            )
+            state = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]["deposit"]
+            assert state["text_current"] is True, sha
+
+
 def test_replace_text_route_needs_fleet_manage(hub):
     project, _pin = hub
     with client_of(build_runtime(project)) as c:

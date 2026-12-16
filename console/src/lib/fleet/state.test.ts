@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
+import { STATE_TONE } from "@/components/ui/tone";
 import { makeCheck, makeNas } from "@/test/nas";
 import {
   byState,
@@ -7,6 +8,7 @@ import {
   NAS_STATE_ORDER,
   type NasState,
   nasState,
+  sidebarMark,
 } from "./state";
 
 const agentDown = {
@@ -103,3 +105,32 @@ test("comptes des contrôles, les mêmes partout : l'indicatif à part", () =>
       }),
     ),
   ).toEqual({ failed: 1, warning: 1, ok: 1, unknown: 1, info: 1, muted: 0 }));
+
+describe("la marque d'un NAS dans la barre latérale", () => {
+  // Vu le 2026-12-16 : un NAS jamais relié s'affichait en rouge avec « 1 », comme un NAS
+  // relié qui aurait une erreur. Hors ligne ne se compte pas et ne se colore pas comme un échec.
+  it("un NAS lu montre le nombre de ses points à traiter, ou rien", () => {
+    expect(sidebarMark("failed", 18, false)).toEqual({ kind: "count", n: 18 });
+    expect(sidebarMark("warning", 2, false)).toEqual({ kind: "count", n: 2 });
+    expect(sidebarMark("ok", 0, false)).toBeNull();
+  });
+
+  it("un NAS hors ligne le dit en un mot, jamais par un nombre", () => {
+    expect(sidebarMark("offline", 1, false)).toEqual({
+      kind: "word",
+      word: "offline",
+    });
+  });
+
+  it("un NAS jamais relié attend son premier relevé", () => {
+    expect(sidebarMark("offline", 1, true)).toEqual({
+      kind: "word",
+      word: "waiting",
+    });
+  });
+
+  it("hors ligne n'a pas la teinte d'un échec", () => {
+    expect(STATE_TONE.offline).toBe("off");
+    expect(STATE_TONE.failed).toBe("crit");
+  });
+});

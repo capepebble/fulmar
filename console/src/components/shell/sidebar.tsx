@@ -19,10 +19,16 @@ import { useEffect, useState } from "react";
 import { signOut } from "@/app/[lang]/(acces)/actions";
 import { tr } from "@/i18n";
 import { switchLocale, useLocale, usePathname } from "@/i18n/client";
-import { LOCALE_NAME, LOCALES } from "@/i18n/locales";
+import { LOCALE_NAME, LOCALES, type Locale } from "@/i18n/locales";
 import { folderSections } from "@/lib/fleet/folders";
+import { sidebarMark } from "@/lib/fleet/state";
 import { PRODUCT_NAME } from "@/lib/product";
-import { useConsole, useFleet, useIssues } from "../console-provider";
+import {
+  type FleetEntry,
+  useConsole,
+  useFleet,
+  useIssues,
+} from "../console-provider";
 import { Dot } from "../ui/dot";
 import { LegalLine } from "./legal-line";
 import { Logo } from "./logo";
@@ -131,9 +137,7 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
               >
                 <Dot state={nas.status} />
                 <span className="grow truncate">{nas.name}</span>
-                {nas.issues ? (
-                  <span className="count">{nas.issues}</span>
-                ) : null}
+                <NasMark nas={nas} lang={lang} />
               </Link>
             ))}
           </div>
@@ -242,5 +246,19 @@ export function LanguageChoice() {
 export function SidebarSkeleton() {
   return (
     <aside className="sticky top-0 hidden h-dvh w-[248px] flex-none border-border border-r-[0.5px] bg-[var(--sidebar)] md:block" />
+  );
+}
+
+/** À droite du nom : le nombre de points à traiter d'un NAS lu, ou un mot s'il ne l'est pas. */
+function NasMark({ nas, lang }: { nas: FleetEntry; lang: Locale }) {
+  const mark = sidebarMark(nas.status, nas.issues, nas.waiting);
+  if (!mark) return null;
+  if (mark.kind === "count") return <span className="count">{mark.n}</span>;
+  return (
+    <span className="meta shrink-0 text-[11.5px]">
+      {mark.word === "waiting"
+        ? tr(lang, { en: "waiting", fr: "en attente" })
+        : tr(lang, { en: "offline", fr: "hors ligne" })}
+    </span>
   );
 }

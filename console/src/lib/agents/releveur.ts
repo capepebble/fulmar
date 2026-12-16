@@ -140,6 +140,9 @@ export interface DepositState {
   restSince: string | null;
   /** Les actions que le texte réellement collé permet sur ordre signé ; vide : lecture seule. */
   allow: WriteAct[];
+  /** Depuis quand un texte préparé attend que ce NAS se présente avec lui (collé mais tâche pas
+   * exécutée, ou pas encore collé) ; `null` si rien n'attend. */
+  textPendingSince: string | null;
 }
 
 /** Où en est un NAS relié par le releveur, lu dans `GET /v1/fleet`. */
@@ -170,7 +173,33 @@ export function depositState(
     allow: Array.isArray(d.allow)
       ? WRITE_ACTS.filter((a) => (d.allow as unknown[]).includes(a))
       : [],
+    textPendingSince:
+      typeof d.text_pending_since === "string" ? d.text_pending_since : null,
   };
+}
+
+// L'ancien programme voit sa tâche changer et s'arrête en trois minutes au plus ; il dépose ses
+// constantes toutes les trente secondes (deux minutes par le relais). Sans rien de lui depuis
+// plus longtemps, après la préparation du texte, c'est qu'il s'est arrêté.
+const STOPPED_AFTER_MS = 100_000;
+const STOPPED_AFTER_RELAY_MS = 5 * 60_000;
+
+/** Un texte préparé attend son NAS : « paste », il reste à le coller dans la tâche (l'ancien
+ * programme dépose encore, ou le NAS n'a jamais rien envoyé) ; « run », il est collé, l'ancien
+ * programme s'est arrêté en voyant sa tâche changer, et il reste à exécuter la tâche : DSM ne
+ * relance pas une tâche de démarrage qu'on modifie (vu sur un vrai NAS le 2026-12-16). */
+export function textWaiting(
+  state: DepositState | null,
+  now: Date,
+): "paste" | "run" | null {
+  if (!state?.textPendingSince) return null;
+  const since = Date.parse(state.textPendingSince);
+  const last = state.lastAt ? Date.parse(state.lastAt) : Number.NaN;
+  if (Number.isNaN(since) || Number.isNaN(last)) return "paste";
+  // Déjà muet avant la préparation : rien ne dit que le texte est collé.
+  if (last < since) return "paste";
+  const quiet = state.relay ? STOPPED_AFTER_RELAY_MS : STOPPED_AFTER_MS;
+  return now.getTime() - last > quiet ? "run" : "paste";
 }
 
 // Le hub dit un NAS injoignable sans rien de lui depuis cinq minutes (`fleet.py`) : la console

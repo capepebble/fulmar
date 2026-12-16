@@ -33,6 +33,8 @@ export interface FleetEntry {
   fictive: boolean;
   /** Points à traiter de ce NAS. */
   issues: number;
+  /** Jamais lu : relié mais son premier relevé n'est pas encore arrivé. */
+  waiting: boolean;
 }
 
 /** Un point à traiter, pour la palette et la barre latérale. */

@@ -306,6 +306,11 @@
   .d-off {
     background: var(--off);
   }
+  /* Hors ligne : un anneau, pour ne jamais se lire comme un état relevé. */
+  .d-ring {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--off);
+  }
   .t-crit {
     color: var(--crit-text);
   }
