@@ -5,10 +5,12 @@ import {
   KeyRound,
   Lock,
   LockOpen,
+  LogOut,
   ShieldCheck,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, useTransition } from "react";
+import { signOut } from "@/app/[lang]/(acces)/actions";
 import {
   beginPasskey,
   finishPasskey,
@@ -17,13 +19,15 @@ import {
   setPasskeyRequired,
 } from "@/app/lock-actions";
 import { useGesture } from "@/components/auth/gesture";
-import { Card, CardHeader } from "@/components/ui/card";
+import { Glyph, Group, More } from "@/components/ui/settings";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import { createPasskey, passkeysPossible } from "@/lib/auth/webauthn-browser";
 
-// La page « Votre accès » : le verrou de la console et ses clés d'accès (conception du
-// 2026-12-08). Chaque changement qui ouvre quelque chose passe par un geste.
+// Réglages › Connexion et sécurité : les clés d'accès, la façon d'entrer, le verrou des gestes
+// sensibles (conception du 2026-12-08), la déconnexion. Chaque changement qui ouvre quelque
+// chose passe par un geste. Une ligne par réglage, son état à côté, l'explication longue
+// repliée (refonte du 2026-12-16).
 
 type Key = {
   id: string;
@@ -51,11 +55,54 @@ export function AccountSettings({
   rpId: string | null;
   keys: Key[];
 }) {
+  const lang = useLocale();
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
   return (
     <>
-      <LockCard locked={locked} />
       <PasskeysCard rpId={rpId} keys={keys} />
-      <SignInCard strict={strict} keyHere={keys.some((k) => k.here)} />
+      <Group
+        id="connexion"
+        label={t("Signing in", "Connexion")}
+        note={
+          <More
+            label={t(
+              "What these two settings protect",
+              "Ce que protègent ces deux réglages",
+            )}
+          >
+            <span>
+              {t(
+                "Require a passkey: if the console can be reached from outside your network (a reverse proxy, a public name), a password can be guessed, phished or reused, a passkey cannot, and someone hammering the password can no longer lock you out. Keep a second passkey on another device. All passkeys lost: see “Forgotten password” in the guide (it takes access to the machine).",
+                "Exiger une clé d'accès : si la console se joint d'ailleurs que de votre réseau (proxy inversé, nom public), un mot de passe se devine, se vole ou se réutilise, pas une clé d'accès, et quelqu'un qui s'acharne sur le mot de passe ne peut plus vous fermer la porte. Gardez une seconde clé sur un autre appareil. Toutes les clés perdues : voir « Mot de passe oublié » dans le guide (il faut la main sur la machine).",
+              )}
+            </span>
+            <span>
+              {t(
+                "The lock: preparing a NAS's link text, removing a NAS, pairing or forgetting a phone, adding or removing a passkey ask for Touch ID, Face ID, a security key, or the console's password. It protects a tab left open and a stolen sign-in cookie; not a hub already broken into.",
+                "Le verrou : préparer le texte qui relie un NAS, retirer un NAS, appairer ou oublier un téléphone, ajouter ou retirer une clé d'accès demandent Touch ID, Face ID, une clé de sécurité, ou le mot de passe de la console. Il protège d'un onglet resté ouvert et d'un témoin de connexion volé ; pas d'un hub déjà piraté.",
+              )}
+            </span>
+          </More>
+        }
+      >
+        <SignInCard strict={strict} keyHere={keys.some((k) => k.here)} />
+        <LockCard locked={locked} />
+        <form action={signOut} className="srow">
+          <Glyph icon={LogOut} tone="gray" />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="srow-t">{t("Sign out", "Se déconnecter")}</span>
+            <span className="srow-d">
+              {t(
+                "Of this console, on this browser",
+                "De cette console, sur ce navigateur",
+              )}
+            </span>
+          </span>
+          <button type="submit" className="btn">
+            {t("Sign out", "Se déconnecter")}
+          </button>
+        </form>
+      </Group>
     </>
   );
 }
@@ -89,48 +136,38 @@ function LockCard({ locked }: { locked: boolean }) {
   }
 
   return (
-    <Card labelledBy="verrou">
-      <CardHeader
-        id="verrou"
-        title={
-          <span className="flex items-center gap-2">
-            <Icon className="icon size-4" aria-hidden="true" />
-            {t("The lock", "Le verrou")}
-          </span>
-        }
-        meta={locked ? t("on", "actif") : t("off", "coupé")}
-      />
-      <div className="flex flex-col gap-3 px-[18px] pb-4">
-        <p className="m-0 text-[14px] text-fg-2 leading-[1.5]">
+    <div className="srow flex-wrap" id="verrou">
+      <Glyph icon={Icon} tone={locked ? "indigo" : "gray"} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="srow-t">
+          {t("Lock on sensitive actions", "Verrou des gestes sensibles")}
+        </span>
+        <span className="srow-d">
           {locked
             ? t(
-                "Preparing a NAS's link text, removing a NAS, pairing or forgetting a phone, adding or removing a passkey and turning this lock off ask for Touch ID, Face ID, a security key, or the console's password. It protects a tab left open and a stolen sign-in cookie; not an engine already broken into.",
-                "Préparer le texte qui relie un NAS, retirer un NAS, appairer ou oublier un téléphone, ajouter ou retirer une clé d'accès et couper ce verrou demandent Touch ID, Face ID, une clé de sécurité, ou le mot de passe de la console. Il protège d'un onglet resté ouvert et d'un témoin de connexion volé ; pas d'un moteur déjà piraté.",
+                "On: adding or removing a NAS, a phone or a passkey asks you to confirm it's you",
+                "Actif : ajouter ou retirer un NAS, un téléphone ou une clé demande de confirmer que c'est vous",
               )
             : t(
-                "These actions go through without asking: a tab left open or a stolen sign-in cookie is enough to remove a NAS from watch or to pair a phone that reads everything. Adding a passkey still asks.",
-                "Ces actions passent sans rien demander : un onglet resté ouvert ou un témoin de connexion volé suffisent pour retirer un NAS de la surveillance ou appairer un téléphone qui lit tout. Ajouter une clé d'accès demande toujours un geste.",
+                "Off: a tab left open is enough to remove a NAS or pair a phone that reads everything",
+                "Coupé : un onglet resté ouvert suffit pour retirer un NAS ou appairer un téléphone qui lit tout",
               )}
-        </p>
-        <div>
-          <button
-            type="button"
-            className={locked ? "btn" : "btn btn-primary"}
-            disabled={busy}
-            onClick={() => change(!locked)}
-          >
-            {locked
-              ? t("Turn the lock off…", "Couper le verrou…")
-              : t("Turn the lock back on", "Rallumer le verrou")}
-          </button>
-        </div>
+        </span>
         {error ? (
-          <p role="alert" className="m-0 text-[14px] text-crit-text">
+          <span role="alert" className="text-[13px] text-crit-text">
             {error}
-          </p>
+          </span>
         ) : null}
-      </div>
-    </Card>
+      </span>
+      <button
+        type="button"
+        className={locked ? "btn" : "btn btn-primary h-8 px-3.5 text-[13px]"}
+        disabled={busy}
+        onClick={() => change(!locked)}
+      >
+        {locked ? t("Turn off…", "Couper…") : t("Turn back on", "Rallumer")}
+      </button>
+    </div>
   );
 }
 
@@ -173,63 +210,50 @@ function SignInCard({
   }
 
   return (
-    <Card labelledBy="connexion">
-      <CardHeader
-        id="connexion"
-        title={
-          <span className="flex items-center gap-2">
-            <ShieldCheck className="icon size-4" aria-hidden="true" />
-            {t("Signing in", "La connexion")}
-          </span>
-        }
-        meta={
-          strict
-            ? t("passkey required", "clé d'accès exigée")
-            : t("password or passkey", "mot de passe ou clé d'accès")
-        }
-      />
-      <div className="flex flex-col gap-3 px-[18px] pb-4">
-        <p className="m-0 text-[14px] text-fg-2 leading-[1.5]">
+    <div className="srow flex-wrap">
+      <Glyph icon={ShieldCheck} tone={strict ? "green" : "gray"} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="srow-t">
+          {t(
+            "Require a passkey to sign in",
+            "Exiger une clé d'accès pour entrer",
+          )}
+        </span>
+        <span className="srow-d">
           {strict
             ? t(
-                "Only a passkey opens this console: Touch ID, Face ID or a security key, under the name it was created for. The password alone opens nothing and confirms nothing, so there is nothing to guess from outside; keep a second passkey on another device. All passkeys lost: see “Forgotten password” in the guide (it takes access to the machine).",
-                "Seule une clé d'accès ouvre cette console : Touch ID, Face ID ou une clé de sécurité, sous le nom où elle a été créée. Le mot de passe seul n'ouvre rien et ne confirme rien : de l'extérieur, il n'y a rien à deviner ; gardez une seconde clé sur un autre appareil. Toutes les clés perdues : voir « Mot de passe oublié » dans le guide (il faut la main sur la machine).",
+                "On: the password alone opens nothing. Nothing to guess from outside",
+                "Actif : le mot de passe seul n'ouvre rien. Rien à deviner de l'extérieur",
               )
-            : t(
-                "The password opens this console, and so does a passkey. If the console can be reached from outside your network (a reverse proxy, a public name), require a passkey: a password can be guessed, phished or reused, a passkey cannot, and someone hammering the password can no longer lock you out.",
-                "Le mot de passe ouvre cette console, une clé d'accès aussi. Si la console se joint d'ailleurs que de votre réseau (proxy inversé, nom public), exigez une clé d'accès : un mot de passe se devine, se vole ou se réutilise, pas une clé d'accès, et quelqu'un qui s'acharne sur le mot de passe ne peut plus vous fermer la porte.",
-              )}
-        </p>
-        <div>
-          <button
-            type="button"
-            className={strict ? "btn" : "btn btn-primary"}
-            disabled={busy || (!strict && !keyHere)}
-            onClick={() => change(!strict)}
-          >
-            {strict
+            : keyHere
               ? t(
-                  "Allow the password again…",
-                  "Admettre de nouveau le mot de passe…",
+                  "Off: the password or a passkey opens the console. Turn it on before exposing the console to the Internet",
+                  "Coupé : le mot de passe ou une clé d'accès ouvre la console. À activer avant d'exposer la console sur Internet",
                 )
-              : t("Require a passkey…", "Exiger une clé d'accès…")}
-          </button>
-        </div>
-        {!strict && !keyHere ? (
-          <p className="meta m-0">
-            {t(
-              "Add a passkey under this name first (above).",
-              "Ajoutez d'abord une clé d'accès sous ce nom (ci-dessus).",
-            )}
-          </p>
-        ) : null}
+              : t(
+                  "Add a passkey on this device first, just above",
+                  "Ajoutez d'abord une clé d'accès sur cet appareil, juste au-dessus",
+                )}
+        </span>
         {error ? (
-          <p role="alert" className="m-0 text-[14px] text-crit-text">
+          <span role="alert" className="text-[13px] text-crit-text">
             {error}
-          </p>
+          </span>
         ) : null}
-      </div>
-    </Card>
+      </span>
+      <button
+        type="button"
+        className={
+          strict || !keyHere ? "btn" : "btn btn-primary h-8 px-3.5 text-[13px]"
+        }
+        disabled={busy || (!strict && !keyHere)}
+        onClick={() => change(!strict)}
+      >
+        {strict
+          ? t("Allow the password again…", "Réadmettre le mot de passe…")
+          : t("Require…", "Exiger…")}
+      </button>
+    </div>
   );
 }
 
@@ -312,137 +336,120 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
     });
   }
 
+  const canAdd = Boolean(rpId && possible);
   return (
-    <Card labelledBy="cles">
-      <CardHeader
-        id="cles"
-        title={
-          <span className="flex items-center gap-2">
-            <Fingerprint className="icon size-4" aria-hidden="true" />
-            {t("Passkeys", "Clés d'accès")}
-          </span>
-        }
-        meta={t(
-          "Touch ID, Face ID, Windows Hello, security key",
-          "Touch ID, Face ID, Windows Hello, clé de sécurité",
-        )}
-      />
-      {keys.length ? (
-        <ul className="m-0 list-none p-0">
-          {keys.map((key) => (
-            <li
-              key={key.id}
-              className="row items-center justify-between gap-3 py-2.5"
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <KeyRound
-                  className="icon size-4 shrink-0 text-fg-3"
-                  aria-hidden="true"
-                />
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-[14px]">{key.name}</span>
-                  <span className="meta truncate">
-                    {key.lastUsed
-                      ? t(
-                          `${key.rpId}, used ${when(key.lastUsed, lang)}`,
-                          `${key.rpId}, servie le ${when(key.lastUsed, lang)}`,
-                        )
-                      : t(
-                          `${key.rpId}, created ${when(key.created, lang)}`,
-                          `${key.rpId}, créée le ${when(key.created, lang)}`,
-                        )}
-                    {key.here
-                      ? ""
-                      : t(" (another address)", " (autre adresse)")}
-                  </span>
-                  <span className="meta truncate">
-                    {key.signs
-                      ? t(
-                          `Can sign orders, key ${key.signs}…`,
-                          `Peut signer des ordres, clé ${key.signs}…`,
-                        )
-                      : t(
-                          "Cannot sign orders (Windows Hello)",
-                          "Ne peut pas signer d'ordres (Windows Hello)",
-                        )}
-                  </span>
-                </span>
-              </span>
-              <button
-                type="button"
-                className="btn shrink-0"
-                disabled={busy}
-                onClick={() => remove(key)}
-              >
-                {t("Remove…", "Retirer…")}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div className="flex flex-col gap-3 px-[18px] pt-1 pb-4">
-        {rpId && possible ? (
+    <Group
+      id="cles"
+      label={t("Passkeys", "Clés d'accès")}
+      note={
+        canAdd ? (
+          t(
+            `Touch ID, Face ID, Windows Hello or a security key, one per device that opens the console as ${rpId}. To sign orders, it takes a key from a Mac, an iPhone or a security key: a Windows Hello key opens the console but cannot sign. The private key never leaves the device.`,
+            `Touch ID, Face ID, Windows Hello ou une clé de sécurité, une par appareil qui ouvre la console sous ${rpId}. Pour signer des ordres, il faut une clé d'un Mac, d'un iPhone ou une clé de sécurité : une clé Windows Hello ouvre la console mais ne signe pas. La clé privée ne quitte jamais l'appareil.`,
+          )
+        ) : rpId ? (
+          t(
+            "This browser cannot make a passkey here. The console's password confirms each action.",
+            "Ce navigateur ne sait pas faire de clé d'accès ici. Le mot de passe de la console confirme chaque action.",
+          )
+        ) : (
           <>
-            <p className="m-0 text-[14px] text-fg-2 leading-[1.5]">
-              {keys.some((k) => k.here)
+            {t(
+              "Opened by an IP address, the console cannot have a passkey: browsers tie a passkey to a name. Until then, the console's password confirms each action.",
+              "Ouverte par une adresse IP, la console ne peut pas avoir de clé d'accès : les navigateurs lient une clé d'accès à un nom. D'ici là, le mot de passe de la console confirme chaque action.",
+            )}{" "}
+            <More label={t("How to get one", "Comment en avoir une")}>
+              <span>
+                {t(
+                  "Open the console by its name, with a certificate your device trusts: DSM's reverse proxy gives both (installation guide, HTTPS section). With a certificate warning accepted, browsers refuse to create a passkey.",
+                  "Ouvrez la console par son nom, avec un certificat que l'appareil approuve : le proxy inversé de DSM donne les deux (mode d'emploi, section HTTPS). Avec un avertissement de certificat accepté, les navigateurs refusent de créer une clé d'accès.",
+                )}
+              </span>
+            </More>
+          </>
+        )
+      }
+    >
+      {keys.map((key) => (
+        <div key={key.id} className="srow flex-wrap">
+          <Glyph icon={KeyRound} tone={key.signs ? "green" : "gray"} />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="srow-t truncate">{key.name}</span>
+            <span className="srow-d truncate">
+              {key.lastUsed
                 ? t(
-                    `Add one per device that opens the console as ${rpId}. The private key never leaves the device; the console keeps only the public key.`,
-                    `Ajoutez-en une par appareil qui ouvre la console sous ${rpId}. La clé privée ne quitte jamais l'appareil ; la console ne garde que la clé publique.`,
+                    `${key.rpId}, used ${when(key.lastUsed, lang)}`,
+                    `${key.rpId}, servie le ${when(key.lastUsed, lang)}`,
                   )
                 : t(
-                    `Confirm with Touch ID or Face ID rather than typing the password. The key is made for ${rpId}; the private key never leaves the device, the console keeps only the public key.`,
-                    `Confirmez par Touch ID ou Face ID plutôt qu'en tapant le mot de passe. La clé est faite pour ${rpId} ; la clé privée ne quitte jamais l'appareil, la console ne garde que la clé publique.`,
+                    `${key.rpId}, created ${when(key.created, lang)}`,
+                    `${key.rpId}, créée le ${when(key.created, lang)}`,
                   )}
-            </p>
-            <div className="flex flex-wrap items-end gap-2">
-              <label
-                htmlFor={nameId}
-                className="flex min-w-[200px] flex-1 flex-col gap-1.5"
-              >
-                <span className="text-[13px] text-fg-2">
-                  {t("Name of this device", "Nom de cet appareil")}
-                </span>
-                <input
-                  id={nameId}
-                  className="field"
-                  maxLength={64}
-                  placeholder={t("MacBook of the office", "MacBook du bureau")}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={add}
-              >
-                <Fingerprint className="icon size-4" aria-hidden="true" />
-                {busy
-                  ? t("Waiting for your device…", "En attente de l'appareil…")
-                  : t("Add a passkey", "Ajouter une clé d'accès")}
-              </button>
-            </div>
-          </>
-        ) : (
-          <p className="m-0 text-[14px] text-fg-2 leading-[1.5]">
-            {rpId
-              ? t(
-                  "This browser cannot make a passkey here. The console's password confirms each action.",
-                  "Ce navigateur ne sait pas faire de clé d'accès ici. Le mot de passe de la console confirme chaque action.",
-                )
-              : t(
-                  "Opened by an IP address, the console cannot have a passkey: browsers tie a passkey to a name. Open it by its name, with a certificate your device trusts (DSM's reverse proxy gives both, installation guide, HTTPS section). Until then, the console's password confirms each action.",
-                  "Ouverte par une adresse IP, la console ne peut pas avoir de clé d'accès : les navigateurs lient une clé d'accès à un nom. Ouvrez-la par son nom, avec un certificat que l'appareil approuve (le proxy inversé de DSM donne les deux, mode d'emploi, section HTTPS). D'ici là, le mot de passe de la console confirme chaque action.",
-                )}
-          </p>
-        )}
-        {error ? (
-          <p role="alert" className="m-0 text-[14px] text-crit-text">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </Card>
+              {key.here ? "" : t(" (another address)", " (autre adresse)")}
+            </span>
+            <span className="srow-d truncate">
+              {key.signs
+                ? t(
+                    `Can sign orders, key ${key.signs}…`,
+                    `Peut signer des ordres, clé ${key.signs}…`,
+                  )
+                : t(
+                    "Cannot sign orders (Windows Hello)",
+                    "Ne peut pas signer d'ordres (Windows Hello)",
+                  )}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="btn shrink-0"
+            disabled={busy}
+            onClick={() => remove(key)}
+          >
+            {t("Remove…", "Retirer…")}
+          </button>
+        </div>
+      ))}
+      {canAdd ? (
+        <div className={`srow flex-wrap ${keys.length ? "" : "plain"}`}>
+          <Glyph icon={Fingerprint} tone="accent" />
+          <label htmlFor={nameId} className="sr-only">
+            {t("Name of this device", "Nom de cet appareil")}
+          </label>
+          <input
+            id={nameId}
+            className="field h-9 min-w-[180px] flex-1 text-[14px]"
+            maxLength={64}
+            placeholder={t(
+              "Name of this device, e.g. Office MacBook",
+              "Nom de cet appareil, par exemple MacBook du bureau",
+            )}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-primary h-9 px-4 text-[13.5px]"
+            disabled={busy}
+            onClick={add}
+          >
+            {busy
+              ? t("Waiting for your device…", "En attente de l'appareil…")
+              : t("Add a passkey", "Ajouter une clé d'accès")}
+          </button>
+        </div>
+      ) : keys.length ? null : (
+        <div className="srow">
+          <Glyph icon={Fingerprint} tone="gray" />
+          <span className="srow-d">
+            {t("No passkey yet", "Aucune clé d'accès pour l'instant")}
+          </span>
+        </div>
+      )}
+      {error ? (
+        <p role="alert" className="m-0 px-4 pb-3 text-[13.5px] text-crit-text">
+          {error}
+        </p>
+      ) : null}
+    </Group>
   );
 }

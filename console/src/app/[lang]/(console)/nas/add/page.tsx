@@ -6,9 +6,10 @@ import { ReleveurAdd } from "@/components/setup/releveur-add";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
 import { isHub } from "@/lib/agents/config";
+import { proposedDeposit } from "@/lib/agents/deposit-memory";
 import { depositAddress } from "@/lib/agents/releveur";
 import { licenceStatus, localSetupStatus } from "@/lib/agents/setup";
-import { authStore } from "@/lib/auth";
+import { authStore, consoleDataDir } from "@/lib/auth";
 import { writerKeys } from "@/lib/auth/writer-keys";
 import { addReleveurAction, releveurStateAction } from "./actions";
 
@@ -53,9 +54,13 @@ async function Add({ lang }: { lang: Locale }) {
   const port = Number(process.env.NAS_CONSOLE_DEPOSIT_PORT ?? 0);
   return (
     <ReleveurAdd
-      deposit={depositAddress(
-        process.env.NAS_CONSOLE_DEPOSIT_HOST?.trim() || host,
-        port,
+      deposit={proposedDeposit(
+        consoleDataDir(),
+        null,
+        depositAddress(
+          process.env.NAS_CONSOLE_DEPOSIT_HOST?.trim() || host,
+          port,
+        ),
       )}
       add={addReleveurAction}
       state={releveurStateAction}
@@ -68,7 +73,7 @@ async function Add({ lang }: { lang: Locale }) {
 export default async function AddNas({ params }: Props) {
   const lang = await pageLocale(params);
   return (
-    <div className="flex w-full max-w-[480px] flex-col gap-6">
+    <div className="flex w-full max-w-[600px] flex-col gap-6">
       <Suspense
         fallback={
           <p className="meta m-0">

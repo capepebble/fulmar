@@ -29,7 +29,7 @@ async function SidebarSlot() {
 
 async function MobileSlot() {
   await connection();
-  return <MobileBars canSignOut={passwordMode()} />;
+  return <MobileBars />;
 }
 
 /** Le parc pour la barre latérale et la palette : lu sans bloquer la coque de la page. */

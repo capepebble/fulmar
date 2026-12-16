@@ -25,7 +25,7 @@ Fulmar reads your NAS around the clock and tells you plainly what is fine, what 
 - **Alerts** by email, ntfy or webhook, including when a NAS goes silent.
 - **Sign in with a passkey**, and require one if the console can be reached from outside: no password to guess, nobody can lock you out.
 - **A lock on engaging actions**: removing a NAS, pairing or forgetting a phone and the like ask for Touch ID, Face ID, a security key or the console's password; reading never asks for anything.
-- **Cards on the table**: the Access tab of each NAS shows how Fulmar reads it, what it reads, who uses it and where it connects, and how to cut it from DSM.
+- **Cards on the table**: the settings of each NAS show how Fulmar reads it, what it reads, who uses it and where it connects, and how to cut it from DSM.
 - **An API**: REST with OpenAPI, and an MCP server for AI assistants, per NAS, relayed by the console under `/api/` to tools holding a token (scoped, revocable), with a hash-chained call log.
 
 ## What it never does

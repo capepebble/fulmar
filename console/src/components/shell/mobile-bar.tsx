@@ -2,17 +2,16 @@
 
 import {
   CircleAlert,
-  KeyRound,
   LayoutGrid,
-  LogOut,
+  Plus,
   RefreshCw,
   Search,
   Server,
+  Settings,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { signOut } from "@/app/[lang]/(acces)/actions";
 import { tr } from "@/i18n";
 import { useLocale, usePathname } from "@/i18n/client";
 import { NAS_STATE_LABEL } from "@/lib/fleet/state";
@@ -20,13 +19,11 @@ import { cn } from "@/lib/format";
 import { PRODUCT_NAME } from "@/lib/product";
 import { useConsole, useFleet, useIssues } from "../console-provider";
 import { Dot } from "../ui/dot";
-import { LegalLine } from "./legal-line";
 import { Logo } from "./logo";
-import { nasHref } from "./nav";
-import { LanguageChoice, ThemeChoice } from "./sidebar";
+import { nasHref, SETTINGS_LABEL, settingsHref } from "./nav";
 
 /** Téléphone : en-tête collant (nom, Relire) et barre d'onglets sous le pouce. */
-export function MobileBars({ canSignOut = false }: { canSignOut?: boolean }) {
+export function MobileBars() {
   const fleet = useFleet();
   const issues = useIssues();
   const pathname = usePathname();
@@ -53,26 +50,14 @@ export function MobileBars({ canSignOut = false }: { canSignOut?: boolean }) {
           <Logo className="h-[22px] w-auto" />
         </Link>
         <span className="flex items-center">
-          {canSignOut ? (
-            <Link
-              href="/account"
-              aria-label={tr(lang, { en: "Your access", fr: "Votre accès" })}
-              className="flex size-11 items-center justify-center rounded-full text-fg-3 active:scale-90 transition-transform"
-            >
-              <KeyRound className="icon size-5" aria-hidden="true" />
-            </Link>
-          ) : null}
-          {canSignOut ? (
-            <form action={signOut}>
-              <button
-                type="submit"
-                aria-label={tr(lang, { en: "Sign out", fr: "Se déconnecter" })}
-                className="flex size-11 items-center justify-center rounded-full text-fg-3 active:scale-90 transition-transform"
-              >
-                <LogOut className="icon size-5" aria-hidden="true" />
-              </button>
-            </form>
-          ) : null}
+          <Link
+            href={settingsHref()}
+            aria-label={SETTINGS_LABEL[lang]}
+            aria-current={pathname.startsWith("/settings") ? "page" : undefined}
+            className="flex size-11 items-center justify-center rounded-full text-fg-3 transition-transform active:scale-90 aria-[current=page]:text-[var(--accent)]"
+          >
+            <Settings className="icon size-5" aria-hidden="true" />
+          </Link>
           <button
             type="button"
             aria-label={tr(lang, { en: "Read again", fr: "Relire" })}
@@ -100,7 +85,7 @@ export function MobileBars({ canSignOut = false }: { canSignOut?: boolean }) {
             onClick={() => setListOpen(false)}
           />
           <section
-            className="absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[14px] bg-surface pb-[calc(env(safe-area-inset-bottom)+84px)] shadow-[var(--shadow-pop)]"
+            className="absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[22px] bg-surface pb-[calc(env(safe-area-inset-bottom)+92px)] shadow-[var(--shadow-pop)]"
             aria-labelledby="mobile-nas"
           >
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
@@ -129,18 +114,20 @@ export function MobileBars({ canSignOut = false }: { canSignOut?: boolean }) {
                 </span>
               </Link>
             ))}
-            <div className="flex items-center gap-2 border-border border-t px-4 pt-4">
-              <ThemeChoice />
-              <LanguageChoice />
-            </div>
-            <LegalLine className="px-4 pt-3" />
+            <Link
+              href="/nas/add"
+              className="flex min-h-[52px] items-center gap-3 border-border border-t px-4 font-medium text-[var(--accent)] hover:no-underline"
+            >
+              <Plus className="icon size-4" aria-hidden="true" />
+              {tr(lang, { en: "Add a NAS", fr: "Ajouter un NAS" })}
+            </Link>
           </section>
         </div>
       ) : null}
 
       <nav
         aria-label={tr(lang, { en: "Navigation", fr: "Navigation" })}
-        className="fixed inset-x-0 bottom-0 z-40 flex border-border border-t-[0.5px] bg-[var(--blur)] px-2 pt-1 pb-[calc(env(safe-area-inset-bottom)+6px)] backdrop-blur-xl backdrop-saturate-150 md:hidden"
+        className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+8px)] z-40 flex rounded-full border-[0.5px] border-[var(--glass-edge)] bg-[var(--sidebar)] px-2 py-1 shadow-[var(--shadow-glass)] backdrop-blur-2xl backdrop-saturate-150 md:hidden"
       >
         <Link
           href="/"
@@ -148,7 +135,7 @@ export function MobileBars({ canSignOut = false }: { canSignOut?: boolean }) {
           aria-current={pathname === "/" ? "page" : undefined}
         >
           <LayoutGrid className="icon size-5" aria-hidden="true" />
-          {tr(lang, { en: "Fleet", fr: "Le parc" })}
+          {tr(lang, { en: "Fleet", fr: "Parc" })}
         </Link>
         <Link
           href="/issues"

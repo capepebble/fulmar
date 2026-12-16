@@ -168,6 +168,9 @@ export function Shortcuts() {
       if (event.key === "/") {
         event.preventDefault();
         setPaletteOpen(true);
+      } else if (event.key === ",") {
+        // Comme « ⌘, » sur un Mac, sans la touche que le navigateur garde pour lui.
+        router.push("/settings");
       } else if (event.key === "0") {
         router.push("/");
       } else if (/^[1-9]$/.test(event.key)) {

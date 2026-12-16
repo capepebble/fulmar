@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { rememberDeposit } from "@/lib/agents/deposit-memory";
 import {
   type AddReleveurResult,
   allowFrom,
@@ -10,7 +11,7 @@ import {
   validDeposit,
 } from "@/lib/agents/releveur";
 import { addReleveur, releveurState } from "@/lib/agents/setup";
-import { authStore } from "@/lib/auth";
+import { authStore, consoleDataDir } from "@/lib/auth";
 import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
 import { writerKeys } from "@/lib/auth/writer-keys";
@@ -70,7 +71,11 @@ export async function addReleveurAction(
       : { name, place, deposit, allow, keys },
   );
   // Le NAS entre au parc tout de suite (injoignable jusqu'à son premier relevé).
-  if (result.ok) revalidatePath("/", "layout");
+  if (result.ok) {
+    // L'adresse du hub, retenue : proposée au NAS suivant et à chaque remplacement de texte.
+    if (!relay) rememberDeposit(consoleDataDir(), result.id, deposit);
+    revalidatePath("/", "layout");
+  }
   return result;
 }
 

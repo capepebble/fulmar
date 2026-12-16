@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { GroupsEditor } from "@/components/fleet/groups-editor";
-import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
 import { listNasIds, nasName } from "@/lib/fleet";
@@ -44,14 +43,12 @@ async function Groups({ lang }: { lang: Locale }) {
   }));
   return (
     <>
-      <PageHeader
-        lang={lang}
-        title={tr(lang, { en: "Groups", fr: "Groupes" })}
-        sentence={tr(lang, {
-          en: "Sort your NAS by client, by category, or any way you like. A NAS is in one group at most.",
-          fr: "Rangez vos NAS par client, par catégorie ou comme vous l'entendez. Un NAS est dans un groupe au plus.",
+      <p className="group-note m-0">
+        {tr(lang, {
+          en: "Sort your NAS by client, by site, or any way you like: the sidebar and the overview follow. A NAS is in one group at most.",
+          fr: "Rangez vos NAS par client, par site ou comme vous l'entendez : la barre latérale et la vue d'ensemble suivent. Un NAS est dans un groupe au plus.",
         })}
-      />
+      </p>
       <GroupsEditor
         persistent={m.persistent}
         folders={m.folders().map(({ id, name, kind }) => ({ id, name, kind }))}

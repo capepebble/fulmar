@@ -64,6 +64,23 @@ export const WRITE_ACTS = [
 ] as const;
 export type WriteAct = (typeof WRITE_ACTS)[number];
 
+/** Les actions dans l'ordre où on les lit, avec leur nom entier et leur nom court. */
+export const WRITE_ACT_ORDER: readonly WriteAct[] = [
+  "dsm.update",
+  "packages.update",
+  "access.close",
+];
+export const WRITE_ACT_LABEL: Record<WriteAct, Texts> = {
+  "dsm.update": { en: "Update DSM", fr: "Mettre à jour DSM" },
+  "packages.update": { en: "Update packages", fr: "Mettre à jour les paquets" },
+  "access.close": { en: "Close SSH and Telnet", fr: "Fermer SSH et Telnet" },
+};
+export const WRITE_ACT_SHORT: Record<WriteAct, Texts> = {
+  "dsm.update": { en: "DSM", fr: "DSM" },
+  "packages.update": { en: "Packages", fr: "Paquets" },
+  "access.close": { en: "SSH and Telnet", fr: "SSH et Telnet" },
+};
+
 /** Les cases « Autoriser » d'un formulaire, chacune une fois, dans l'ordre du texte ; null si
  * une valeur est inconnue. */
 export function allowFrom(form: FormData): WriteAct[] | null {

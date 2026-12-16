@@ -21,6 +21,7 @@
   --text-2: #424245;
   --text-3: #6e6e73;
   --accent: #cc4700;
+  --on-accent: #ffffff;
   --accent-bg: #fff0e6;
   --ok: #34c759;
   --ok-text: #1d7a3a;
@@ -44,7 +45,11 @@
   --control: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 1px 1.5px rgb(0 0 0 / 0.08);
   --segmented: rgb(118 118 128 / 0.12);
   --blur: rgb(245 245 247 / 0.72);
-  --sidebar: rgb(234 234 238 / 0.72);
+  --sidebar: rgb(255 255 255 / 0.62);
+  --glass-edge: rgb(255 255 255 / 0.7);
+  --shadow-glass:
+    0 0 0 0.5px rgb(0 0 0 / 0.08), 0 10px 30px rgb(0 0 0 / 0.07),
+    0 1px 3px rgb(0 0 0 / 0.04);
   --spring: linear(
     0,
     0.0604,
@@ -87,6 +92,7 @@
   --text-2: #d1d1d6;
   --text-3: #98989d;
   --accent: #ff8a50;
+  --on-accent: #1c1c1e;
   --accent-bg: #3a1d0c;
   --ok: #30d158;
   --ok-text: #30d158;
@@ -109,7 +115,10 @@
   --control: 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 1px 1.5px rgb(0 0 0 / 0.4);
   --segmented: rgb(118 118 128 / 0.24);
   --blur: rgb(0 0 0 / 0.72);
-  --sidebar: rgb(28 28 30 / 0.72);
+  --sidebar: rgb(44 44 46 / 0.6);
+  --glass-edge: rgb(255 255 255 / 0.1);
+  --shadow-glass:
+    0 0 0 0.5px rgb(255 255 255 / 0.1), 0 10px 30px rgb(0 0 0 / 0.5);
   color-scheme: dark;
 }
 
@@ -221,7 +230,7 @@
   /* Une carte : blanc sur le fond gris groupé, sans trait ni ombre (comme les Réglages). */
   .card {
     background: var(--surface);
-    border-radius: 12px;
+    border-radius: 16px;
     box-shadow: var(--shadow);
   }
   .card-h {
@@ -229,7 +238,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 14px 18px 12px;
+    padding: 15px 18px 13px;
     border-bottom: 0.5px solid var(--border-2);
     flex-wrap: wrap;
   }
@@ -329,9 +338,9 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    height: 30px;
-    padding: 0 12px;
-    border-radius: 8px;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 999px;
     border: 0;
     background: var(--surface);
     box-shadow: var(--control);
@@ -359,10 +368,11 @@
   /* Le bouton de la seule action d'un écran (connexion, installation) : orange d'action. */
   .btn-primary {
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     box-shadow: none;
     justify-content: center;
     height: 40px;
+    padding: 0 20px;
     font-size: 15px;
     font-weight: 600;
   }
@@ -370,7 +380,7 @@
     background: color-mix(in srgb, var(--accent) 88%, #000);
   }
   .btn-primary:disabled {
-    color: #fff;
+    color: var(--on-accent);
     opacity: 0.6;
   }
   /* Le geste qui efface (retirer un NAS du parc) : rouge, seulement après une confirmation. */
@@ -390,9 +400,9 @@
   .field {
     width: 100%;
     height: 40px;
-    padding: 0 12px;
+    padding: 0 13px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 11px;
     background: var(--surface);
     box-shadow: var(--control);
     color: var(--text);
@@ -416,10 +426,10 @@
   .nav-i {
     display: flex;
     align-items: center;
-    gap: 9px;
-    height: 30px;
-    padding: 0 9px;
-    border-radius: 7px;
+    gap: 10px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
     color: var(--text);
     font-size: 13px;
     font-weight: 400;
@@ -545,8 +555,8 @@
     width: fit-content;
     max-width: 100%;
     gap: 2px;
-    padding: 2px;
-    border-radius: 9px;
+    padding: 3px;
+    border-radius: 999px;
     background: var(--segmented);
     overflow-x: auto;
   }
@@ -570,9 +580,9 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 0 12px;
-    height: 28px;
-    border-radius: 7px;
+    padding: 0 13px;
+    height: 30px;
+    border-radius: 999px;
     font-size: 13px;
     font-weight: 500;
     color: var(--text-2);
@@ -606,7 +616,7 @@
   /* Sélecteur de période, segmenté. */
   .seg {
     display: inline-flex;
-    border-radius: 8px;
+    border-radius: 999px;
     padding: 2px;
     background: var(--segmented);
     gap: 2px;
@@ -617,9 +627,9 @@
     font-size: 12px;
     font-weight: 500;
     color: var(--text-2);
-    height: 24px;
-    padding: 0 10px;
-    border-radius: 6px;
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 999px;
     transition:
       background-color 200ms var(--spring),
       box-shadow 200ms var(--spring);
@@ -680,7 +690,7 @@
   }
   .chip[aria-current="page"] {
     background: var(--accent);
-    color: #ffffff;
+    color: var(--on-accent);
     font-weight: 600;
   }
 
@@ -714,6 +724,198 @@
     border: 1px dashed var(--border-2);
   }
 
+  /* Réglages (refonte du 2026-12-16), comme ceux d'un Mac ou d'un iPhone : un titre de groupe
+     discret au-dessus de la carte, des lignes à pastille d'icône, une note sous la carte. */
+  .group-label {
+    margin: 0;
+    padding: 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.006em;
+    color: var(--text-2);
+  }
+  .group-note {
+    margin: 0;
+    padding: 0 6px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text-3);
+    max-width: 78ch;
+  }
+  .glyph {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    flex: none;
+    color: #fff;
+    background: var(--glyph, #8e8e93);
+  }
+  .glyph > .icon {
+    width: 16px;
+    height: 16px;
+    stroke-width: 2;
+  }
+  .g-accent {
+    --glyph: var(--brand);
+  }
+  .g-blue {
+    --glyph: #007aff;
+  }
+  .g-green {
+    --glyph: #34c759;
+  }
+  .g-indigo {
+    --glyph: #5856d6;
+  }
+  .g-purple {
+    --glyph: #af52de;
+  }
+  .g-red {
+    --glyph: #ff3b30;
+  }
+  .g-teal {
+    --glyph: #30b0c7;
+  }
+  .g-gray {
+    --glyph: #8e8e93;
+  }
+  /* Ligne de réglage : pastille, titre et précision, valeur ou geste à droite ; le filet part
+     du texte, pas de la pastille. */
+  .srow {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 52px;
+    padding: 10px 16px;
+    color: inherit;
+    transition: background-color 120ms ease;
+  }
+  .srow + .srow::before,
+  .srow-sep::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 56px;
+    right: 0;
+    border-top: 0.5px solid var(--border-2);
+  }
+  .srow.plain + .srow.plain::before,
+  .srow.plain.srow-sep::before {
+    left: 16px;
+  }
+  a.srow:hover {
+    background: var(--hover);
+    text-decoration: none;
+  }
+  a.srow:active {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+  }
+  a.srow:first-child {
+    border-radius: 16px 16px 0 0;
+  }
+  a.srow:last-child {
+    border-radius: 0 0 16px 16px;
+  }
+  a.srow:only-child {
+    border-radius: 16px;
+  }
+  .srow-t {
+    font-size: 14.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .srow-d {
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--text-3);
+  }
+  .srow-v {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    font-size: 13.5px;
+    color: var(--text-3);
+  }
+  /* « En savoir plus » : l'explication longue, repliée, pour qui la veut. */
+  .more > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    list-style: none;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .more > summary::-webkit-details-marker {
+    display: none;
+  }
+  .more > summary:hover {
+    text-decoration: underline;
+  }
+  .more[open] > summary {
+    margin-bottom: 6px;
+  }
+  /* Étape d'un parcours : un rond qui se coche. */
+  .step-n {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    flex: none;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: var(--segmented);
+    color: var(--text-2);
+  }
+  .step-n[data-state="done"] {
+    background: var(--ok);
+    color: #fff;
+  }
+  .step-n[data-state="next"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  /* Titre de section de la barre latérale, comme dans le Finder. */
+  .side-h {
+    padding: 4px 10px 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--text-3);
+  }
+  /* Bouton rond de la barre latérale (ajouter un NAS, se déconnecter). */
+  .round {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    flex: none;
+    color: var(--text-3);
+    transition:
+      background-color 120ms ease,
+      transform 100ms ease-out;
+  }
+  .round:hover {
+    background: var(--hover);
+    color: var(--text);
+    text-decoration: none;
+  }
+  .round:active {
+    transform: scale(0.9);
+  }
+
   /* Barre d'onglets du téléphone : l'onglet choisi prend l'orange, l'icône s'enfonce à l'appui. */
   .tabbar-i {
     flex: 1 1 0;
@@ -743,7 +945,7 @@
 
   @media (max-width: 767px) {
     .card {
-      border-radius: 12px;
+      border-radius: 14px;
     }
     .btn {
       height: 36px;
@@ -792,11 +994,11 @@
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --blur: var(--bg);
-    --sidebar: #eaeaee;
+    --sidebar: #ffffff;
   }
   .dark {
     --blur: var(--bg);
-    --sidebar: #1c1c1e;
+    --sidebar: #2c2c2e;
   }
   *,
   *::before,

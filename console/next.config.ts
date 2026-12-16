@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { MOVED } from "./src/components/shell/nav";
 import { LOCALE_HEADER, LOCALES } from "./src/i18n/locales";
 
 const nextConfig: NextConfig = {
@@ -35,6 +36,8 @@ const nextConfig: NextConfig = {
         destination: "/nas/:nasId/activity",
         permanent: true,
       },
+      // Refonte du 2026-12-16 : réglages de la console et réglages d'un NAS.
+      ...MOVED.map((moved) => ({ ...moved, permanent: false })),
     ];
   },
   turbopack: {

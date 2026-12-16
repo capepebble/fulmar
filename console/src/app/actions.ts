@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { type Texts, tr } from "@/i18n";
 import { isLocale } from "@/i18n/locales";
 import { loadAgents } from "@/lib/agents/config";
+import { forgetDeposit, rememberDeposit } from "@/lib/agents/deposit-memory";
 import type { LicenceState } from "@/lib/agents/licence";
 import type { OrderAct, Prepared, Submitted } from "@/lib/agents/orders";
 import type { PhonesView } from "@/lib/agents/phones";
@@ -33,7 +34,7 @@ import {
   startLicence,
   submitOrder,
 } from "@/lib/agents/setup";
-import { authStore } from "@/lib/auth";
+import { authStore, consoleDataDir } from "@/lib/auth";
 import { validPurpose } from "@/lib/auth/gesture";
 import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
@@ -178,6 +179,7 @@ export async function removeNas(
   const result = await removeFromFleet(member.id);
   if (!result.ok) return { ok: false, reason: result.error[lang] };
   memory().forget(member.id);
+  forgetDeposit(consoleDataDir(), member.id);
   forgetReads();
   revalidatePath("/", "layout");
   return { ok: true };
@@ -364,7 +366,10 @@ export async function replaceTextAction(
     member.id,
     relay ? { relay: true, allow, keys } : { deposit, allow, keys },
   );
-  if (result.ok) revalidatePath("/", "layout");
+  if (result.ok) {
+    if (!relay) rememberDeposit(consoleDataDir(), member.id, deposit);
+    revalidatePath("/", "layout");
+  }
   return result;
 }
 

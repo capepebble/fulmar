@@ -29,6 +29,7 @@ export function UpdatesBoard({
   fleet,
   unread,
   allow = {},
+  actionsLeft = null,
 }: {
   lang: Locale;
   fleet: UpdatableNas[];
@@ -36,6 +37,8 @@ export function UpdatesBoard({
   unread: { id: string; name: string }[];
   /** Les actions que le texte de chaque NAS relié permet sur ordre signé. */
   allow?: Record<string, WriteAct[]>;
+  /** Les étapes qui restent avant d'agir d'ici (Réglages › Actions) ; null : pas de hub. */
+  actionsLeft?: number | null;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const waiting = fleet.filter((n) => n.dsm || n.packages.length);
@@ -179,6 +182,32 @@ export function UpdatesBoard({
             "Paquets : Centre de paquets › Installés, puis Mettre à jour. Un paquet s'arrête le temps de sa mise à jour.",
           )}
         </p>
+        {actionsLeft === null ? null : (
+          <Link href="/settings/actions" className="row srow-sep">
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="font-medium">
+                {t(
+                  "From here, on an order you sign",
+                  "D'ici, sur un ordre que vous signez",
+                )}
+              </span>
+              <span className="meta">
+                {actionsLeft === 0
+                  ? t(
+                      "Ready: the Update button shows on each NAS you allowed",
+                      "Prêt : le bouton Mettre à jour s'affiche sur chaque NAS autorisé",
+                    )
+                  : t(
+                      `${actionsLeft} ${actionsLeft === 1 ? "step" : "steps"} left: plan, passkey, NAS allowed`,
+                      `Encore ${actionsLeft} étape${actionsLeft > 1 ? "s" : ""} : abonnement, clé d'accès, NAS autorisés`,
+                    )}
+              </span>
+            </span>
+            <span className="chev" aria-hidden="true">
+              ›
+            </span>
+          </Link>
+        )}
       </Card>
     </div>
   );

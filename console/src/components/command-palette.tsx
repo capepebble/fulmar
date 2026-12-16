@@ -6,12 +6,13 @@ import {
   CircleAlert,
   DatabaseBackup,
   FileText,
-  FolderTree,
   LayoutGrid,
   Monitor,
   Moon,
   PackageCheck,
+  Plus,
   RefreshCw,
+  Settings,
   Sun,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -23,7 +24,15 @@ import { issueLevelLabel } from "@/lib/fleet/present";
 import { NAS_STATE_LABEL } from "@/lib/fleet/state";
 import { cn } from "@/lib/format";
 import { useConsole, useFleet, useIssues } from "./console-provider";
-import { issueHref, NAS_SECTIONS, nasHref } from "./shell/nav";
+import {
+  issueHref,
+  NAS_SECTIONS,
+  nasHref,
+  nasSettingsHref,
+  SETTINGS_LABEL,
+  SETTINGS_PAGES,
+  settingsHref,
+} from "./shell/nav";
 import { Dot } from "./ui/dot";
 import { STATE_TONE } from "./ui/tone";
 
@@ -97,7 +106,7 @@ export function CommandPalette() {
             hint="0"
             onSelect={() => go("/")}
           >
-            {t("Fleet", "Le parc")}
+            {t("Overview", "Vue d'ensemble")}
           </Item>
           <Item
             icon={<CircleAlert className="icon text-fg-3" />}
@@ -124,11 +133,26 @@ export function CommandPalette() {
             {t("Reports", "Bilans")}
           </Item>
           <Item
-            icon={<FolderTree className="icon text-fg-3" />}
-            onSelect={() => go("/groups")}
+            icon={<Plus className="icon text-fg-3" />}
+            onSelect={() => go("/nas/add")}
           >
-            {t("Groups", "Groupes")}
+            {t("Add a NAS", "Ajouter un NAS")}
           </Item>
+        </Command.Group>
+
+        <Command.Group heading={SETTINGS_LABEL[lang]} className={GROUP}>
+          {SETTINGS_PAGES.map((page) => (
+            <Command.Item
+              key={page.slug}
+              value={`${SETTINGS_LABEL[lang]} ${page.label[lang]} ${page.hint[lang]}`}
+              onSelect={() => go(settingsHref(page.slug))}
+              className={ITEM}
+            >
+              <Settings className="icon text-fg-3" aria-hidden="true" />
+              <span className="flex-1">{page.label[lang]}</span>
+              <span className="meta">{page.hint[lang]}</span>
+            </Command.Item>
+          ))}
         </Command.Group>
 
         <Command.Group heading="NAS" className={GROUP}>
@@ -164,6 +188,17 @@ export function CommandPalette() {
                 <ArrowRight className="size-3.5 text-fg-3" aria-hidden="true" />
               </Command.Item>
             ))}
+            <Command.Item
+              value={`${current.name} ${SETTINGS_LABEL[lang]} ${t(
+                "link text actions phones remove",
+                "liaison texte actions téléphones retirer",
+              )}`}
+              onSelect={() => go(nasSettingsHref(current.id))}
+              className={ITEM}
+            >
+              <span className="flex-1">{SETTINGS_LABEL[lang]}</span>
+              <ArrowRight className="size-3.5 text-fg-3" aria-hidden="true" />
+            </Command.Item>
           </Command.Group>
         ) : null}
 

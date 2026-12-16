@@ -1,9 +1,11 @@
 "use client";
 
+import { Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
 import { removeNas } from "@/app/actions";
 import { useGesture } from "@/components/auth/gesture";
+import { Glyph } from "@/components/ui/settings";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 
@@ -37,23 +39,31 @@ export function RemoveNas({ nasId, name }: { nasId: string; name: string }) {
   }
 
   return (
-    <section
-      aria-labelledby={headingId}
-      className="card flex flex-col gap-3 px-[18px] py-4"
-    >
-      <div className="flex flex-col gap-1">
-        <h2 id={headingId} className="m-0 font-semibold text-[15px]">
+    <div className="srow flex-wrap">
+      <Glyph icon={Trash2} tone="red" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="srow-t" id={headingId}>
           {t("Remove from the fleet", "Retirer du parc")}
-        </h2>
-        <p className="meta m-0">
-          {t(
-            "This hub refuses the NAS's readings from now on and erases what it kept of it: the history of its vitals, its paired phones. Also delete the “Fulmar” task in DSM: otherwise it stays in place, silent, refused by the hub.",
-            "Ce hub refuse désormais les relevés du NAS et efface ce qu'il en gardait : l'historique de ses constantes, ses téléphones appairés. Supprimez aussi la tâche « Fulmar » dans DSM : sinon elle reste en place, muette, refusée par le hub.",
-          )}
-        </p>
-      </div>
+        </span>
+        <span className="srow-d">
+          {asking
+            ? t(
+                "This hub refuses the NAS's readings from now on and erases what it kept of it: the history of its vitals, its paired phones. Also delete the “Fulmar” task in DSM: otherwise it stays in place, silent, refused by the hub.",
+                "Ce hub refuse désormais les relevés du NAS et efface ce qu'il en gardait : l'historique de ses constantes, ses téléphones appairés. Supprimez aussi la tâche « Fulmar » dans DSM : sinon elle reste en place, muette, refusée par le hub.",
+              )
+            : t(
+                "It is no longer watched; its history is erased",
+                "Il n'est plus surveillé ; son historique est effacé",
+              )}
+        </span>
+        {error ? (
+          <span role="alert" className="text-[13px] text-crit-text">
+            {error}
+          </span>
+        ) : null}
+      </span>
       {asking ? (
-        <div className="flex flex-wrap items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             className="btn btn-danger"
@@ -72,19 +82,12 @@ export function RemoveNas({ nasId, name }: { nasId: string; name: string }) {
           >
             {t("Cancel", "Annuler")}
           </button>
-        </div>
+        </span>
       ) : (
-        <div>
-          <button type="button" className="btn" onClick={() => setAsking(true)}>
-            {t("Remove from the fleet…", "Retirer du parc…")}
-          </button>
-        </div>
+        <button type="button" className="btn" onClick={() => setAsking(true)}>
+          {t("Remove…", "Retirer…")}
+        </button>
       )}
-      {error ? (
-        <p role="alert" className="m-0 text-[14px] text-crit-text">
-          {error}
-        </p>
-      ) : null}
-    </section>
+    </div>
   );
 }

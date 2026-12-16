@@ -81,13 +81,13 @@ The whole text can be read: its values in clear (deposit address `H`, certificat
 
 Seeing is free, forever; acting comes with Perso or Pro. Without a plan, the console still tells you what is wrong and where to fix it in DSM.
 
-To add your plan to this hub: **Your access** page, **Actions** card, **I have a plan**, your Fulmar account's email, the code you receive, and a name for this hub (five hubs at most per account). The hub then asks Cape Pebble every day for the **token of the day**, which names the NAS admitted to actions (as many as your plan counts: 10 with Perso), and serves those NAS the **actions program**, signed by Cape Pebble: a NAS linked by a text that allows an action runs this program, and checks the token before reading any order. Only the account's email, the hub's name and the NAS's random numbers go to Cape Pebble; never a NAS name, an address or a reading. Without news from Cape Pebble for fourteen days, actions stop; reading and alerts never do. The actions program is not in the hub's public repository: it is in clear on your NAS (readable, and on request for an audit), and the [Verify a text](https://fulmar.watch/en/verify) page recognises its fingerprints.
+To add your plan to this hub: **Settings › Actions**, step 1, **I have a plan**, your Fulmar account's email, the code you receive, and a name for this hub (five hubs at most per account). The hub then asks Cape Pebble every day for the **token of the day**, which names the NAS admitted to actions (as many as your plan counts: 10 with Perso), and serves those NAS the **actions program**, signed by Cape Pebble: a NAS linked by a text that allows an action runs this program, and checks the token before reading any order. Only the account's email, the hub's name and the NAS's random numbers go to Cape Pebble; never a NAS name, an address or a reading. Without news from Cape Pebble for fourteen days, actions stop; reading and alerts never do. The actions program is not in the hub's public repository: it is in clear on your NAS (readable, and on request for an audit), and the [Verify a text](https://fulmar.watch/en/verify) page recognises its fingerprints.
 
 If its text allows it, a NAS accepts three actions, and only these: **update DSM** to the version Synology offers it, **update packages** to the exact version of the Package Center, **close SSH or Telnet** (never open them). The buttons are on the relevant checks in the console, and “Update everything” on the updates page.
 
 Each order is signed with Touch ID, Face ID or a security key, by a console passkey (ES256 or Ed25519: a Mac, an iPhone, a security key; not a Windows Hello key). The hub checks it again, then the NAS checks it itself before acting: signature from a key in its text, action allowed by its text, order addressed to it, valid for ten minutes and only once. Each order leaves a line in **DSM's Log Center**, out of the hub's reach. A DSM warning (a backup running, for example) has the order refused until you sign again accepting it.
 
-To allow an action on a NAS already linked, or to change keys: **Replace the text** on its page, then paste the new text in place of the old one in the same task. A passkey removed from the console is refused at once by the hub; for the NAS to refuse it too against a compromised hub, paste their text again.
+To allow an action on a NAS already linked, or to change keys: the NAS's **Settings**, **Actions on this NAS**, **Change**, then paste the new text in place of the old one in the same task. A passkey removed from the console is refused at once by the hub; for the NAS to refuse it too against a compromised hub, paste their text again.
 
 The NAS's accounts, connections and logs are read for the attack checks (failed sign-ins, mass deletions): the hub keeps them in memory, never on its disk.
 
@@ -95,16 +95,16 @@ The NAS's accounts, connections and logs are read for the attack checks (failed 
 
 - **With the password** chosen at first start (twelve characters at least).
 - **With a passkey**: as soon as a passkey exists under the name you open the console by ("The console's lock", below), the sign-in page offers "Sign in with Touch ID or a passkey". A passkey cannot be guessed: it has no attempt counter, and you get in even when "Too many attempts" blocks the password.
-- **Require a passkey**: page **Your access**, card **Signing in**. The password alone no longer opens the console: from outside there is nothing left to guess, and nobody can lock you out by hammering it. Turn it on as soon as the console can be reached from outside your network. While it is required, the password confirms no action either, and the last passkey cannot be removed: keep a second passkey on another device. The setting is turned on and off with the passkey itself; if every passkey is lost, see "Console password forgotten" ("Day to day"): it takes access to the machine.
+- **Require a passkey**: **Settings › Sign-in & security**, row **Require a passkey to sign in**. The password alone no longer opens the console: from outside there is nothing left to guess, and nobody can lock you out by hammering it. Turn it on as soon as the console can be reached from outside your network. While it is required, the password confirms no action either, and the last passkey cannot be removed: keep a second passkey on another device. The setting is turned on and off with the passkey itself; if every passkey is lost, see "Console password forgotten" ("Day to day"): it takes access to the machine.
 
 ## The console's lock
 
 Reading never asks for anything. Actions that change what is watched, or who can read, ask you to confirm it's you: preparing the text that links a NAS, removing a NAS, pairing or forgetting a phone, adding or removing a passkey, turning the lock off. It protects a tab left open and a stolen sign-in cookie; not a hub already broken into.
 
-- **Touch ID, Face ID, Windows Hello or a security key**, through a passkey: **Your access** page, **Add a passkey**, one per device. The private key never leaves the device; the console keeps only the public key.
+- **Touch ID, Face ID, Windows Hello or a security key**, through a passkey: **Settings › Sign-in & security**, **Add a passkey**, one per device. The private key never leaves the device; the console keeps only the public key.
 - **Or the console's password**, always accepted: losing the device does not lock you out. It shares the sign-in counters ("Too many attempts").
 - **A passkey needs a name and a valid certificate.** Browsers tie it to a name, never to an IP address, and Chrome refuses it on a page whose certificate warning was accepted. Opened by its IP address with its own certificate, the console only knows the password; with DSM's reverse proxy (HTTPS section), the passkey comes. A passkey works for the name it was created under.
-- **Turning the lock off**: **Your access** page, with a gesture; turning it back on asks for nothing. With the lock off, adding a passkey still asks for a gesture: an intruder cannot keep one for later. A forgotten password ("Day to day") also erases the passkeys and turns the lock back on.
+- **Turning the lock off**: **Settings › Sign-in & security**, with a gesture; turning it back on asks for nothing. With the lock off, adding a passkey still asks for a gesture: an intruder cannot keep one for later. A forgotten password ("Day to day") also erases the passkeys and turns the lock back on.
 
 ## Your AI and your tools
 
@@ -136,7 +136,7 @@ The console and the deposit address are served over HTTPS only.
 - **Updating Fulmar**, in two steps, without touching the NAS. With Perso or Pro, the **Updates** page says when a new version is published (the relay gives it with the token of the day); without a subscription, the hub never contacts Cape Pebble: the same page shows its version and links to what's new.
   1. **The hub**: in the project's folder, `docker compose pull` then `docker compose up -d`. Volumes, linked NAS, settings and certificates are kept.
   2. **The NAS**: console, **Updates** page, card "Fulmar on your NAS", **Update** (plus Touch ID for the NAS whose text has passkeys). Each NAS takes the new version at its next reading, within a minute, without pasting anything in DSM: it accepts only a version signed by Cape Pebble and approved by you, never an older one. A NAS that refuses says so on that card, with the reason, and keeps running as before.
-- **"Text to replace"** on a NAS's **Access** tab: its task comes from an earlier version of Fulmar (before 0.4.0). Once only, **Replace the text**, then paste the new one in place of the old one in the same task; after that, updates go through the **Updates** page.
+- **"To replace"** in a NAS's **Settings** (the program row): its task comes from an earlier version of Fulmar (before 0.4.0). Once only, **Replace the text**, then paste the new one in place of the old one in the same task; after that, updates go through the **Updates** page.
 - **Signing out** signs out every device.
 - **"Too many attempts"**: five failures per device, or twenty across all devices, within a quarter of an hour. On a NAS, Docker shows every device under a single address, that of the project's gateway (its `docker-proxy` relay receives each connection): five failures, wherever they come from, block everyone there. If another device of the network blocks you this way, restarting the console clears the counters; its log notes the address of each failure.
 - **Stop**: `docker compose down` keeps the volumes. `docker compose down -v` erases everything, the deposit certificate included: you would then have to paste a new text on each NAS.
@@ -168,7 +168,7 @@ From the NAS's DSM, without the console:
 - **Pause it**: disable the task. It stops within a few minutes and keeps its secret; enabled and run again, it resumes.
 - **Remove it**: delete the task. It stops within a few minutes and erases its secret; nothing else was installed on the NAS.
 
-From the console: **Remove from the fleet**, at the bottom of the NAS's **Access** tab. The hub refuses its readings from then on and erases what it kept of it (history, paired phones). Also delete the task in DSM: otherwise it stays in place, silent, refused by the hub.
+From the console: **Remove from the fleet**, in the NAS's **Settings**. The hub refuses its readings from then on and erases what it kept of it (history, paired phones). Also delete the task in DSM: otherwise it stays in place, silent, refused by the hub.
 
 To remove the hub itself: stop then delete the `nas-agent` project (Container Manager, or `docker compose -f deploy/compose.yaml down -v`), then the "Fulmar" task of each NAS.
 

@@ -3,6 +3,8 @@
 import type { Locale } from "@/i18n";
 import {
   NO_WRITER_KEY,
+  WRITE_ACT_LABEL,
+  WRITE_ACT_ORDER,
   WRITE_ACTS,
   type WriteAct,
 } from "@/lib/agents/releveur";
@@ -12,17 +14,8 @@ import { cn } from "@/lib/format";
 // section 9) : toutes éteintes par défaut ; éteintes, le NAS reste en lecture seule. Chaque ordre
 // se signe ensuite d'un Touch ID ou d'un Face ID, et le NAS le vérifie lui-même.
 
-const LABELS: Record<WriteAct, { en: string; fr: string }> = {
-  "dsm.update": { en: "Update DSM", fr: "Mettre à jour DSM" },
-  "packages.update": { en: "Update packages", fr: "Mettre à jour les paquets" },
-  "access.close": { en: "Close SSH and Telnet", fr: "Fermer SSH et Telnet" },
-};
-
-const ORDER: readonly WriteAct[] = [
-  "dsm.update",
-  "packages.update",
-  "access.close",
-];
+const LABELS = WRITE_ACT_LABEL;
+const ORDER = WRITE_ACT_ORDER;
 
 export function AllowSwitches({
   value,
@@ -88,8 +81,8 @@ export function AllowSwitches({
             "Actions come with Perso or Pro; reading stays free. Add your plan to this hub in ",
             "Les actions viennent avec Perso ou Pro ; la lecture reste gratuite. Ajoutez votre abonnement à ce hub dans ",
           )}
-          <a href="/account#actions-licence">
-            {t("Your access", "Votre accès")}
+          <a href="/settings/actions">
+            {t("Settings › Actions", "Réglages › Actions")}
           </a>
           .
         </p>

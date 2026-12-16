@@ -8,8 +8,11 @@ import {
 import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
-import { isHub } from "@/lib/agents/config";
+import { actionsReadiness } from "@/lib/agents/actions-ready";
+import { fleetMembers, isHub } from "@/lib/agents/config";
 import { fleetAllow, licenceStatus, programUpdates } from "@/lib/agents/setup";
+import { authStore, passwordMode } from "@/lib/auth";
+import { writerKeys } from "@/lib/auth/writer-keys";
 import { getFleet } from "@/lib/fleet";
 
 export async function generateMetadata({
@@ -83,6 +86,7 @@ async function Updates({ lang }: { lang: Locale }) {
   const program = isHub() ? await programUpdates() : null;
   // La version de ce hub, et la dernière publiée quand le relais l'a dite (Perso, Pro).
   const licence = isHub() ? await licenceStatus() : null;
+  const allow = isHub() ? await fleetAllow() : {};
   const names = Object.fromEntries(fleet.map((n) => [n.id, n.name]));
   // Une version de Fulmar à prendre compte comme une mise à jour : l'en-tête ne dit pas « à jour ».
   const fulmarLate = (program ?? []).filter(
@@ -151,7 +155,19 @@ async function Updates({ lang }: { lang: Locale }) {
         lang={lang}
         fleet={updatable}
         unread={unread.map((n) => ({ id: n.id, name: n.name }))}
-        allow={isHub() ? await fleetAllow() : {}}
+        allow={allow}
+        actionsLeft={
+          isHub()
+            ? actionsReadiness({
+                licence,
+                writers: passwordMode()
+                  ? writerKeys(authStore().passkeys()).length
+                  : 0,
+                nas: fleetMembers().map((m) => ({ id: m.id, name: m.name })),
+                allow,
+              }).left
+            : null
+        }
       />
       {program ? (
         <ProgramCard

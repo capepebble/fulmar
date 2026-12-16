@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { TextWatch } from "@/components/nas/text-watch";
-import { NAS_SECTIONS, nasHref } from "@/components/shell/nav";
+import {
+  NAS_SECTIONS,
+  nasHref,
+  nasSettingsHref,
+  SETTINGS_LABEL,
+} from "@/components/shell/nav";
 import { PageHeader } from "@/components/shell/page-header";
 import { NasHeaderSkeleton } from "@/components/skeleton";
 import { StateBadge, ToneBadge } from "@/components/ui/badge";
@@ -54,11 +59,10 @@ function tabsFor(nas: Nas, lang: Locale): TabItem[] {
       ? NAS_SECTIONS.filter((s) => ["", "storage", "system"].includes(s.slug))
       : NAS_SECTIONS
   ).filter((s) => s.slug !== "backups" || hasHyperBackup(nas));
-  return sections.map((s) => ({
+  const read: TabItem[] = sections.map((s) => ({
     href: nasHref(nas.id, s.slug),
     label: s.label[lang],
     exact: s.slug === "",
-    action: s.slug === "phones",
     ...(s.slug === "checks" && failed + warning
       ? {
           count: failed + warning,
@@ -69,6 +73,17 @@ function tabsFor(nas: Nas, lang: Locale): TabItem[] {
       ? { count: failedTasks, tone: "crit" as const }
       : {}),
   }));
+  // Ce qui règle le NAS (liaison, actions, téléphones, retrait) : un seul onglet, à part.
+  return nas.agent.kind === "none"
+    ? read
+    : [
+        ...read,
+        {
+          href: nasSettingsHref(nas.id),
+          label: SETTINGS_LABEL[lang],
+          action: true,
+        },
+      ];
 }
 
 /** Ce qu'il faut faire, en haut de la page du NAS, là où l'on regarde : une tâche d'une version
@@ -157,7 +172,7 @@ async function TaskNotice({
         <p className="m-0 text-[13.5px] text-fg-2">{text}</p>
       </div>
       <Link
-        href={`/nas/${nasId}/access#remplacer`}
+        href={`${nasSettingsHref(nasId)}#remplacer`}
         className="btn btn-primary shrink-0"
       >
         {button}

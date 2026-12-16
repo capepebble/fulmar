@@ -17,6 +17,7 @@ import {
 } from "@/lib/agents/releveur";
 import { NoDepositHelp } from "../nas/releveur-help";
 import { Field } from "../ui/field";
+import { Group, More } from "../ui/settings";
 import { AllowSwitches } from "./allow-switches";
 
 // Ajouter un NAS par le releveur (bloc 1 du 2026-12-08) : un nom, puis le texte à coller dans une
@@ -99,17 +100,32 @@ export function ReleveurAdd({
         </p>
       </div>
 
-      <ol className="m-0 flex list-none gap-2 p-0 text-[12.5px] text-fg-3">
+      <ol className="m-0 flex list-none flex-wrap items-center gap-x-5 gap-y-2 p-0">
         {(lang === "en"
-          ? ["Name", "Paste in DSM", "First reading"]
-          : ["Nom", "Coller dans DSM", "Premier relevé"]
+          ? ["Name it", "Paste in DSM", "First reading"]
+          : ["Le nommer", "Coller dans DSM", "Premier relevé"]
         ).map((label, i) => (
           <li
             key={label}
             aria-current={step === i + 1 ? "step" : undefined}
-            className={step === i + 1 ? "font-semibold text-fg" : undefined}
+            className="flex items-center gap-2 text-[13.5px]"
           >
-            {i + 1}. {label}
+            <span
+              className="step-n"
+              data-state={
+                step > i + 1 ? "done" : step === i + 1 ? "next" : undefined
+              }
+              aria-hidden="true"
+            >
+              {step > i + 1 ? (
+                <Check className="icon size-3.5 stroke-[2.5]" />
+              ) : (
+                i + 1
+              )}
+            </span>
+            <span className={step === i + 1 ? "font-semibold" : "text-fg-3"}>
+              {label}
+            </span>
           </li>
         ))}
       </ol>
@@ -125,67 +141,107 @@ export function ReleveurAdd({
         />
       ) : (
         <form
-          className="flex flex-col gap-4"
+          className="flex flex-col gap-6"
           onSubmit={(e) => {
             e.preventDefault();
             prepare();
           }}
         >
-          <Field
-            label={t("Name", "Nom")}
-            value={fields.name}
-            onChange={(e) => setFields({ ...fields, name: e.target.value })}
-            placeholder={t("Office", "Bureau")}
-            maxLength={64}
-            autoFocus
-            required
-            hint={t(
-              "As the console will show it.",
-              "Tel que la console le montrera.",
-            )}
-          />
-          <Field
-            label={t("Place (optional)", "Lieu (facultatif)")}
-            value={fields.place}
-            onChange={(e) => setFields({ ...fields, place: e.target.value })}
-            placeholder={t("Server room", "Salle serveur")}
-            maxLength={64}
-          />
-          <Reach relay={relay} onChange={setRelay} licensed={licensed} t={t} />
-          {relay ? null : (
-            <Field
-              label={t(
-                "Deposit address, as the NAS reaches it",
-                "Adresse de dépôt, vue du NAS",
-              )}
-              value={fields.deposit}
-              onChange={(e) =>
-                setFields({ ...fields, deposit: e.target.value })
-              }
-              placeholder="nas.local:3420"
-              autoCapitalize="none"
-              spellCheck={false}
-              required
-              hint={
-                initialDeposit
-                  ? t(
-                      "This hub's address and its deposit port, as the NAS reaches them. Already filled in from the address of this page: change it if the NAS reaches the hub by another name or address.",
-                      "L'adresse de ce hub et son port de dépôt, tels que le NAS les joint. Déjà remplie d'après l'adresse de cette page : changez-la si le NAS joint le hub par un autre nom ou une autre adresse.",
-                    )
-                  : t(
-                      "This hub's address on your network and its deposit port (3420 unless you changed it), as the NAS reaches them, for example 192.168.1.10:3420. Through Tailscale: its 100.x address, not its .ts.net name, which DSM does not resolve.",
-                      "L'adresse de ce hub sur votre réseau et son port de dépôt (3420 sauf changement), tels que le NAS les joint, par exemple 192.168.1.10:3420. Par Tailscale : son adresse en 100.x, pas son nom en .ts.net, que DSM ne résout pas.",
-                    )
-              }
+          <Group label={t("This NAS", "Ce NAS")}>
+            <div className="flex flex-col gap-4 px-4 py-4">
+              <Field
+                label={t("Name", "Nom")}
+                value={fields.name}
+                onChange={(e) => setFields({ ...fields, name: e.target.value })}
+                placeholder={t("Office", "Bureau")}
+                maxLength={64}
+                autoFocus
+                required
+                hint={t(
+                  "As the console will show it.",
+                  "Tel que la console le montrera.",
+                )}
+              />
+              <Field
+                label={t("Place (optional)", "Lieu (facultatif)")}
+                value={fields.place}
+                onChange={(e) =>
+                  setFields({ ...fields, place: e.target.value })
+                }
+                placeholder={t("Server room", "Salle serveur")}
+                maxLength={64}
+              />
+            </div>
+          </Group>
+
+          <Group
+            label={t("How it reaches this hub", "Comment il joint ce hub")}
+          >
+            <Reach
+              relay={relay}
+              onChange={setRelay}
+              licensed={licensed}
+              t={t}
             />
+            {relay ? null : (
+              <div className="srow plain srow-sep flex-col items-stretch py-4">
+                <Field
+                  label={t(
+                    "This hub's address, as the NAS reaches it",
+                    "L'adresse de ce hub, vue du NAS",
+                  )}
+                  value={fields.deposit}
+                  onChange={(e) =>
+                    setFields({ ...fields, deposit: e.target.value })
+                  }
+                  placeholder="192.168.1.10:3420"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  hint={
+                    initialDeposit
+                      ? t(
+                          "Already filled in, and remembered for your next NAS. Change it only if this NAS reaches the hub by another address.",
+                          "Déjà remplie, et retenue pour vos prochains NAS. Ne la changez que si ce NAS joint le hub par une autre adresse.",
+                        )
+                      : t(
+                          "Its address on your network and its deposit port (3420 unless you changed it), for example 192.168.1.10:3420. Through Tailscale: its 100.x address, not its .ts.net name, which DSM does not resolve. Typed once: it is remembered.",
+                          "Son adresse sur votre réseau et son port de dépôt (3420 sauf changement), par exemple 192.168.1.10:3420. Par Tailscale : son adresse en 100.x, pas son nom en .ts.net, que DSM ne résout pas. Tapée une fois : elle est retenue.",
+                        )
+                  }
+                />
+              </div>
+            )}
+          </Group>
+
+          {licensed ? (
+            <Group
+              label={t(
+                "Act on this NAS (optional)",
+                "Agir sur ce NAS (facultatif)",
+              )}
+            >
+              <div className="px-4 py-4">
+                <AllowSwitches
+                  value={allow}
+                  onChange={setAllow}
+                  writers={writers}
+                  lang={lang}
+                  licensed={licensed}
+                />
+              </div>
+            </Group>
+          ) : (
+            <p className="group-note m-0">
+              {t(
+                "This NAS will be read only: Fulmar watches it and changes nothing. Acting from here (updating DSM, closing SSH) comes with Perso or Pro, and can be allowed later. ",
+                "Ce NAS sera en lecture seule : Fulmar le surveille et n'y change rien. Agir d'ici (mettre à jour DSM, fermer SSH) vient avec Perso ou Pro, et peut s'autoriser plus tard. ",
+              )}
+              <Link href="/settings/actions">
+                {t("See the three steps", "Voir les trois étapes")}
+              </Link>
+            </p>
           )}
-          <AllowSwitches
-            value={allow}
-            onChange={setAllow}
-            writers={writers}
-            lang={lang}
-            licensed={licensed}
-          />
           {error ? (
             <p role="alert" className="m-0 text-[14px] text-crit-text">
               {error[lang]}
@@ -193,7 +249,7 @@ export function ReleveurAdd({
           ) : null}
           <button
             type="submit"
-            className="btn btn-primary"
+            className="btn btn-primary self-start"
             disabled={busy || (allow.length > 0 && !writers)}
           >
             {busy
@@ -238,25 +294,23 @@ function Reach({
             "Pour un NAS ailleurs (un client, une autre maison) : rien à ouvrir, aucun VPN. Ses relevés passent par notre relais, chiffrés pour ce seul hub : nous ne pouvons pas les lire.",
           )
         : t(
-            "For a NAS elsewhere, without opening anything: comes with Perso or Pro. Add your subscription to this hub in Your access.",
-            "Pour un NAS ailleurs, sans rien ouvrir : vient avec Perso ou Pro. Ajoutez votre abonnement à ce hub dans Votre accès.",
+            "For a NAS elsewhere, without opening anything: comes with Perso or Pro (Settings › Actions).",
+            "Pour un NAS ailleurs, sans rien ouvrir : vient avec Perso ou Pro (Réglages › Actions).",
           ),
       disabled: !licensed,
     },
   ];
   return (
-    <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-      <legend className="mb-1.5 p-0 font-medium text-[13px] text-fg-2">
+    <fieldset className="m-0 flex flex-col border-0 p-0">
+      <legend className="sr-only">
         {t("How this NAS reaches the hub", "Comment ce NAS joint le hub")}
       </legend>
-      <div className="flex flex-col overflow-hidden rounded-[12px] border border-[var(--border)]">
+      <div className="flex flex-col">
         {options.map((o) => (
           <label
             key={String(o.value)}
-            className={`flex gap-3 border-[var(--border)] border-b px-3.5 py-3 last:border-b-0 ${
-              o.disabled
-                ? "opacity-55"
-                : "cursor-pointer hover:bg-[var(--hover)]"
+            className={`srow plain items-start ${
+              o.disabled ? "opacity-55" : "cursor-pointer"
             }`}
           >
             <input
@@ -268,8 +322,8 @@ function Reach({
               onChange={() => onChange(o.value)}
             />
             <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="font-medium text-[14px]">{o.title}</span>
-              <span className="meta">{o.text}</span>
+              <span className="srow-t">{o.title}</span>
+              <span className="srow-d">{o.text}</span>
             </span>
           </label>
         ))}
@@ -343,40 +397,61 @@ function Paste({
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-2" aria-labelledby="texte">
-        <div className="flex items-end justify-between gap-3">
-          <h2 id="texte" className="m-0 font-semibold text-[17px]">
-            {t(`The text for ${name}`, `Le texte de ${name}`)}
-          </h2>
-          <button type="button" className="btn" onClick={copy}>
+      <section className="card flex flex-col gap-3 p-5" aria-labelledby="texte">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h2 id="texte" className="m-0 font-semibold text-[17px]">
+              {t(`Copy the text for ${name}`, `Copiez le texte de ${name}`)}
+            </h2>
+            <p className="meta m-0">
+              {t(
+                `${characters} characters out of the ${limit} DSM accepts`,
+                `${characters} caractères sur les ${limit} que DSM accepte`,
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={copy}
+            aria-live="polite"
+          >
             {copied ? (
               <Check className="size-4" aria-hidden="true" />
             ) : (
               <Copy className="size-4" aria-hidden="true" />
             )}
-            {copied ? t("Copied", "Copié") : t("Copy", "Copier")}
+            {copied
+              ? t("Copied", "Copié")
+              : t("Copy the text", "Copier le texte")}
           </button>
         </div>
-        <pre
-          ref={textRef}
-          // Le texte défile dans sa section (nommée par son titre) : le clavier doit pouvoir y entrer.
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: zone défilante que le clavier doit pouvoir parcourir
-          tabIndex={0}
-          className="card m-0 max-h-[168px] overflow-auto whitespace-pre px-[14px] py-3 font-mono text-[11.5px] leading-[1.5] text-fg-2"
-        >
-          {added.text}
-        </pre>
         <p className="meta m-0">
           {t(
-            `${characters} characters out of the ${limit} DSM accepts. Valid until ${until}: it holds a one-time joining token for this NAS only. Do not share it.`,
-            `${characters} caractères sur les ${limit} que DSM accepte. Valable jusqu'au ${until} : il porte un jeton d'ajout à usage unique, pour ce seul NAS. Ne le partagez pas.`,
+            `Valid until ${until}: it holds a one-time joining token for this NAS only. Do not share it.`,
+            `Valable jusqu'au ${until} : il porte un jeton d'ajout à usage unique, pour ce seul NAS. Ne le partagez pas.`,
           )}
         </p>
+        <details className="more">
+          <summary>{t("See the text", "Voir le texte")}</summary>
+          <pre
+            ref={textRef}
+            // Le texte défile dans sa section (nommée par son titre) : le clavier doit pouvoir y entrer.
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: zone défilante que le clavier doit pouvoir parcourir
+            tabIndex={0}
+            className="m-0 max-h-[220px] overflow-auto whitespace-pre rounded-[10px] bg-surface-2 px-[14px] py-3 font-mono text-[11.5px] text-fg-2 leading-[1.5]"
+          >
+            {added.text}
+          </pre>
+        </details>
       </section>
 
       {tailnet ? <TailscaleFirst t={t} /> : null}
 
-      <section className="flex flex-col gap-2" aria-labelledby="dans-dsm">
+      <section
+        className="card flex flex-col gap-3 p-5"
+        aria-labelledby="dans-dsm"
+      >
         <h2 id="dans-dsm" className="m-0 font-semibold text-[17px]">
           {tailnet
             ? t("Then, the Fulmar task", "Puis, la tâche Fulmar")
@@ -395,32 +470,39 @@ function Paste({
             </li>
           ))}
         </ol>
-        <p className="meta m-0">
-          {t(
-            "Why root: only root can read the whole state of the NAS (disks, backups, accounts). The task only reads, unless you allow one of the three signed actions above. To remove Fulmar, delete the task: everything stops within three minutes.",
-            "Pourquoi root : seul root peut lire tout l'état du NAS (disques, sauvegardes, comptes). La tâche ne fait que lire, sauf si vous permettez une des trois actions signées plus haut. Pour retirer Fulmar, supprimez la tâche : tout s'arrête en trois minutes au plus.",
-          )}
-        </p>
+        <More label={t("Why root?", "Pourquoi root ?")}>
+          <span>
+            {t(
+              "Why root: only root can read the whole state of the NAS (disks, backups, accounts). The task only reads, unless you allow one of the three signed actions above. To remove Fulmar, delete the task: everything stops within three minutes.",
+              "Pourquoi root : seul root peut lire tout l'état du NAS (disques, sauvegardes, comptes). La tâche ne fait que lire, sauf si vous permettez une des trois actions signées plus haut. Pour retirer Fulmar, supprimez la tâche : tout s'arrête en trois minutes au plus.",
+            )}
+          </span>
+        </More>
       </section>
 
-      <section className="flex flex-col gap-1.5" aria-labelledby="empreinte">
-        <h2 id="empreinte" className="m-0 font-semibold text-[15px]">
-          {t("Program fingerprint", "Empreinte du programme")}
-        </h2>
-        <code className="block font-mono text-[12.5px] leading-[1.6] text-fg-2">
-          {fingerprintLines(added.fingerprint).map((line) => (
-            <span key={line} className="block">
-              {line}
-            </span>
-          ))}
-        </code>
-        <p className="meta m-0">
+      <details className="more px-1.5">
+        <summary id="empreinte">
           {t(
-            "The same on every NAS of this version. Before pasting, check the text on fulmar.watch/en/verify, outside this hub: same fingerprint, same published program; the allowed actions and the keys are shown in clear.",
-            "La même sur tous les NAS de cette version. Avant de coller, vérifiez le texte sur fulmar.watch/fr/verifier, hors de ce hub : même empreinte, même programme publié ; les actions permises et les clés s'y lisent en clair.",
+            "Check the text before pasting (optional)",
+            "Vérifier le texte avant de le coller (facultatif)",
           )}
-        </p>
-      </section>
+        </summary>
+        <div className="flex flex-col gap-1.5 pt-1">
+          <code className="block font-mono text-[12.5px] text-fg-2 leading-[1.6]">
+            {fingerprintLines(added.fingerprint).map((line) => (
+              <span key={line} className="block">
+                {line}
+              </span>
+            ))}
+          </code>
+          <p className="meta m-0">
+            {t(
+              "The same on every NAS of this version. Before pasting, check the text on fulmar.watch/en/verify, outside this hub: same fingerprint, same published program; the allowed actions and the keys are shown in clear.",
+              "La même sur tous les NAS de cette version. Avant de coller, vérifiez le texte sur fulmar.watch/fr/verifier, hors de ce hub : même empreinte, même programme publié ; les actions permises et les clés s'y lisent en clair.",
+            )}
+          </p>
+        </div>
+      </details>
 
       <Waiting
         current={deposit.current}

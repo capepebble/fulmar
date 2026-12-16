@@ -60,10 +60,10 @@ export function OrderButton({
             "Le texte de ce NAS ne permet pas cette action. ",
           )}
           <Link
-            href={`/nas/${nas[0]}/access#remplacer`}
+            href={`/nas/${nas[0]}/settings#remplacer`}
             className="text-[var(--accent)]"
           >
-            {t("Replace the text", "Remplacer le texte")}
+            {t("Allow it", "L'autoriser")}
           </Link>
         </span>
       </span>

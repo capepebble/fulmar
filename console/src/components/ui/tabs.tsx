@@ -1,9 +1,9 @@
 "use client";
 
-import { Zap } from "lucide-react";
+import { Settings } from "lucide-react";
 import Link from "next/link";
 import { type RefObject, useEffect, useRef } from "react";
-import { useLocale, usePathname } from "@/i18n/client";
+import { usePathname } from "@/i18n/client";
 import type { Tone } from "./tone";
 
 export interface TabItem {
@@ -13,7 +13,7 @@ export interface TabItem {
   tone?: Tone;
   /** Actif seulement à cette adresse exacte (la synthèse). */
   exact?: boolean;
-  /** Onglet d'action (il agit sur l'agent), rangé à part des onglets de lecture. */
+  /** L'onglet des réglages, rangé à part des onglets de lecture, à droite. */
   action?: boolean;
 }
 
@@ -53,15 +53,22 @@ function useEdgeFade(ref: RefObject<HTMLDivElement | null>, current: string) {
   }, [ref, current]);
 }
 
-/** Onglets en contrôle segmenté ; la lecture d'un côté, les actions à part, étiquetées.
- * Sur téléphone, des pastilles qui défilent à l'horizontale. */
+/** Onglets en contrôle segmenté : ce qu'on lit d'un côté, les réglages à part, à droite. Sur
+ * téléphone, des pastilles qui défilent à l'horizontale. */
 export function Tabs({ items, label }: { items: TabItem[]; label: string }) {
-  const lang = useLocale();
   const pathname = usePathname();
   const read = items.filter((i) => !i.action);
   const act = items.filter((i) => i.action);
   const strip = useRef<HTMLDivElement>(null);
   useEdgeFade(strip, pathname);
+  // Sur téléphone, la pastille courante est amenée à vue (les réglages sont au bout du rang).
+  const chips = useRef<HTMLElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refait à chaque adresse.
+  useEffect(() => {
+    chips.current
+      ?.querySelector<HTMLElement>('[aria-current="page"]')
+      ?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [pathname]);
   return (
     <>
       <nav
@@ -88,31 +95,24 @@ export function Tabs({ items, label }: { items: TabItem[]; label: string }) {
           ))}
         </div>
         {act.length ? (
-          <div className="flex items-center gap-2">
-            <span className="meta font-medium">
-              {lang === "en" ? "Actions" : "Actions"}
-            </span>
-            <div className="tabs">
-              {act.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className="tab"
-                  aria-current={isActive(pathname, item) ? "page" : undefined}
-                >
-                  <Zap
-                    className="size-3.5 text-[var(--accent)]"
-                    aria-hidden="true"
-                  />
-                  {item.label}
-                </Link>
-              ))}
-            </div>
+          <div className="tabs ml-auto flex-none">
+            {act.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="tab"
+                aria-current={isActive(pathname, item) ? "page" : undefined}
+              >
+                <Settings className="size-3.5" aria-hidden="true" />
+                {item.label}
+              </Link>
+            ))}
           </div>
         ) : null}
       </nav>
       <nav
-        className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:hidden"
+        ref={chips}
+        className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:hidden"
         aria-label={label}
       >
         {items.map((item) => (
@@ -123,7 +123,7 @@ export function Tabs({ items, label }: { items: TabItem[]; label: string }) {
             aria-current={isActive(pathname, item) ? "page" : undefined}
           >
             {item.action ? (
-              <Zap className="size-3.5" aria-hidden="true" />
+              <Settings className="size-3.5" aria-hidden="true" />
             ) : null}
             {item.label}
             {item.count ? (

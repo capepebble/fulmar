@@ -4,13 +4,14 @@ import {
   CircleAlert,
   DatabaseBackup,
   FileText,
-  KeyRound,
   LayoutGrid,
   LogOut,
   Monitor,
   Moon,
   PackageCheck,
+  Plus,
   Search,
+  Settings,
   Sun,
 } from "lucide-react";
 import Link from "next/link";
@@ -32,7 +33,7 @@ import {
 import { Dot } from "../ui/dot";
 import { LegalLine } from "./legal-line";
 import { Logo } from "./logo";
-import { FLEET_PAGES, nasHref } from "./nav";
+import { FLEET_PAGES, nasHref, SETTINGS_LABEL, settingsHref } from "./nav";
 
 const ICONS = {
   "/": LayoutGrid,
@@ -49,8 +50,9 @@ function current(pathname: string, href: string): "page" | undefined {
     : undefined;
 }
 
-/** Barre latérale (Mac) : nom, recherche, pages du parc, NAS dans l'ordre de la liste. La
- * pastille dit l'urgence ; l'ordre reste stable pour la mémoire des gestes. */
+/** Barre latérale, à la manière d'un Mac de 2026 : un panneau de verre qui flotte, le parc, les
+ * NAS dans l'ordre de la liste (la pastille dit l'urgence, l'ordre reste stable pour la mémoire
+ * des gestes), « + » pour en relier un, et un seul « Réglages » en bas. */
 export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
   const fleet = useFleet();
   const issues = useIssues();
@@ -60,14 +62,14 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
   // Des titres de groupe dès qu'un NAS est rangé ; sinon la liste reste d'un seul tenant.
   const sectioned = fleet.some((nas) => nas.folder);
   return (
-    <aside className="sticky top-0 hidden h-dvh w-[248px] flex-none flex-col gap-4 overflow-y-auto border-border border-r-[0.5px] bg-[var(--sidebar)] px-2.5 py-4 backdrop-blur-xl backdrop-saturate-150 md:flex">
+    <aside className="sticky top-2 my-2 ml-2 hidden h-[calc(100dvh-16px)] w-[252px] flex-none flex-col gap-3.5 overflow-y-auto rounded-[20px] border-[0.5px] border-[var(--glass-edge)] bg-[var(--sidebar)] px-2.5 pt-4 pb-3 shadow-[var(--shadow-glass)] backdrop-blur-2xl backdrop-saturate-150 md:flex">
       <Link
         href="/"
         aria-label={tr(lang, {
           en: `${PRODUCT_NAME}, overview`,
           fr: `${PRODUCT_NAME}, vue d'ensemble`,
         })}
-        className="flex items-center px-2 pt-1 text-fg hover:no-underline"
+        className="flex items-center px-2.5 text-fg hover:no-underline"
       >
         <Logo className="h-[22px] w-auto" />
       </Link>
@@ -78,7 +80,7 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
       >
         <Search className="icon" aria-hidden="true" />
         <span className="grow text-left">
-          {tr(lang, { en: "Go to…", fr: "Aller à…" })}
+          {tr(lang, { en: "Search", fr: "Rechercher" })}
         </span>
         <span className="kbd">⌘K</span>
       </button>
@@ -86,6 +88,7 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
         className="flex flex-col gap-0.5"
         aria-label={tr(lang, { en: "Fleet pages", fr: "Pages du parc" })}
       >
+        <span className="side-h">{tr(lang, { en: "Fleet", fr: "Parc" })}</span>
         {FLEET_PAGES.map(({ href, label }) => {
           const Icon = ICONS[href];
           return (
@@ -105,16 +108,24 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
         })}
       </nav>
       <nav className="flex flex-col gap-0.5" aria-label="NAS">
-        <div className="flex items-baseline justify-between px-2.5 pb-1.5">
-          <span className="meta font-medium">NAS</span>
+        <div className="flex items-center justify-between pr-1">
+          <span className="side-h">NAS</span>
           <Link
-            href="/groups"
-            className="meta hover:text-fg hover:no-underline"
-            aria-current={current(pathname, "/groups")}
+            href="/nas/add"
+            className="round"
+            aria-label={tr(lang, { en: "Add a NAS", fr: "Ajouter un NAS" })}
+            title={tr(lang, { en: "Add a NAS", fr: "Ajouter un NAS" })}
+            aria-current={current(pathname, "/nas/add")}
           >
-            {tr(lang, { en: "Groups", fr: "Groupes" })}
+            <Plus className="icon" aria-hidden="true" />
           </Link>
         </div>
+        {fleet.length ? null : (
+          <Link href="/nas/add" className="nav-i text-[var(--accent)]">
+            <Plus className="icon" aria-hidden="true" />
+            {tr(lang, { en: "Link a first NAS", fr: "Relier un premier NAS" })}
+          </Link>
+        )}
         {folderSections(fleet).map((section) => (
           <div key={section.key} className="flex flex-col gap-0.5">
             {sectioned ? (
@@ -135,7 +146,9 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
                     : undefined
                 }
               >
-                <Dot state={nas.status} />
+                <span className="flex w-4 justify-center">
+                  <Dot state={nas.status} />
+                </span>
                 <span className="grow truncate">{nas.name}</span>
                 <NasMark nas={nas} lang={lang} />
               </Link>
@@ -143,36 +156,30 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
           </div>
         ))}
       </nav>
-      <div className="mt-auto flex flex-col gap-3 px-2.5">
-        <p className="meta m-0 leading-[1.45]">
-          {tr(lang, {
-            en: "State and charts sent by each NAS’s task.",
-            fr: "État et courbes envoyés par la tâche de chaque NAS.",
-          })}
-        </p>
-        <span className="flex items-center gap-2">
-          <ThemeChoice />
-          <LanguageChoice />
-        </span>
-        {canSignOut ? (
+      <div className="mt-auto flex flex-col gap-2.5">
+        <div className="flex items-center gap-1 pr-1">
           <Link
-            href="/account"
-            className="nav-i"
-            aria-current={current(pathname, "/account")}
+            href={settingsHref()}
+            className="nav-i grow"
+            aria-current={current(pathname, settingsHref())}
           >
-            <KeyRound className="icon size-4" aria-hidden="true" />
-            {tr(lang, { en: "Your access", fr: "Votre accès" })}
+            <Settings className="icon" aria-hidden="true" />
+            {SETTINGS_LABEL[lang]}
           </Link>
-        ) : null}
-        {canSignOut ? (
-          <form action={signOut}>
-            <button type="submit" className="nav-i w-full">
-              <LogOut className="icon size-4" aria-hidden="true" />
-              {tr(lang, { en: "Sign out", fr: "Se déconnecter" })}
-            </button>
-          </form>
-        ) : null}
-        <LegalLine />
+          {canSignOut ? (
+            <form action={signOut}>
+              <button
+                type="submit"
+                className="round"
+                aria-label={tr(lang, { en: "Sign out", fr: "Se déconnecter" })}
+                title={tr(lang, { en: "Sign out", fr: "Se déconnecter" })}
+              >
+                <LogOut className="icon" aria-hidden="true" />
+              </button>
+            </form>
+          ) : null}
+        </div>
+        <LegalLine className="px-2.5 text-[11.5px]" />
       </div>
     </aside>
   );
@@ -184,8 +191,8 @@ const THEMES = [
   { value: "dark", label: { en: "Dark", fr: "Sombre" }, Icon: Moon },
 ] as const;
 
-/** Thème : celui du système, ou un choix manuel. */
-export function ThemeChoice() {
+/** Thème : celui du système, ou un choix manuel. `labels` : avec les mots (Réglages). */
+export function ThemeChoice({ labels = false }: { labels?: boolean }) {
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const lang = useLocale();
@@ -208,7 +215,7 @@ export function ThemeChoice() {
             title={label}
           >
             <Icon className="size-3.5" aria-hidden="true" />
-            <span className="sr-only">{label}</span>
+            <span className={labels ? undefined : "sr-only"}>{label}</span>
           </button>
         );
       })}
@@ -216,8 +223,9 @@ export function ThemeChoice() {
   );
 }
 
-/** Langue de la console : retenue par un cookie, la page se recharge dans la langue choisie. */
-export function LanguageChoice() {
+/** Langue de la console : retenue par un cookie, la page se recharge dans la langue choisie.
+ * `labels` : le nom de la langue en entier (Réglages). */
+export function LanguageChoice({ labels = false }: { labels?: boolean }) {
   const lang = useLocale();
   return (
     <fieldset className="seg m-0 self-start">
@@ -231,12 +239,16 @@ export function LanguageChoice() {
           lang={code}
           aria-pressed={code === lang}
           aria-current={code === lang ? "true" : undefined}
-          className="seg-b px-2 font-medium text-[11.5px] uppercase"
+          className={
+            labels ? "seg-b" : "seg-b px-2 font-medium text-[11.5px] uppercase"
+          }
           title={LOCALE_NAME[code]}
           onClick={() => code !== lang && switchLocale(code)}
         >
-          {code}
-          <span className="sr-only"> {LOCALE_NAME[code]}</span>
+          {labels ? LOCALE_NAME[code] : code}
+          {labels ? null : (
+            <span className="sr-only"> {LOCALE_NAME[code]}</span>
+          )}
         </button>
       ))}
     </fieldset>
@@ -245,7 +257,7 @@ export function LanguageChoice() {
 
 export function SidebarSkeleton() {
   return (
-    <aside className="sticky top-0 hidden h-dvh w-[248px] flex-none border-border border-r-[0.5px] bg-[var(--sidebar)] md:block" />
+    <aside className="sticky top-2 my-2 ml-2 hidden h-[calc(100dvh-16px)] w-[252px] flex-none rounded-[20px] border-[0.5px] border-[var(--glass-edge)] bg-[var(--sidebar)] shadow-[var(--shadow-glass)] md:block" />
   );
 }
 

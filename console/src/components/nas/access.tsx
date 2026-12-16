@@ -9,28 +9,21 @@ import {
   scopeWords,
   tokenName,
 } from "@/lib/agents/access";
-import type { DepositState } from "@/lib/agents/releveur";
-import { depositAddress } from "@/lib/agents/releveur";
 import { date, formatDateTime } from "@/lib/agents/time";
-import { authStore } from "@/lib/auth";
-import { writerKeys } from "@/lib/auth/writer-keys";
 import { plural } from "@/lib/format";
-import { nasHref } from "../shell/nav";
+import { nasSettingsHref } from "../shell/nav";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
 import {
   ReleveurConnections,
-  ReleveurCut,
   ReleveurLead,
-  ReleveurState,
   ReleveurTools,
 } from "./releveur-access";
-import { RemoveNas } from "./remove-nas";
-import { ReplaceText } from "./replace-text";
 
-// Onglet Accès (conception 2026-11-26-carte-sur-table) : comment Fulmar lit ce NAS (la tâche
-// « Fulmar » de son DSM, bloc 1 du 2026-12-08), ce qu'il lit, qui y accède, vers où il se
-// connecte, comment le couper depuis DSM, son journal ; puis le geste pour le retirer du parc.
+// « Accès et journal », page de détail des réglages d'un NAS (conception
+// 2026-11-26-carte-sur-table, refonte du 2026-12-16) : comment Fulmar lit ce NAS (la tâche
+// « Fulmar » de son DSM, bloc 1 du 2026-12-08), ce qu'il lit, vers où il se connecte, qui y
+// accède, les outils de l'utilisateur, son journal. Ce qui se règle vit dans les réglages.
 
 function WhatItDoes({ view, lang }: { view: AccessOk; lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
@@ -150,7 +143,7 @@ function Who({
         </p>
       ) : null}
       {view.phones !== null ? (
-        <Link href={nasHref(nasId, "phones")} className="row">
+        <Link href={`${nasSettingsHref(nasId)}#telephones-t`} className="row">
           <Smartphone className="icon shrink-0 text-fg-3" aria-hidden="true" />
           <span className="flex-1">
             {view.phones === 0
@@ -256,26 +249,15 @@ export function AccessSection({
   view,
   lang,
   nasId,
-  nasName,
-  member,
-  deposit,
   host,
   now,
   tz,
-  licensed = false,
 }: {
   view: AccessView;
   lang: Locale;
   nasId: string;
-  nasName: string;
-  /** Un NAS du parc du hub : il se retire du parc depuis ici. */
-  member: boolean;
-  /** Où en sont les dépôts de sa tâche, lus au hub ; `null` : pas lus. */
-  deposit: DepositState | null;
   /** L'hôte par lequel on lit la console, pour les adresses de l'API et du MCP. */
   host: string | null;
-  /** Le hub a une licence des actions (Perso ou Pro). */
-  licensed?: boolean;
   now: Date;
   tz: string;
 }) {
@@ -299,40 +281,15 @@ export function AccessSection({
         </p>
       ) : null}
       <div className="grid items-start gap-4 md:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
-        <ReleveurState state={deposit} lang={lang} now={now} tz={tz} />
-        <ReleveurConnections view={view} lang={lang} />
+        <WhatItDoes view={view} lang={lang} />
+        <div className="flex flex-col gap-4">
+          <ReleveurConnections view={view} lang={lang} />
+          <Who view={view} lang={lang} nasId={nasId} now={now} tz={tz} />
+        </div>
       </div>
-      <WhatItDoes view={view} lang={lang} />
-      <Who view={view} lang={lang} nasId={nasId} now={now} tz={tz} />
       {view.link === "releveur" || view.demo ? (
         <ReleveurTools nasId={nasId} host={host} lang={lang} />
       ) : null}
-      <div className="grid items-start gap-4 md:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
-        <ReleveurCut lang={lang} />
-        {member && !view.demo ? (
-          <ReplaceText
-            nasId={nasId}
-            name={nasName}
-            deposit={depositAddress(
-              process.env.NAS_CONSOLE_DEPOSIT_HOST?.trim() || host,
-              Number(process.env.NAS_CONSOLE_DEPOSIT_PORT ?? 0),
-            )}
-            writers={writerKeys(authStore().passkeys()).length}
-            licensed={licensed}
-            relay={deposit?.relay === true}
-            reason={
-              deposit?.textCurrent === false
-                ? "older"
-                : deposit && deposit.lastAt === null && !deposit.refused
-                  ? "silent"
-                  : undefined
-            }
-          />
-        ) : null}
-        {member && !view.demo ? (
-          <RemoveNas nasId={nasId} name={nasName} />
-        ) : null}
-      </div>
       <Journal view={view} lang={lang} now={now} tz={tz} />
     </div>
   );
