@@ -50,6 +50,9 @@ _BOOT = re.compile(r"^[0-9a-f-]{8,64}$")
 _API = re.compile(r"^[A-Za-z0-9.]{1,80}$")
 _METHOD = re.compile(r"^[A-Za-z0-9_]{1,40}$")
 _SUBJECT = re.compile(r"^[A-Za-z0-9_.:-]{0,64}$")
+_DETAIL = re.compile(r"^[^\x00-\x1f\x7f]{0,200}$")
+MAX_OUTCOMES = 16
+OUTCOME_STATES = ("refused", "running", "done", "failed")
 
 
 class Invalid(ValueError):
@@ -78,6 +81,10 @@ class Survey:
     seq: int
     text: str
     reads: tuple[Read, ...]
+    # Le programme en marche, version et empreinte (`p`, conception 2026-12-13-mise-a-jour-signee).
+    program: tuple[int, str] | None = None
+    # Le numéro de la marche du programme (`e`, revue du 2026-12-16) : il ne fait que croître.
+    epoch: int | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +97,13 @@ class Vitals:
     # Le dernier relevé prévu a été remis pour laisser dormir les disques (conception du
     # 2026-12-09) : `z` à 1 dans le dépôt.
     rest: bool = False
+    # Les issues des ordres signés (conception 2026-12-11-ecritures-ordre-signe, section 7) :
+    # (empreinte de l'ordre, état, code de DSM ou rien, précision), `o` dans le dépôt.
+    outcomes: tuple[tuple[str, str, int | None, str], ...] = ()
+    program: tuple[int, str] | None = None
+    # Une mise à jour refusée par le NAS : (version, empreinte, raison), `u` dans le dépôt.
+    update_refusal: tuple[int | None, str | None, str] | None = None
+    epoch: int | None = None
 
 
 Deposit = Survey | Vitals
@@ -146,6 +160,44 @@ def _head(raw: Any, kind: str) -> tuple[str, int, str]:
     return boot, seq, text
 
 
+_REASON = re.compile(r"^[a-z-]{1,24}$")
+
+
+def _epoch(raw: dict) -> int | None:
+    """`e` : le numéro de la marche du programme ; absent d'un programme d'avant."""
+    if "e" not in raw:
+        return None
+    e = raw["e"]
+    _require(type(e) is int and 0 < e < 2**53, "run number")
+    return e
+
+
+def _program(raw: dict) -> tuple[int, str] | None:
+    """`p` : la version (entière) et l'empreinte du programme en marche ; vide avant la 0.4.0."""
+    if "p" not in raw:
+        return None
+    p = raw["p"]
+    _require(isinstance(p, list) and len(p) == 2, "program")
+    number, sha = p
+    _require(type(number) is int and 0 <= number < 2**31, "program version")
+    _require(isinstance(sha, str) and (sha == "" or bool(_HEX64.match(sha))), "program fingerprint")
+    return (number, sha) if sha else None
+
+
+def _refusal(raw: dict) -> tuple[int | None, str | None, str] | None:
+    if "u" not in raw:
+        return None
+    u = raw["u"]
+    _require(isinstance(u, list) and len(u) == 3, "update refusal")
+    number, sha, why = u
+    _require(number is None or (type(number) is int and 0 <= number < 2**31), "update version")
+    _require(
+        sha is None or (isinstance(sha, str) and bool(_HEX64.match(sha))), "update fingerprint"
+    )
+    _require(isinstance(why, str) and bool(_REASON.match(why)), "update reason")
+    return number, sha, why
+
+
 def parse_survey(raw: Any) -> Survey:
     boot, seq, text = _head(raw, "survey")
     entries = raw.get("r")
@@ -188,7 +240,7 @@ def parse_survey(raw: Any) -> Survey:
                 dict(since),
             )
         )
-    return Survey(boot, seq, text, tuple(reads))
+    return Survey(boot, seq, text, tuple(reads), _program(raw), _epoch(raw))
 
 
 def parse_vitals(raw: Any) -> Vitals:
@@ -215,7 +267,28 @@ def parse_vitals(raw: Any) -> Vitals:
             if metric in METRICS and math.isfinite(number):
                 kept.append((metric, subject, float(number)))
         out.append((float(age), tuple(kept)))
-    return Vitals(boot, seq, text, tuple(out), rest == 1)
+    outcomes = raw.get("o", [])
+    _require(isinstance(outcomes, list) and len(outcomes) <= MAX_OUTCOMES, "outcomes")
+    told = []
+    for o in outcomes:
+        _require(isinstance(o, list) and len(o) == 4, "outcome")
+        oid, state, code, detail = o
+        _require(isinstance(oid, str) and bool(_HEX64.match(oid)), "outcome id")
+        _require(state in OUTCOME_STATES, "outcome state")
+        _require(code is None or (type(code) is int and abs(code) < 2**31), "outcome code")
+        _require(isinstance(detail, str) and bool(_DETAIL.match(detail)), "outcome detail")
+        told.append((oid, state, code, detail))
+    return Vitals(
+        boot,
+        seq,
+        text,
+        tuple(out),
+        rest == 1,
+        tuple(told),
+        _program(raw),
+        _refusal(raw),
+        _epoch(raw),
+    )
 
 
 def parse(kind: str, raw: Any) -> Deposit:

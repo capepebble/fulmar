@@ -341,8 +341,8 @@ const BASE_DEFS: SpecDef[] = [
     short: { en: "Pools", fr: "Groupes" },
     severity: "high",
     expected: {
-      en: "Storage pools and volumes in normal state, none degraded.",
-      fr: "Groupes de stockage et volumes en état normal, aucun dégradé.",
+      en: "Storage pools and volumes, none degraded (usage has its own check).",
+      fr: "Groupes de stockage et volumes sans dégradation (le remplissage a son contrôle à part).",
     },
     advice: {
       en: "Open Storage Manager and repair the degraded item, after a backup.",

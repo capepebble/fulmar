@@ -63,6 +63,8 @@ export class AuthStore {
     // Un nouveau compte (premier ou mot de passe oublié) repart sans clé d'accès, verrou actif.
     rmSync(this.path("passkeys.json"), { force: true });
     rmSync(this.path("lock.json"), { force: true });
+    // Et sans clé d'accès exigée : le mot de passe qu'on vient de choisir ouvre la console.
+    rmSync(this.path("signin.json"), { force: true });
   }
 
   async checkPassword(password: string): Promise<boolean> {
@@ -114,6 +116,29 @@ export class AuthStore {
     );
   }
 
+  /** « Exiger une clé d'accès pour se connecter » (revue du 2026-12-16) : coupé par défaut.
+   * Allumé, le mot de passe seul n'ouvre plus la console, tant qu'il reste une clé d'accès. */
+  passkeyRequired(): boolean {
+    try {
+      const raw = JSON.parse(readFileSync(this.path("signin.json"), "utf8"));
+      return raw?.passkeyRequired === true;
+    } catch {
+      return false;
+    }
+  }
+
+  setPasskeyRequired(required: boolean): void {
+    this.ensureDir();
+    writePrivate(
+      this.path("signin.json"),
+      JSON.stringify({
+        v: 1,
+        passkeyRequired: required,
+        changed: new Date().toISOString(),
+      }),
+    );
+  }
+
   /** Les clés d'accès de la console ; une entrée mal formée est ignorée. */
   passkeys(): Passkey[] {
     try {
@@ -134,6 +159,16 @@ export class AuthStore {
     const keys = this.passkeys();
     if (keys.some((k) => k.id === key.id)) return;
     this.savePasskeys([...keys, key]);
+  }
+
+  /** Retire une clé d'accès, sauf la dernière tant qu'une clé est exigée pour se connecter. La
+   * lecture, la décision et l'écriture d'un seul tenant : deux retraits partis ensemble ne
+   * peuvent pas vider la liste. */
+  removePasskeyUnlessLast(id: string): "removed" | "missing" | "last" {
+    const keys = this.passkeys();
+    if (!keys.some((k) => k.id === id)) return "missing";
+    if (this.passkeyRequired() && keys.length === 1) return "last";
+    return this.removePasskey(id) ? "removed" : "missing";
   }
 
   removePasskey(id: string): boolean {

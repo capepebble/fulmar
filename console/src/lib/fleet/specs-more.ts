@@ -58,16 +58,16 @@ export const AGENT_ORDER = [
 export const MORE_DEFS: SpecDef[] = [
   {
     id: "system.reachable",
-    title: { en: "DSM reachable", fr: "DSM joignable" },
+    title: { en: "NAS reachable", fr: "NAS joignable" },
     short: { en: "Online", fr: "En ligne" },
     severity: "high",
     expected: {
-      en: "DSM answers the agent; an alert after 5 min of silence.",
-      fr: "DSM répond à l'agent ; une alerte au bout de 5 min de silence.",
+      en: "The NAS sends its readings to the engine; an alert after 5 min of silence.",
+      fr: "Le NAS envoie ses relevés au moteur ; une alerte au bout de 5 min de silence.",
     },
     advice: {
-      en: "Check that the NAS is on and connected (cable, router, power cut), then that its “Fulmar” task runs (Control Panel, Task Scheduler) and reaches the engine.",
-      fr: "Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant), puis que sa tâche « Fulmar » tourne (Panneau de configuration, Planificateur de tâches) et joint le moteur.",
+      en: "Check that the NAS is on and connected (cable, router, power cut); in DSM, that the “Fulmar” task exists, is enabled, runs as root and has been run (Control Panel, Task Scheduler); that the NAS reaches the engine's deposit address (firewall, published port). If the NAS is in another tailnet than the engine, also share the engine's machine with the NAS's account and allow autogroup:shared to it on the deposit port only.",
+      fr: "Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant) ; dans DSM, que la tâche « Fulmar » existe, activée, avec l'utilisateur root, et a été exécutée (Panneau de configuration, Planificateur de tâches) ; que le NAS joint l'adresse de dépôt du moteur (pare-feu, port publié). Si le NAS est dans un autre tailnet que le moteur, partager aussi la machine du moteur avec le compte du NAS et autoriser autogroup:shared vers elle sur le seul port de dépôt.",
     },
     sources: ["system.info"],
   },
@@ -269,8 +269,8 @@ export const MORE_DEFS: SpecDef[] = [
     short: { en: "Folders", fr: "Dossiers" },
     severity: "medium",
     expected: {
-      en: "Every shared folder is in a backup.",
-      fr: "Chaque dossier partagé est dans une sauvegarde.",
+      en: "Every shared folder is in a Hyper Backup task.",
+      fr: "Chaque dossier partagé est dans une tâche Hyper Backup.",
     },
     advice: {
       en: "Add these folders to a Hyper Backup task, or back them up another way.",

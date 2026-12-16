@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { type Locale, tr } from "@/i18n";
 import { formatSince } from "@/lib/fleet/present";
 import { categoryLabel } from "@/lib/fleet/specs";
@@ -17,11 +18,15 @@ export function CheckList({
   now,
   tz,
   lang,
+  actions = {},
 }: {
   nas: Nas;
   now: Date;
   tz: string;
   lang: Locale;
+  /** Un geste par point, là où un ordre signé peut agir (conception
+   * 2026-12-11-ecritures-ordre-signe, section 9). */
+  actions?: Record<string, ReactNode>;
 }) {
   return (
     <>
@@ -49,6 +54,7 @@ export function CheckList({
                 now={now}
                 tz={tz}
                 lang={lang}
+                action={c.status === "ok" ? undefined : actions[c.id]}
               />
             ))}
           </Card>
@@ -64,12 +70,14 @@ function CheckItem({
   now,
   tz,
   lang,
+  action,
 }: {
   check: Check;
   seen: string | undefined;
   now: Date;
   tz: string;
   lang: Locale;
+  action?: ReactNode;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const since = seen
@@ -119,6 +127,12 @@ function CheckItem({
                 ))}
               </ul>
             </dd>
+          </>
+        ) : null}
+        {action ? (
+          <>
+            <dt className="text-fg-3">{t("Act", "Agir")}</dt>
+            <dd className="m-0">{action}</dd>
           </>
         ) : null}
         <dt className="text-fg-3">{t("Read from", "Lu dans")}</dt>

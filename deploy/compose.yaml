@@ -82,6 +82,7 @@ services:
       NAS_CONSOLE_TZ: ${TZ:-Europe/Paris}
       # L'adresse de dépôt : son port, l'agent qu'elle relaie, et où publier son certificat.
       NAS_CONSOLE_DEPOSIT_PORT: ${DEPOSIT_PORT:-3420}
+      NAS_CONSOLE_DEPOSIT_HOST: ${CONSOLE_DEPOSIT_HOST:-}
       NAS_CONSOLE_DEPOSIT_UPSTREAM: http://agent:8770
       NAS_CONSOLE_DEPOSIT_CERT_OUT: /deposit/deposit-cert.pem
       # Les noms et adresses IPv4 par lesquels on joint la console (« nas.local,192.168.1.10 ») :

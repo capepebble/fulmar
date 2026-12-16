@@ -35,6 +35,15 @@ class DsmNoAnswer(DsmUnreachable):
     muet."""
 
 
+class DsmNotKept(DsmGatewayError):
+    """Une lecture que le hub ne garde qu'en mémoire (données personnelles, revue C1 du
+    2026-12-07), pas encore revenue depuis son redémarrage : elle revient au relevé suivant."""
+
+    def __init__(self, api: str):
+        super().__init__(f"API {api} kept in memory only, not read since the hub restarted")
+        self.api = api
+
+
 class DsmUnsupported(DsmGatewayError):
     def __init__(self, api: str):
         super().__init__(f"API {api} missing on this NAS")

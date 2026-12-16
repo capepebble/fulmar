@@ -1,0 +1,368 @@
+"""Les ordres signés, au hub (conception 2026-12-11-ecritures-ordre-signe, sections 6 et 7).
+
+La console prépare un ordre ici ; la clé d'accès de l'administrateur en signe le SHA-256 ; le hub
+refait les vérifications du NAS avec les mêmes fonctions (`nas_agent.releveur.releveur`) et son
+heure, refuse aussitôt une clé retirée de la console, et garde l'ordre en attente jusqu'au dépôt
+suivant de chaque NAS visé. Le hub ne décide rien : le NAS vérifie tout à nouveau, avec ce que dit
+son propre texte. Seul le jeton de la console prépare et envoie des ordres.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import secrets
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from nas_agent.engine import OpError
+from nas_agent.i18n import Lang, say
+from nas_agent.releveur import protocol as rv
+from nas_agent.tokens import Principal
+
+if TYPE_CHECKING:
+    from nas_agent.fleet import Fleet
+
+log = logging.getLogger("nas_agent.orders")
+
+ORDER_TTL_S = 600
+# Ce que le hub lit pour préparer un ordre : les versions proposées et l'état des accès.
+READER = Principal(
+    token_id="orders",  # noqa: S106 - un nom, pas un secret
+    label="signed orders",
+    scopes=frozenset({"system:read", "security:read"}),
+)
+_NAS = r"^[0-9a-f]{8}$"
+
+
+class PrepareBody(BaseModel):
+    """L'action, les NAS visés et ses précisions : le service à fermer, les paquets (tous ceux
+    qui ont une mise à jour, sinon), les avertissements de DSM acceptés."""
+
+    model_config = ConfigDict(extra="forbid")
+    act: Literal["access.close", "packages.update", "dsm.update"]
+    nas: list[Annotated[str, Field(pattern=_NAS)]] = Field(min_length=1, max_length=64)
+    service: Literal["ssh", "telnet"] | None = None
+    packages: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(
+        default=None, max_length=64
+    )
+    ack: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=32
+    )
+
+
+class Assertion(BaseModel):
+    """Ce que rend la clé d'accès, en base64url sans bourrage."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(max_length=1400)
+    cd: str = Field(max_length=8192)
+    ad: str = Field(max_length=8192)
+    sig: str = Field(max_length=1024)
+
+
+class SubmitBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order: str = Field(min_length=2, max_length=rv.MAX_ORDER)
+    asr: Assertion
+
+
+async def _args(fleet: Fleet, member_id: str, body: PrepareBody) -> Any:
+    """L'argument de l'ordre pour ce NAS, tiré de son dernier relevé ; None : rien à faire."""
+    runtime = fleet.runtimes().get(member_id)
+    if runtime is None:
+        raise LookupError("not running")
+
+    async def read(op: str) -> dict[str, Any]:
+        env = await runtime.engine.run(op, {}, READER, channel="internal", client_ip=None)
+        return env.data
+
+    if body.act == "access.close":
+        data = await read("security.settings")
+        enabled = (
+            (data.get("ssh") or {}).get("enabled")
+            if body.service == "ssh"
+            else (data.get("telnet_enabled"))
+        )
+        # Inconnu : fermer reste sans danger ; déjà fermé : rien à faire.
+        return None if enabled is False else body.service
+    if body.act == "dsm.update":
+        # La mise à jour dans la même version majeure, celle que Synology propose au NAS ; une
+        # nouvelle version majeure n'est pas une action de la v1.
+        data = await read("dsm.update")
+        version = data.get("update_version")
+        return version if data.get("update_available") and version else None
+    data = await read("packages.list")
+    wanted = set(body.packages) if body.packages is not None else None
+    found = sorted(
+        [p["id"], p["available_version"]]
+        for p in data.get("packages", [])
+        if p.get("update_available")
+        and p.get("id")
+        and p.get("available_version")
+        and (wanted is None or p["id"] in wanted)
+    )
+    return found or None
+
+
+async def prepare(fleet: Fleet, body: PrepareBody, now: float) -> dict[str, Any]:
+    """L'ordre canonique à signer, son défi, ce qu'il fera sur chaque NAS et ceux qu'il laisse."""
+    if body.act == "access.close" and body.service is None:
+        raise OpError("service_required", 400, "Say which service to close: ssh or telnet.")
+    store = fleet.deposits
+    args: dict[str, Any] = {}
+    refused: list[dict[str, str]] = []
+    for nas in dict.fromkeys(body.nas):
+        if nas not in fleet.members or store is None:
+            refused.append({"nas": nas, "reason": "not_found"})
+            continue
+        writer = store.writer(nas)
+        if writer is None:
+            refused.append({"nas": nas, "reason": "not_writer"})
+            continue
+        if body.act not in writer[0]:
+            refused.append({"nas": nas, "reason": "not_allowed"})
+            continue
+        if fleet.licence is None or nas not in fleet.licence.granted():
+            # Pas de place aux actions pour ce NAS : il refuserait l'ordre (licence).
+            refused.append({"nas": nas, "reason": "licence"})
+            continue
+        try:
+            arg = await _args(fleet, nas, body)
+        except Exception:  # un NAS sans relevé lisible ne fait pas tomber les autres
+            refused.append({"nas": nas, "reason": "no_survey"})
+            continue
+        if arg is None:
+            refused.append({"nas": nas, "reason": "nothing_to_do"})
+            continue
+        args[nas] = arg
+    if not args:
+        return {"order": None, "challenge": None, "plan": [], "refused": refused}
+    order = {
+        "v": 1,
+        "nas": list(args),
+        "act": body.act,
+        "args": args,
+        "ack": sorted(set(body.ack)),
+        "nonce": rv.b64e(secrets.token_bytes(16)),
+        "nb": int(now),
+        "na": int(now) + ORDER_TTL_S,
+    }
+    raw = rv.canon(order)
+    return {
+        "order": raw.decode("utf-8"),
+        "challenge": rv.b64e(hashlib.sha256(raw).digest()),
+        "plan": [{"nas": nas, "args": arg} for nas, arg in args.items()],
+        "refused": refused,
+    }
+
+
+def submit(
+    fleet: Fleet, body: SubmitBody, principal: Principal, ip: str, now: float
+) -> dict[str, Any]:
+    """Les vérifications 2 à 9 pour chaque NAS visé, avec ses actions et ses clés ; une clé
+    retirée de la console est refusée ; puis l'ordre attend le dépôt suivant de chaque NAS."""
+    store = fleet.deposits
+    raw = body.order.encode("utf-8")
+    try:
+        order = json.loads(raw)
+        targets = order["nas"] if isinstance(order, dict) else None
+        canonical = rv.canon(order) == raw
+    except (ValueError, KeyError, TypeError):
+        targets, canonical = None, False
+    if store is None or not canonical or not isinstance(targets, list) or not targets:
+        raise OpError("bad_order", 400, "This is not an order prepared by this hub.")
+    order_id = rv.order_id(raw)
+    if store.order_known(order_id):
+        raise OpError("replayed_order", 409, "This order was already sent.")
+    asr = body.asr.model_dump()
+    queued: list[str] = []
+    refused: list[dict[str, str]] = []
+    states: dict[str, tuple[str, str | None]] = {}
+    signer: str | None = None
+    for nas in dict.fromkeys(t for t in targets if isinstance(t, str)):
+        writer = store.writer(nas) if nas in fleet.members else None
+        if writer is None:
+            reason = "not_found" if nas not in fleet.members else "not_writer"
+        else:
+            allow, keys = writer
+            reason, _order, key = rv.check_order(raw, asr, nas, allow, keys, now, set())
+            if not reason and key is not None and store.is_revoked(keys[key][2]):
+                reason = "revoked"
+        if reason:
+            refused.append({"nas": nas, "reason": reason})
+            states[nas] = ("refused", reason)
+        else:
+            queued.append(nas)
+            states[nas] = ("queued", None)
+            signer = rv.b64e(keys[key][2]) if key is not None else signer
+    if queued:
+        store.add_order(
+            order_id,
+            body.order,
+            json.dumps(asr),
+            str(order.get("act")),
+            float(order["na"]),
+            states,
+            key=signer,
+        )
+    fleet.audit.record(
+        channel="rest",
+        op="agent.orders.submit",
+        token_id=principal.token_id,
+        client_ip=ip,
+        outcome="ok" if queued else "denied",
+        params={"id": order_id[:16], "act": order.get("act"), "queued": queued, "refused": refused},
+    )
+    return {"id": order_id, "queued": queued, "refused": refused}
+
+
+def recent(fleet: Fleet, limit: int = 50) -> list[dict[str, Any]]:
+    return fleet.deposits.recent_orders(limit) if fleet.deposits is not None else []
+
+
+# Les issues, dites à l'administrateur : alertes du moteur (la console a les siennes, en anglais
+# et en français aussi, `console/src/lib/agents/orders.ts`).
+
+ACT_NAMES = {
+    "access.close": ("la fermeture d'un accès", "closing access"),
+    "packages.update": ("la mise à jour des paquets", "the package update"),
+    "dsm.update": ("la mise à jour de DSM", "the DSM update"),
+}
+
+REASONS: dict[str, tuple[str, str]] = {
+    "format": ("l'ordre est mal formé", "the order is malformed"),
+    "nas": ("l'ordre ne vise pas ce NAS", "the order does not name this NAS"),
+    "action": (
+        "le texte de ce NAS ne permet pas cette action",
+        "this NAS's text does not allow this action",
+    ),
+    "time": (
+        "l'horloge du NAS est décalée de plus de cinq minutes, ou l'ordre a expiré",
+        "the NAS clock is more than five minutes off, or the order expired",
+    ),
+    "replay": ("cet ordre a déjà servi", "this order was already used"),
+    "key": ("le texte de ce NAS n'a aucune clé d'accès", "this NAS's text has no passkey"),
+    "signature": (
+        "la signature n'est d'aucune clé du texte de ce NAS",
+        "the signature is from no key in this NAS's text",
+    ),
+    "authenticator": (
+        "la clé d'accès n'a pas vérifié la personne, ou vient d'une autre console",
+        "the passkey did not verify the person, or comes from another console",
+    ),
+    "client": ("la signature ne porte pas sur cet ordre", "the signature is not for this order"),
+    "crypto": (
+        "le Python de ce NAS ne peut pas vérifier une signature",
+        "this NAS's Python cannot verify a signature",
+    ),
+    "busy": (
+        "une autre action tourne encore sur ce NAS",
+        "another action is still running on this NAS",
+    ),
+    "revoked": (
+        "cette clé d'accès a été retirée de la console",
+        "this passkey was removed from the console",
+    ),
+    "not_offered": (
+        "Synology ne propose pas cette version à ce NAS",
+        "Synology does not offer this version to this NAS",
+    ),
+    "timeout": ("l'action n'a pas fini à temps", "the action did not finish in time"),
+    "version": (
+        "la version installée n'est pas celle de l'ordre",
+        "the installed version is not the ordered one",
+    ),
+    "still_open": (
+        "l'accès est toujours ouvert après l'ordre",
+        "access is still open after the order",
+    ),
+    "dsm": ("DSM a refusé l'appel", "DSM refused the call"),
+    "reread": (
+        "DSM n'a pas pu relire l'état après l'action",
+        "DSM could not read back the state after the action",
+    ),
+    "unsupported": ("action inconnue de ce releveur", "action unknown to this releveur"),
+    "error": ("erreur inattendue du releveur", "unexpected releveur error"),
+    "memory": ("le NAS n'a pas pu retenir l'ordre", "the NAS could not remember the order"),
+}
+
+
+def reason_text(reason: str, lang: Lang) -> str:
+    """Une raison dite en phrase. Une précision suit les deux-points : le paquet en cause, ou,
+    pour un avertissement de DSM (`warning:<code>:<texte>`), son code et ce qu'il dit."""
+    base, _, arg = reason.partition(":")
+    if base == "warning":
+        code, _, why = arg.partition(":")
+        said = f"{code}: {why}" if why else code
+        return say(
+            lang,
+            fr=f"DSM avertit avant l'action ({said}) : à accepter en signant à nouveau",
+            en=f"DSM warns before the action ({said}): accept it by signing again",
+        )
+    if base == "licence":
+        # Le jeton du jour (conception 2026-12-12-actions-payantes, section 4).
+        fr, en = {
+            "nas": (
+                "le jeton du jour ne nomme pas ce NAS : pas de place pour lui dans l'abonnement",
+                "today's token does not name this NAS: no place for it in the plan",
+            ),
+            "time": (
+                "le jeton du jour a expiré : le hub n'a plus de nouvelles de Cape Pebble depuis "
+                "quatorze jours, ou l'horloge du NAS est fausse",
+                "today's token has expired: the hub has not heard from Cape Pebble for fourteen "
+                "days, or the NAS clock is wrong",
+            ),
+        }.get(
+            arg,
+            (
+                "aucun jeton valable : les actions viennent avec Perso ou Pro",
+                "no valid token: actions come with Perso or Pro",
+            ),
+        )
+        return say(lang, fr=fr, en=en)
+    if base == "blocked":
+        return say(
+            lang,
+            fr="DSM refuse l'action" + (f" : {arg}" if arg else ""),
+            en="DSM refuses the action" + (f": {arg}" if arg else ""),
+        )
+    fr, en = REASONS.get(base, (reason, reason) if not arg else (base, base))
+    text = say(lang, fr=fr, en=en)
+    return f"{text} ({arg})" if arg and base in REASONS else text
+
+
+def outcome_event(
+    act: str, state: str, code: int | None, detail: str, lang: Lang
+) -> dict[str, Any] | None:
+    """L'alerte d'une issue rendue par un NAS : un échec (grave) ou un refus (à surveiller) ;
+    rien pour une action en cours ou faite."""
+    if state not in ("failed", "refused"):
+        return None
+    fr_act, en_act = ACT_NAMES.get(act, (act, act))
+    title = say(
+        lang,
+        fr=f"Ordre signé : {fr_act} a échoué"
+        if state == "failed"
+        else f"Ordre signé : {fr_act} refusée par le NAS",
+        en=f"Signed order: {en_act} failed"
+        if state == "failed"
+        else f"Signed order: {en_act} refused by the NAS",
+    )
+    observed = reason_text(detail, lang) if detail else ""
+    if code is not None:
+        observed = f"{observed} (DSM {code})".strip()
+    return {
+        "key": f"order:{act}",
+        "kind": "order",
+        "id": "order",
+        "title": title,
+        "from": "sent",
+        "to": state,
+        "level": "critical" if state == "failed" else "warning",
+        "ring": True,
+        "observed": observed or None,
+        "advice": None,
+    }

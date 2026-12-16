@@ -23,7 +23,8 @@ from nas_agent.engine import Engine
 from nas_agent.history import HistoryStore
 from nas_agent.releveur import releveur as rv
 from nas_agent.releveur.reads import encode, read_list
-from nas_agent.releveur.text import build_text, text_fingerprint
+from nas_agent.releveur.text import build_text, program, text_fingerprint
+from nas_agent.update import hub_public_key
 from tests.conftest import FakeDsm, principal
 from tests.real_nas import SynologyPages, nas_responses
 from tests.test_releveur_program import _certificate, _proc, info_for
@@ -102,7 +103,7 @@ def test_text_to_verdicts_end_to_end(tmp_path, monkeypatch, audit, settings):
     port = _free_port()
     server = uvicorn.Server(
         uvicorn.Config(
-            deposit_app(store, lambda m: history if m == "nas00001" else None),
+            deposit_app(store, lambda m: history if m == "a0000001" else None),
             host="127.0.0.1",
             port=port,
             ssl_certfile=str(cert),
@@ -114,7 +115,13 @@ def test_text_to_verdicts_end_to_end(tmp_path, monkeypatch, audit, settings):
     while not server.started:
         time.sleep(0.05)
 
-    text = build_text(f"127.0.0.1:{port}", [pin], store.issue("nas00001"))
+    text = build_text(
+        f"127.0.0.1:{port}",
+        [pin],
+        store.issue("a0000001"),
+        "a0000001",
+        hub_key=hub_public_key(tmp_path),
+    )
 
     # Le texte joué tel quel, `/run` et python redirigés, `systemctl` simulé.
     run = tmp_path / "run"
@@ -133,7 +140,8 @@ def test_text_to_verdicts_end_to_end(tmp_path, monkeypatch, audit, settings):
     _proc(proc, [10, 0, 10, 80, 0, 0, 0, 0], avail=750, rx=1000, rd=10, ticks=100)
     (proc / "sys/kernel/random").mkdir(parents=True)
     (proc / "sys/kernel/random/boot_id").write_text("5d0c3e0a-0000-4000-8000-000000000001\n")
-    source = (run / "fulmar/r.py").read_text()
+    # Le chargeur est essayé à part (test_releveur_text) ; ici, le programme servi, lancé tel quel.
+    source = program().decode()
     for name, value in {
         "D": f"{run}/fulmar/",
         "K": f"{tmp_path}/root/.fulmar/",
@@ -153,7 +161,7 @@ def test_text_to_verdicts_end_to_end(tmp_path, monkeypatch, audit, settings):
     try:
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
-            got = store.latest_survey("nas00001")
+            got = store.latest_survey("a0000001")
             seen = history.latest()
             if got and seen:
                 break
@@ -170,10 +178,10 @@ def test_text_to_verdicts_end_to_end(tmp_path, monkeypatch, audit, settings):
     # Le releveur s'est relié par son jeton : un secret réservé à root, né sur le NAS.
     secret = tmp_path / "root/.fulmar/secret"
     assert secret.stat().st_mode & 0o777 == 0o600
-    assert store.authenticate(secret.read_text(), None) == ("nas00001", 204)
+    assert store.authenticate(secret.read_text(), None) == ("a0000001", 204)
     # Il dépose l'empreinte du texte qui tourne, celle que calcule le hub (ici le texte joué, aux
     # chemins redirigés ; sur un NAS, la copie que DSM lance : à vérifier sur le NAS d'essai).
-    assert store.text_of("nas00001") == text_fingerprint(played)
+    assert store.text_of("a0000001") == text_fingerprint(played)
     assert text_fingerprint(played) != text_fingerprint(text)
     # Constantes arrivées dans l'historique de ce NAS.
     assert ("memory_pct", "") in history.latest()

@@ -31,6 +31,7 @@ from nas_agent.dsm.gateway import (
     DsmCaller,
     DsmError,
     DsmNoAnswer,
+    DsmNotKept,
     DsmUnreachable,
     DsmUnsupported,
 )
@@ -228,6 +229,14 @@ class Engine:
             data = op.result_model.model_validate(result).model_dump(mode="json")
         except OpRefused as exc:
             raise deny(exc.code, exc.status, exc.detail, outcome="error") from None
+        except DsmNotKept:
+            raise deny(
+                "not_kept",
+                503,
+                f"{op.id} is kept in the hub's memory only and comes back with the next full "
+                "reading.",
+                outcome="error",
+            ) from None
         except DsmUnsupported:
             raise deny(
                 "unsupported", 501, f"{op.id} is not supported by this NAS.", outcome="error"
@@ -342,6 +351,8 @@ class Engine:
             return SubResult(None, "no_answer"), False
         except DsmUnreachable:
             raise
+        except DsmNotKept:
+            return SubResult(None, "not_kept"), False
         except DsmUnsupported:
             return SubResult(None, "unsupported"), False
         except DsmError as exc:

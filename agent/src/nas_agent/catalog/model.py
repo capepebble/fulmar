@@ -119,7 +119,9 @@ class SubResult:
     """Lecture faite par une opération composée : son résultat, ou la raison de son échec.
 
     `error` : « unsupported » (API absente), « dsm_error » (refus de DSM, `dsm_code`),
-    « unexpected » (réponse de forme inattendue), « no_answer » (pas de réponse dans le délai).
+    « unexpected » (réponse de forme inattendue), « no_answer » (pas de réponse dans le délai),
+    « not_kept » (lecture gardée en mémoire seulement, pas encore revenue depuis le redémarrage
+    du hub).
     """
 
     result: BaseModel | None

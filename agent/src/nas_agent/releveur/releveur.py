@@ -1,6 +1,11 @@
-# Fulmar, releveur : lit ce NAS en root, dépose au hub, n'obéit à rien.
-# Python 3.8 de DSM, bibliothèque standard seule. Ne lit du hub que le code HTTP.
-import gzip,hashlib,http.client,json,os,re,secrets,sqlite3,ssl,subprocess,threading,time
+# Fulmar, releveur : lit ce NAS en root et dépose au hub, rien d'autre. Python 3.8 de DSM,
+# bibliothèque standard seule (et la vérification Ed25519 de cryptography, livrée avec DSM, pour
+# les mises à jour). Lancé par le chargeur du texte collé, qui en vérifie l'empreinte (R, ou une
+# mise à jour signée par Cape Pebble et acceptée sur ce NAS). C'est le programme libre : il
+# n'écrit rien dans DSM, seulement ses propres fichiers dans /root/.fulmar/. Le programme des
+# actions (conception 2026-12-12-actions-payantes, section 3) est celui-ci, complété à la ligne
+# #@actions.
+import base64,gzip,hashlib,http.client,json,os,re,secrets,sqlite3,ssl,subprocess,sys,threading,time
 D="/run/fulmar/"
 K="/root/.fulmar/"
 B="/usr/syno/bin/synowebapi"
@@ -14,21 +19,35 @@ SYS="/sys/block/"
 W=re.compile(r"^(?:/dev/)?[A-Za-z0-9_-]{1,64}$")
 J=re.compile(r"^[^\x00-\x1f\x7f]{1,255}$")
 C={}
+ME=""
 # La liste fermée des lectures, écrite ici par l'agent (nas_agent.releveur.text).
 R=[]
-
-
+# Son numéro de version, écrit ici par l'agent ; RUN, l'empreinte que le chargeur a lancée ; PUB,
+# les clés de publication de Cape Pebble que porte le chargeur (conception
+# 2026-12-13-mise-a-jour-signee).
+N=0
+RUN=globals().get("RUN","")
+PUB=globals().get("PUB",{})
+# Le numéro de cette marche du programme, joint à chaque dépôt (plus bas, epoch).
+EPOCH=0
+# Le corps d'une réponse du hub, lu jusqu'à 64 Ko.
+MAX_ANSWER=65536
 def load(x):
-    # Les valeurs de tête du texte collé, et son empreinte sans elles.
-    global X,C,F
+    # Les valeurs de tête du texte collé (texte 0.4.0 : H, P, T, I, A, K, M, B, R), et son
+    # empreinte sans les huit valeurs propres au NAS ou au hub : la même sur tous les NAS d'une
+    # version.
+    global X,C,F,ME
     X=x
-    C=dict(re.findall(r"^([HPT])='([^']*)'$",x,re.M))
-    F=hashlib.sha256(re.sub(r"^([HPT])='[^']*'$",r"\1=''",x,flags=re.M).encode()).hexdigest()
+    C=dict(re.findall(r"^([HPTIAKMBR])='([^']*)'$",x,re.M))
+    F=hashlib.sha256(re.sub(r"^([HPTIAKMB])='[^']*'$",r"\1=''",x,flags=re.M).encode()).hexdigest()
+    ME=C.get("I","")
+    on_load()
 
 
-def api(a,m,v,p,g=None):
+def api(a,m,v,p,g=None,full=False):
     # (1, réponse) ; (0, code de DSM) ; (0, -1) sans réponse ; (0, -2) réponse trop grosse :
     # 1 Mo par lecture, et le reste du relevé (g), que le hub refuserait en entier au-delà.
+    # `full` : l'erreur entière de DSM (code et détails), pour ses avertissements avant d'agir.
     c=[B,"--exec","api=SYNO."+a,"method="+m,"version=%d"%v]
     c+=["%s=%s"%(k,x if isinstance(x,str) else json.dumps(x)) for k,x in p.items()]
     try:
@@ -36,13 +55,14 @@ def api(a,m,v,p,g=None):
         if g:
             g[0]-=len(o)
         if len(o)>1<<20 or g and g[0]<0:
-            return 0,-2
+            return 0,({"code":-2} if full else -2)
         d=json.loads(o)
         if d.get("success"):
             return 1,d.get("data")
-        return 0,int((d.get("error") or {}).get("code",-1))
+        e=d.get("error") if isinstance(d.get("error"),dict) else {}
+        return 0,(e if full else int(e.get("code",-1)))
     except Exception:
-        return 0,-1
+        return 0,({"code":-1} if full else -1)
 
 
 def good(x,js):
@@ -154,30 +174,169 @@ def vitals(prev):
     return o,(t,cur)
 
 
-def send(k,body,sec,enroll):
-    # Corps : v version, k sorte, b démarrage, n ordre, h empreinte du texte en marche.
-    body.update(v=1,k=k,b=BOOT,n=int(time.monotonic()*1000),h=F)
-    z=gzip.compress(json.dumps(body,separators=(",",":")).encode())
+def relay_mode():
+    # Par le relais (conception 2026-12-13-depot-par-le-relais) : une boîte, aucun épinglage.
+    return bool(C.get("B"))
+
+
+def vitals_batch():
+    # Les constantes partent toutes les 30 secondes en direct, toutes les deux minutes par le
+    # relais (relevées toutes les 5 secondes dans les deux cas).
+    return 24 if relay_mode() else 6
+
+
+def link():
+    # Une connexion au dépôt. En direct, épinglage : rien ne part vers un certificat qui n'est pas
+    # le sien. Par le relais, certificat et nom vérifiés par les autorités de DSM.
     h,_,port=C["H"].rpartition(":")
-    x=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    x.check_hostname=False
-    x.verify_mode=ssl.CERT_NONE
-    x.minimum_version=ssl.TLSVersion.TLSv1_2
+    if C["P"]:
+        x=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        x.check_hostname=False
+        x.verify_mode=ssl.CERT_NONE
+    else:
+        x=ssl.create_default_context()
+    x.minimum_version=ssl.TLSVersion.TLSv1_3
     s=http.client.HTTPSConnection(h,int(port),context=x,timeout=30)
+    s.connect()
+    if C["P"] and hashlib.sha256(s.sock.getpeercert(True)).hexdigest() not in C["P"].split(","):
+        s.close()
+        return None
+    return s
+
+
+def relay_call(method,path,obj=None):
+    # Un appel au relais : (code, réponse JSON ou None). La boîte en en-tête.
+    s=None
     try:
-        s.connect()
-        # Épinglage : rien ne part vers un certificat qui n'est pas celui du dépôt.
-        if hashlib.sha256(s.sock.getpeercert(True)).hexdigest() not in C["P"].split(","):
-            return 0
+        s=link()
+        if s is None:
+            return 0,None
+        hd={"Fulmar-Box":C.get("B","")}
+        data=None
+        if obj is not None:
+            data=json.dumps(obj,separators=(",",":")).encode()
+            hd["Content-Type"]="application/json"
+        s.request(method,path,data,hd)
+        r=s.getresponse()
+        b=r.read(1<<21)
+        return r.status,(json.loads(b) if r.status==200 else None)
+    except Exception:
+        return 0,None
+    finally:
+        if s is not None:
+            s.close()
+
+
+def relay_get(path):
+    return relay_call("GET",path)
+
+
+def relay_post(path,obj):
+    return relay_call("POST",path,obj)
+
+
+DROP={}
+
+
+def drop_private():
+    # La paire X25519 du NAS, née ici, réservée à root : le moteur lui répond avec.
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    if "k" not in DROP:
+        try:
+            with open(K+"drop") as f:
+                raw=d64(f.read().strip())
+        except OSError:
+            raw=os.urandom(32)
+            write_private(K+"drop",e64(raw).encode())
+        DROP["k"]=X25519PrivateKey.from_private_bytes(raw)
+    return DROP["k"]
+
+
+def drop_public():
+    return e64(drop_raw(drop_private()))
+
+
+def relay_send(k,z,sec,enroll):
+    # Un dépôt par le relais : scellé pour la clé du moteur (signée par sa clé M, relue chaque
+    # heure), puis les réponses du moteur, signées par M et ouvertes ici. (code, réponse).
+    if not DROP.get("x") or time.monotonic()-DROP.get("t",0)>3600:
+        c,rec=relay_get("/v1/drop/"+C["B"]+"/key")
+        x=drop_hub_key(C["M"],rec) if c==200 and isinstance(rec,dict) else None
+        if not x:
+            return 0,b""
+        DROP.update(x=x,t=time.monotonic())
+    # q : un numéro tiré pour ce dépôt ; le moteur le rend dans sa réponse, qui ne vaut qu'une
+    # fois : le relais ne peut pas rejouer une ancienne réponse (un refus, pour faire taire le NAS).
+    q=e64(os.urandom(16))
+    DROP["q"]=(DROP.get("q") or [])[-15:]+[q]
+    head={"k":k,"a":sec,"e":C["T"] if enroll else "","n":drop_public(),"q":q}
+    c,got=relay_post("/v1/drop/"+C["B"],{"k":k,"e":drop_seal(DROP["x"],C["B"],head,z)})
+    if c!=200:
+        return c,b""
+    code,data=204,b""
+    for a in (got.get("a") if isinstance(got,dict) else None) or []:
+        p=drop_open_answer(C["M"],C["B"],drop_private(),a) if isinstance(a,dict) else None
+        try:
+            d=json.loads(p) if p else None
+        except ValueError:
+            d=None
+        if not isinstance(d,dict) or d.get("q") not in DROP.get("q",[]):
+            continue
+        DROP["q"].remove(d["q"])
+        if "c" in d:
+            if type(d["c"]) is int:
+                code=d["c"]
+        else:
+            code,data=200,json.dumps(d).encode()
+    return code,data
+
+
+def send(k,body,sec,enroll):
+    # Corps : v version, k sorte, b démarrage, n ordre, h empreinte du texte en marche, p version
+    # et empreinte du programme en marche, e numéro de cette marche du programme.
+    body.update(v=1,k=k,b=BOOT,n=int(time.monotonic()*1000),h=F,p=[N,RUN])
+    if EPOCH:
+        body["e"]=EPOCH
+    z=gzip.compress(json.dumps(body,separators=(",",":")).encode())
+    if relay_mode():
+        try:
+            return relay_send(k,z,sec,enroll)
+        except Exception:
+            return 0,b""
+    s=None
+    try:
+        s=link()
+        if s is None:
+            return 0,b""
         hd={"Authorization":"Fulmar "+sec,"Content-Encoding":"gzip","Content-Type":"application/json"}
         if enroll:
             hd["Fulmar-Enroll"]=C["T"]
         s.request("POST","/v1/"+k,z,hd)
-        return s.getresponse().status
+        # Le code, et le corps (64 Ko au plus) : les ordres signés en attente pour ce NAS.
+        r=s.getresponse()
+        return r.status,r.read(MAX_ANSWER)
     except Exception:
-        return 0
+        return 0,b""
     finally:
-        s.close()
+        if s is not None:
+            s.close()
+
+
+def fetch(r):
+    # Le programme d'empreinte r, pris au hub comme le chargeur le prend (2 Mo au plus).
+    s=None
+    try:
+        s=link()
+        if s is None:
+            return b""
+        s.request("GET","/v1/program/"+r,headers={"Fulmar-Box":C.get("B","")})
+        a=s.getresponse()
+        return a.read(1<<21) if a.status==200 else b""
+    except Exception:
+        return b""
+    finally:
+        if s is not None:
+            s.close()
 
 
 def secret():
@@ -202,6 +361,23 @@ def secret():
     os.close(fd)
     os.replace(K+"new",K+"secret")
     return s
+
+
+def epoch():
+    # Le numéro de cette marche : plus grand que celui de la marche d'avant (gardé ici, réservé
+    # à root) et au moins l'heure. Le hub refuse un dépôt d'une marche passée : qui garderait
+    # d'anciens dépôts (le relais) ne peut pas les faire revenir après un redémarrage.
+    try:
+        with open(K+"epoch") as f:
+            p=int(f.read().strip())
+    except (OSError,ValueError):
+        p=0
+    e=max(p+1,int(time.time()))
+    try:
+        write_private(K+"epoch",str(e).encode())
+    except OSError:
+        pass
+    return e
 
 
 def mine():
@@ -244,8 +420,10 @@ def mine():
 
 
 def stop(gone):
-    # Supprimer la tâche arrête tout : service, code, et le secret si elle a disparu.
-    for f in [K+"secret"]*gone+["/run/systemd/system/fulmar.service",D+"r.py",D+"task.sh",D+"from"]:
+    # Supprimer la tâche arrête tout : service, chargeur, et, si elle a disparu, tout ce que le
+    # releveur gardait (secret, copie du programme, mémoire des ordres, mise à jour attendue).
+    kept=[K+f for f in ("secret","program","program.new","update","update.new","drop","drop.new","orders","orders.new","dsm-order","epoch","epoch.new")]
+    for f in kept*gone+["/run/systemd/system/fulmar.service",D+"l.py",D+"task.sh",D+"from"]:
         try:
             os.remove(f)
         except OSError:
@@ -297,14 +475,206 @@ def asleep(n):
         return False
 
 
+# Les mises à jour signées (conception 2026-12-13-mise-a-jour-signee, section 5).
+def d64(s):
+    return base64.urlsafe_b64decode(s+"="*(-len(s)%4))
+
+
+def release_message(n,r):
+    # Ce que signe la clé de publication de Cape Pebble ; le chargeur fait le même calcul.
+    return b"fulmar-program\n%d\n%s"%(n,r.encode())
+
+
+def approval_message(me,n,r):
+    # Ce que signe le hub de ce texte (clé M) pour dire « oui » à ce NAS.
+    return b"fulmar-update-approval\n"+json.dumps({"n":n,"nas":me,"r":r},sort_keys=True,separators=(",",":")).encode()
+
+
+def check_update(u,m,me,keys,hub,n0,run):
+    # La raison d'un refus, ou "" : signée par Cape Pebble, pas plus ancienne que ce programme,
+    # pas celui qui tourne, acceptée par le hub de ce texte pour ce NAS.
+    try:
+        n,r,k,s=u["n"],u["r"],u["k"],u["s"]
+        if type(n) is not int or not isinstance(r,str) or not re.fullmatch("[0-9a-f]{64}",r):
+            return "format"
+        if k not in keys or not isinstance(s,str):
+            return "format"
+    except Exception:
+        return "format"
+    if n<n0:
+        return "older"
+    if r==run:
+        return "same"
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as E
+    except ImportError:
+        return "crypto"
+    try:
+        E.from_public_bytes(d64(keys[k])).verify(d64(s),release_message(n,r))
+    except Exception:
+        return "release"
+    try:
+        E.from_public_bytes(d64(hub)).verify(d64(m),approval_message(me,n,r))
+    except Exception:
+        return "hub"
+    return ""
+
+
+def write_private(path,data):
+    # Écrit à côté, synchronisé, puis mis en place : une coupure laisse l'ancien ou le nouveau.
+    os.makedirs(K,0o700,exist_ok=True)
+    fd=os.open(path+".new",os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+    with os.fdopen(fd,"wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path+".new",path)
+
+
+def install(u,get):
+    # Le programme d'abord, puis la décision que lit le chargeur : une coupure entre les deux
+    # relance R, et le hub repropose la mise à jour.
+    b=get(u["r"])
+    if hashlib.sha256(b).hexdigest()!=u["r"]:
+        return "program"
+    write_private(K+"program",b)
+    # b et h : le texte (son R) et le hub (sa clé M) sous lesquels elle a été acceptée. Un autre
+    # texte ou un autre hub repartent du programme du texte.
+    keep={"n":u["n"],"r":u["r"],"k":u["k"],"s":u["s"],"b":C["R"],"h":C.get("M","")}
+    write_private(K+"update",json.dumps(keep,separators=(",",":")).encode())
+    return ""
+
+
+def approved(d,r):
+    # Le programme libre ne sait pas vérifier un ordre signé : un texte à clés d'accès demande
+    # l'ordre « program.update », que seul le programme des actions lit.
+    return "keys" if C.get("K") else ""
+
+
+def take_update(data,get,tell):
+    # Vrai : la mise à jour est installée, le chargeur doit être relancé. Un refus est dit au hub.
+    try:
+        d=json.loads(data)
+        u=d["u"]
+    except Exception:
+        return False
+    why=check_update(u,d.get("m"),ME,PUB,C.get("M",""),N,RUN)
+    if not why:
+        why=approved(d,u["r"])
+    if not why:
+        try:
+            why=install(u,get)
+        except OSError:
+            why="disk"
+    if why:
+        if why!="same":
+            try:
+                tell([u["n"],u["r"],why])
+            except Exception:
+                tell([None,None,why])
+        return False
+    return True
+
+
+def idle():
+    return True
+
+
+# Le dépôt par le relais (conception 2026-12-13-depot-par-le-relais, section 4) : chaque dépôt
+# scellé pour la clé de chiffrement du moteur, signée par sa clé M ; la réponse du moteur scellée
+# pour ce NAS et signée par M. Le relais ne lit, ne change ni ne déplace rien.
+def e64(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def drop_kdf(shared,eph,to):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    return HKDF(algorithm=hashes.SHA256(),length=32,salt=eph+to,info=b"fulmar-drop-v1").derive(shared)
+
+
+def drop_raw(k):
+    from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+    return k.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)
+
+
+def drop_hub_key(m,rec):
+    # La clé de chiffrement du moteur, si sa clé M (ligne M du texte) l'a signée ; sinon None.
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as E
+        x=rec["x"]
+        if len(d64(x))!=32:
+            return None
+        E.from_public_bytes(d64(m)).verify(d64(rec["s"]),b"fulmar-drop-key\n"+x.encode())
+        return x
+    except Exception:
+        return None
+
+
+def drop_seal(x,box,head,body):
+    # Un dépôt scellé pour le moteur : en-tête (sorte, secret, jeton, clé du NAS), puis le corps.
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey,X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    e=X25519PrivateKey.generate()
+    to=d64(x)
+    ep=drop_raw(e)
+    k=drop_kdf(e.exchange(X25519PublicKey.from_public_bytes(to)),ep,to)
+    n=os.urandom(12)
+    c=AESGCM(k).encrypt(n,json.dumps(head,separators=(",",":")).encode()+b"\n"+body,b"fulmar-drop-deposit\n"+box.encode())
+    return e64(ep)+"."+e64(n+c)
+
+
+def drop_open_answer(m,box,key,a):
+    # La réponse du moteur : signée par sa clé M, scellée pour ce NAS ; sinon None.
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as E
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        tag=b"fulmar-drop-answer\n"+box.encode()
+        E.from_public_bytes(d64(m)).verify(d64(a["s"]),tag+b"\n"+a["e"].encode())
+        ep,_,rest=a["e"].partition(".")
+        ep,raw=d64(ep),d64(rest)
+        k=drop_kdf(key.exchange(X25519PublicKey.from_public_bytes(ep)),ep,drop_raw(key))
+        return AESGCM(k).decrypt(raw[:12],raw[12:],tag)
+    except Exception:
+        return None
+
+
+# Les crochets du programme des actions : inertes ici. Le programme des actions les remplace à la
+# ligne #@actions ; celui-ci ne lit jamais un ordre.
+def on_load():
+    pass
+
+
+def on_start():
+    pass
+
+
+def on_answer(data):
+    pass
+
+
+def outcomes():
+    return []
+
+
+def settled(told):
+    pass
+
+
+#@actions
+
+
 def main():
-    global BOOT
+    global BOOT,EPOCH
     with open(D+"task.sh") as f:
         load(f.read())
     with open(PROC+"sys/kernel/random/boot_id") as f:
         BOOT=f.read().strip()
     sec=secret()
-    st={"e":1,"info":{},"run":0,"last":-1e9,"slow":-1e9,"no":None,"ext":1,"own":0,"done":-1e9,"z":0,"a":0,"p":0}
+    EPOCH=epoch()
+    on_start()
+    st={"e":1,"info":{},"run":0,"last":-1e9,"slow":-1e9,"no":None,"ext":1,"own":0,"done":-1e9,"z":0,"a":0,"p":0,"go":0,"up":None,"told":None}
     rot=spinning()
 
     def answer(code):
@@ -314,6 +684,22 @@ def main():
             st["no"]=None
         elif code in (401,403):
             st["no"]=time.monotonic()
+
+    def refused(x):
+        # Une mise à jour refusée, dite au hub une fois (au prochain dépôt des constantes).
+        if x!=st["told"]:
+            st["up"]=x
+
+    def deposit(k,body,enroll):
+        # Un dépôt ; une réponse 200 peut porter une mise à jour signée, et des ordres, que seul le
+        # programme des actions lit.
+        code,data=send(k,body,sec,enroll)
+        answer(code)
+        if code==200 and data:
+            if not st["go"] and take_update(data,fetch,refused):
+                st["go"]=1
+            on_answer(data)
+        return code
 
     def full():
         try:
@@ -327,8 +713,7 @@ def main():
             slow=time.monotonic()-st["slow"]>=21600
             # Un relevé non déposé n'est pas refait plus tôt : le hub injoignable ne doit pas faire
             # relire DSM plus souvent (essai du 2026-12-07). Le suivant part à son heure.
-            code=send("survey",{"r":survey(st["info"],slow)},sec,st["e"])
-            answer(code)
+            code=deposit("survey",{"r":survey(st["info"],slow)},st["e"])
             if code//100==2 and slow:
                 st["slow"]=time.monotonic()
         finally:
@@ -337,7 +722,7 @@ def main():
             st["run"]=0
 
     # Premier geste : s'enrôler, pour que le jeton du texte ne puisse servir qu'à ce NAS.
-    answer(send("vitals",{"s":[]},sec,1))
+    deposit("vitals",{"s":[]},1)
     v=None
     batch=[]
     check=-1e9
@@ -345,6 +730,9 @@ def main():
     while True:
         now=time.monotonic()
         try:
+            if st["go"] and not st["run"] and idle():
+                # Mise à jour installée : le chargeur relancé en place, qui la vérifie et la lance.
+                os.execv(sys.executable,[sys.executable,"-I",D+"l.py"])
             if now-check>=60:
                 check=now
                 r=mine()
@@ -361,7 +749,7 @@ def main():
                 batch=[]
                 if now-st["no"]>=3600:
                     st["no"]=now
-                    answer(send("vitals",{"s":[]},sec,1))
+                    deposit("vitals",{"s":[]},1)
             else:
                 # Au repos (z), un réveil venu d'ailleurs fait partir le relevé au tour suivant,
                 # disque encore tournant, au lieu de le tenir éveillé jusqu'au créneau (essai du
@@ -400,11 +788,20 @@ def main():
                     st["a"]=a
                 except Exception:
                     v=None
-                if len(batch)>=6:
-                    code=send("vitals",{"s":[[round(time.monotonic()-t,1),x] for t,x in batch],"z":st["z"]},sec,st["e"])
-                    answer(code)
+                if len(batch)>=vitals_batch():
+                    told=outcomes()
+                    body={"s":[[round(time.monotonic()-t,1),x] for t,x in batch],"z":st["z"]}
+                    if told:
+                        body["o"]=told
+                    up=st["up"]
+                    if up:
+                        body["u"]=up
+                    code=deposit("vitals",body,st["e"])
                     if code//100==2:
                         batch=[]
+                        settled(told)
+                        if up:
+                            st["told"],st["up"]=up,None
         except Exception:
             time.sleep(25)
         time.sleep(max(0.5,5-(time.monotonic()-now)))

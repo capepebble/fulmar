@@ -11,6 +11,8 @@ const FRENCH: Record<string, string> = {
   not_found: "opération inconnue de cet agent",
   invalid_params: "paramètres refusés",
   unsupported: "non pris en charge par ce NAS",
+  // Lecture que le hub ne garde qu'en mémoire, pas encore revenue (2026-12-11).
+  not_kept: "pas encore relu depuis le redémarrage du hub",
   dsm_unreachable: "DSM ne répond pas",
   dsm_certificate: "le certificat de DSM a changé",
   dsm_error: "refus de DSM",

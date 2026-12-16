@@ -84,8 +84,8 @@ function newOk(lang: Locale, model: string): Verdicts {
       "1 tâche sauvegarde hors du NAS.",
     ),
     "backup.coverage": ok(
-      "Every shared folder is in a backup.",
-      "Chaque dossier partagé est dans une sauvegarde.",
+      "Every shared folder is in a Hyper Backup task.",
+      "Chaque dossier partagé est dans une tâche Hyper Backup.",
     ),
     "backup.encryption": ok(
       "Copies off the NAS encrypted.",

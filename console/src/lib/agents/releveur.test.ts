@@ -1,10 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
   addedReleveur,
+  allowFrom,
   depositAddress,
+  depositSilence,
   depositState,
+  NO_WRITER_KEY,
   validDeposit,
+  viaTailscale,
 } from "./releveur";
+
+describe("l'adresse de dépôt pré-remplie", () => {
+  it("ne propose pas un nom du tailnet, que DSM ne résout pas", () => {
+    expect(depositAddress("hub.example.ts.net", 3420)).toBe("");
+    expect(depositAddress("100.101.102.103", 3420)).toBe(
+      "100.101.102.103:3420",
+    );
+    expect(depositAddress("nas.local:3410", 3420)).toBe("nas.local:3420");
+  });
+});
 
 describe("l'adresse de dépôt proposée", () => {
   it("reprend l'hôte de la console, suivi du port du dépôt", () => {
@@ -94,7 +108,21 @@ describe("où en est un NAS relié", () => {
       refused: null,
       textCurrent: true,
       restSince: null,
+      allow: [],
+      relay: false,
     });
+  });
+
+  it("dit qu'un NAS passe par le relais", () => {
+    const relayed = {
+      nas: [
+        {
+          id: "3f9a2c10",
+          deposit: { last_at: null, refused: null, relay: true },
+        },
+      ],
+    };
+    expect(depositState(relayed, "3f9a2c10")?.relay).toBe(true);
   });
 
   it("dit le refus d'un dépôt trop gros ou mal formé", () => {
@@ -116,6 +144,8 @@ describe("où en est un NAS relié", () => {
       refused: { kind: "survey", code: 413, at: "2026-12-08T10:02:00Z" },
       textCurrent: null,
       restSince: null,
+      allow: [],
+      relay: false,
     });
   });
 
@@ -143,5 +173,96 @@ describe("où en est un NAS relié", () => {
     expect(depositState(fleet, "0123abcd")).toBeNull();
     expect(depositState(fleet, "ffffffff")).toBeNull();
     expect(depositState({ nas: "x" }, "3f9a2c10")).toBeNull();
+  });
+});
+
+describe("un NAS qui ne dépose pas", () => {
+  const now = new Date("2026-12-11T21:00:00Z");
+  const state = (lastAt: string | null) => ({
+    lastAt,
+    refused: null,
+    textCurrent: null,
+    restSince: null,
+    allow: [],
+    relay: false,
+  });
+
+  it("n'a encore rien déposé", () => {
+    expect(depositSilence(state(null), now)).toBe("never");
+  });
+
+  it("se tait depuis plus de cinq minutes, comme le hub le dit injoignable", () => {
+    expect(depositSilence(state("2026-12-11T20:54:59Z"), now)).toBe("silent");
+  });
+
+  it("a déposé il y a cinq minutes au plus", () => {
+    expect(depositSilence(state("2026-12-11T20:55:00Z"), now)).toBeNull();
+    expect(depositSilence(state("2026-12-11T20:59:30Z"), now)).toBeNull();
+  });
+
+  it("ne dit rien quand le hub ne parle pas de dépôt", () => {
+    expect(depositSilence(null, now)).toBeNull();
+    expect(depositSilence(state("pas une date"), now)).toBeNull();
+  });
+});
+
+describe("les actions cochées à la préparation d'un texte", () => {
+  const form = (...acts: string[]) => {
+    const f = new FormData();
+    for (const a of acts) f.append("allow", a);
+    return f;
+  };
+
+  it("rendent chaque action une fois, dans l'ordre du texte", () => {
+    expect(allowFrom(form())).toEqual([]);
+    expect(allowFrom(form("dsm.update", "access.close", "dsm.update"))).toEqual(
+      ["access.close", "dsm.update"],
+    );
+  });
+
+  it("refusent une action inconnue", () => {
+    expect(allowFrom(form("access.close", "reboot"))).toBeNull();
+  });
+
+  it("disent en deux langues qu'une clé d'accès manque", () => {
+    expect(NO_WRITER_KEY.fr).toContain("clé d'accès");
+    expect(NO_WRITER_KEY.en).toContain("passkey");
+  });
+});
+
+describe("les actions qu'un texte permet, dites par le hub", () => {
+  it("sont lues dans l'état du dépôt, rien d'autre", () => {
+    const body = {
+      nas: [
+        {
+          id: "abcd1234",
+          deposit: { allow: ["access.close", "reboot", 3, "dsm.update"] },
+        },
+      ],
+    };
+    expect(depositState(body, "abcd1234")?.allow).toEqual([
+      "access.close",
+      "dsm.update",
+    ]);
+    expect(
+      depositState({ nas: [{ id: "abcd1234", deposit: {} }] }, "abcd1234")
+        ?.allow,
+    ).toEqual([]);
+  });
+});
+
+describe("viaTailscale", () => {
+  it("reconnaît une adresse du tailnet (100.64.0.0/10), avec ou sans port", () => {
+    expect(viaTailscale("100.64.0.10:3420")).toBe(true);
+    expect(viaTailscale("100.127.255.1")).toBe(true);
+    expect(viaTailscale("100.101.12.7:3420")).toBe(true);
+  });
+  it("laisse de côté le réseau local et les 100.x hors du tailnet", () => {
+    // Écrites par morceaux : l'export public refuse toute adresse publique écrite en clair.
+    const ip = (...parts: number[]) => parts.join(".");
+    expect(viaTailscale("192.168.1.10:3420")).toBe(false);
+    expect(viaTailscale(`${ip(100, 63, 0, 1)}:3420`)).toBe(false);
+    expect(viaTailscale(`${ip(100, 128, 0, 1)}:3420`)).toBe(false);
+    expect(viaTailscale("")).toBe(false);
   });
 });

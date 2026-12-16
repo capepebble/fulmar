@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import sqlite3
 import tracemalloc
@@ -17,9 +18,16 @@ from nas_agent.deposit.caller import TOO_LARGE, DepositCaller
 from nas_agent.deposit.model import MAX_STRING, Invalid, parse_survey, parse_vitals
 from nas_agent.deposit.server import TooLarge, deposit_app, gunzip
 from nas_agent.deposit.store import TOKEN_TTL_S, DepositStore
-from nas_agent.dsm.gateway import DsmError, DsmNoAnswer, DsmUnreachable, DsmUnsupported
+from nas_agent.dsm.gateway import (
+    DsmError,
+    DsmNoAnswer,
+    DsmNotKept,
+    DsmUnreachable,
+    DsmUnsupported,
+)
 from nas_agent.engine import Engine, OpError
 from nas_agent.history import HistoryStore
+from nas_agent.releveur import protocol
 from nas_agent.releveur import releveur as rv
 from nas_agent.releveur.reads import encode, personal_calls, read_list
 from tests.conftest import FakeDsm, principal
@@ -52,12 +60,14 @@ def store(tmp_path, clock):
     s.close()
 
 
-def survey_body(seq=1, reads=None, boot=BOOT):
-    return {"v": 1, "k": "survey", "b": boot, "n": seq, "h": TEXT, "r": reads or []}
+def survey_body(seq=1, reads=None, boot=BOOT, epoch=None):
+    body = {"v": 1, "k": "survey", "b": boot, "n": seq, "h": TEXT, "r": reads or []}
+    return body if epoch is None else body | {"e": epoch}
 
 
-def vitals_body(seq=1, samples=None, boot=BOOT):
-    return {"v": 1, "k": "vitals", "b": boot, "n": seq, "h": TEXT, "s": samples or []}
+def vitals_body(seq=1, samples=None, boot=BOOT, epoch=None):
+    body = {"v": 1, "k": "vitals", "b": boot, "n": seq, "h": TEXT, "s": samples or []}
+    return body if epoch is None else body | {"e": epoch}
 
 
 # --- Jetons et secrets ---
@@ -185,6 +195,86 @@ def test_order_follows_the_counter_per_kind(store, clock):
     assert store.accept("nas00001", parse_vitals(vitals_body(seq=1, boot=BOOT[:-1] + "2"))) == 204
 
 
+def test_a_deposit_from_an_earlier_run_is_refused(store, clock):
+    # Revue du 2026-12-16 : par le relais, qui garde les enveloppes, un dépôt d'une marche passée
+    # du programme (avant un redémarrage) ne doit pas revenir remettre un état périmé à l'écran.
+    # Le NAS numérote ses marches (`e`, qui ne fait que croître) : le hub refuse tout recul.
+    store.authenticate(SECRET, store.issue("nas00001"))
+    first, second, unknown = BOOT, BOOT[:-1] + "2", BOOT[:-1] + "9"
+
+    def vitals(seq, boot, epoch):
+        return store.accept("nas00001", parse_vitals(vitals_body(seq=seq, boot=boot, epoch=epoch)))
+
+    def survey(seq, boot, epoch):
+        return store.accept("nas00001", parse_survey(survey_body(seq=seq, boot=boot, epoch=epoch)))
+
+    assert vitals(500, first, 1000) == 204
+    assert survey(400, first, 1000) == 204
+    clock.t += 700
+    # Le NAS redémarre : nouvelle marche, compteurs repartis.
+    assert vitals(1, second, 2000) == 204
+    # Un relevé de l'ancienne marche, retenu puis relâché, jamais vu, au compteur plus grand.
+    assert survey(450, first, 1000) == 409
+    assert survey(2, second, 2000) == 204
+    clock.t += 700
+    assert vitals(900, first, 1000) == 409
+    # Un démarrage que ce hub n'a jamais vu, d'une marche plus ancienne : il ne prend pas la
+    # place du démarrage en cours, et ne le fait pas refuser ensuite.
+    assert vitals(5, unknown, 500) == 409
+    assert vitals(3, second, 2000) == 204
+    clock.t += 700
+    # Le programme relancé sans redémarrage (mise à jour) : nouvelle marche, même démarrage.
+    assert vitals(4, second, 2001) == 204
+    clock.t += 700
+    assert vitals(9, second, 2000) == 409
+
+
+def test_a_program_without_run_number_keeps_the_old_rules_until_one_is_known(store, clock):
+    # Un programme d'avant (texte 0.3) : accepté comme avant tant que le hub ne connaît aucun
+    # numéro de marche pour ce NAS.
+    store.authenticate(SECRET, store.issue("nas00001"))
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=1))) == 204
+    clock.t += 700
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=2, epoch=2000))) == 204
+    clock.t += 700
+    # Dès qu'il en connaît un, un dépôt sans numéro est un rejeu ou un retour en arrière : un
+    # programme ne redevient jamais plus ancien.
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=3))) == 409
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=3, boot=BOOT[:-1] + "2"))) == 409
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=3, epoch=1999))) == 409
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=3, epoch=2000))) == 204
+
+
+def test_a_replaced_text_keeps_the_run_number_of_the_same_nas(store, clock):
+    # Le texte remplacé sur le même NAS (même secret, même fichier de numéro) : le numéro connu
+    # reste, aucune fenêtre ne s'ouvre où un ancien dépôt scellé avec ce secret reviendrait.
+    store.authenticate(SECRET, store.issue("nas00001"))
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=1, epoch=2000))) == 204
+    clock.t += 700
+    assert store.authenticate(SECRET, store.issue("nas00001")) == ("nas00001", 204)
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=2))) == 409
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=2, epoch=1999))) == 409
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=2, epoch=2001))) == 204
+
+
+def test_a_new_enrollment_restarts_the_run_numbers(store, clock):
+    # Un NAS dont l'horloge a été très en avance, puis réinstallé et relié de nouveau.
+    store.authenticate(SECRET, store.issue("nas00001"))
+    assert store.accept("nas00001", parse_vitals(vitals_body(seq=1, epoch=10**12))) == 204
+    clock.t += 700
+    assert store.authenticate(OTHER, store.issue("nas00001")) == ("nas00001", 204)
+    assert (
+        store.accept("nas00001", parse_vitals(vitals_body(seq=1, boot=BOOT[:-1] + "2", epoch=1000)))
+        == 204
+    )
+
+
+@pytest.mark.parametrize("bad", [0, -1, 2**53, 1.5, "12", True, None])
+def test_a_run_number_is_a_positive_integer(bad):
+    with pytest.raises(Invalid):
+        parse_vitals(vitals_body(epoch=bad) | {"e": bad})
+
+
 def test_too_frequent_deposits_are_refused(store, clock):
     store.authenticate(SECRET, store.issue("nas00001"))
     assert store.accept("nas00001", parse_vitals(vitals_body(seq=1))) == 204
@@ -294,6 +384,32 @@ def test_personal_reads_are_never_kept_at_rest(tmp_path, clock):
     again = DepositStore(path, clock=clock)
     _at, kept = again.latest_survey("nas00001")
     assert [(r.api, r.method) for r in kept.reads] == [("SYNO.Core.System", "info")]
+    again.close()
+
+
+async def test_a_personal_read_missing_after_a_restart_is_pending_not_unsupported(tmp_path, clock):
+    """Vu le 2026-12-11 sur le DS1821+ : après un redémarrage du hub, les contrôles des comptes
+    disaient « users.list n'est pas pris en charge par ce NAS ». La lecture n'est pas absente du
+    NAS : le hub ne la garde qu'en mémoire, elle revient au relevé suivant (jusqu'à six heures
+    quand les disques sont au repos)."""
+    reads = [
+        ["Core.System", "info", 3, {}, 1, {"model": "DS420+"}],
+        ["Core.User", "list", 1, {}, 1, {"users": [{"name": "alice.martin"}]}],
+    ]
+    path = tmp_path / "deposit.db"
+    store = DepositStore(path, clock=clock)
+    store.authenticate(SECRET, store.issue("nas00001"))
+    assert store.accept("nas00001", parse_survey(survey_body(reads=reads))) == 204
+    store.close()
+    again = DepositStore(path, clock=clock)
+    caller = DepositCaller(
+        lambda: again.latest_survey("nas00001"), clock=clock, transient=again.transient
+    )
+    with pytest.raises(DsmNotKept):
+        await caller.call("SYNO.Core.User", "list", max_version=1)
+    # Une lecture que le releveur n'a pas faite, elle, reste « non prise en charge ».
+    with pytest.raises(DsmUnsupported):
+        await caller.call("SYNO.Core.Share", "list", max_version=1)
     again.close()
 
 
@@ -729,3 +845,252 @@ async def test_resting_disks_keep_the_last_survey_without_alarm(age_h, resting, 
     else:
         with pytest.raises(DsmUnreachable):
             await caller.call("SYNO.Core.System", "info", max_version=3)
+
+
+# --- Les programmes servis aux chargeurs (plan 2026-12-12-ecritures-ordre-signe, tâche 4) ---
+
+
+def test_program_is_served_by_its_fingerprint(client):
+    from nas_agent.releveur.text import program, program_fingerprint
+
+    c, _history = client
+    got = c.get(f"/v1/program/{program_fingerprint()}")
+    assert got.status_code == 200 and got.content == program()
+    assert got.headers["cache-control"] == "no-store"
+    assert got.headers["content-type"].startswith("text/x-python")
+
+
+def test_program_route_needs_no_secret(client):
+    from nas_agent.releveur.text import program_fingerprint
+
+    c, _history = client
+    assert c.get(f"/v1/program/{program_fingerprint()}", headers={}).status_code == 200
+
+
+@pytest.mark.parametrize("sha", ["0" * 64, "A" * 64, "../../etc/passwd", "0" * 63])
+def test_unknown_fingerprint_is_404(client, sha):
+    c, _history = client
+    assert c.get(f"/v1/program/{sha}").status_code == 404
+
+
+def test_published_program_of_an_earlier_version_is_served(store, tmp_path, clock):
+    old = b"# Fulmar, un ancien programme\n"
+    sha = hashlib.sha256(old).hexdigest()
+    published = tmp_path / "published"
+    published.mkdir()
+    (published / f"{sha}.py").write_bytes(old)
+    with TestClient(deposit_app(store, lambda m: None, clock=clock, published=published)) as c:
+        got = c.get(f"/v1/program/{sha}")
+    assert got.status_code == 200 and got.content == old
+
+
+def test_published_file_whose_content_does_not_match_is_not_served(store, tmp_path, clock):
+    published = tmp_path / "published"
+    published.mkdir()
+    sha = hashlib.sha256(b"le vrai").hexdigest()
+    (published / f"{sha}.py").write_bytes(b"un autre")
+    with TestClient(deposit_app(store, lambda m: None, clock=clock, published=published)) as c:
+        assert c.get(f"/v1/program/{sha}").status_code == 404
+
+
+# --- Actions et clés du texte collé (plan 2026-12-12-ecritures-ordre-signe, tâche 5) ---
+
+
+def _key() -> str:
+    from tests.orders_signer import Signer
+
+    return Signer().text_key()
+
+
+def test_allow_and_keys_become_active_only_when_the_token_serves(store):
+    key = _key()
+    token = store.issue("nas00001", allow="access.close", keys=key, text_fp="f" * 64)
+    assert store.writer("nas00001") is None and store.active_text("nas00001") is None
+    assert store.authenticate(SECRET, token) == ("nas00001", 204)
+    allow, keys = store.writer("nas00001")
+    assert allow == frozenset({"access.close"}) and keys == protocol.parse_keys(key)
+    assert store.active_text("nas00001") == "f" * 64
+
+
+def test_replacing_the_text_keeps_the_old_writer_until_the_new_one_is_pasted(store):
+    key = _key()
+    store.authenticate(SECRET, store.issue("nas00001", "access.close", key, "a" * 64))
+    second = store.issue("nas00001", allow="", keys="", text_fp="b" * 64)
+    assert store.writer("nas00001")[0] == frozenset({"access.close"})
+    assert store.active_text("nas00001") == "a" * 64
+    # Le même NAS recolle le nouveau texte : son releveur garde son secret, le jeton sert.
+    assert store.authenticate(SECRET, second) == ("nas00001", 204)
+    assert store.writer("nas00001") is None
+    assert store.active_text("nas00001") == "b" * 64
+
+
+def test_read_only_member_is_not_a_writer(store):
+    store.authenticate(SECRET, store.issue("nas00001", text_fp="c" * 64))
+    assert store.writer("nas00001") is None
+    assert store.writer("unknown0") is None
+
+
+def test_revoked_key_is_remembered_across_restart(tmp_path, clock):
+    from tests.orders_signer import Signer
+
+    gone, kept = Signer(), Signer()
+    path = tmp_path / "deposit.db"
+    s = DepositStore(path, clock=clock)
+    s.revoke_key(protocol.b64e(gone.raw))
+    s.close()
+    s = DepositStore(path, clock=clock)
+    assert s.is_revoked(gone.raw) and not s.is_revoked(kept.raw)
+    s.close()
+
+
+def test_an_older_deposit_database_gains_the_writer_columns(tmp_path, clock):
+    path = tmp_path / "deposit.db"
+    DepositStore(path, clock=clock).close()
+    c = sqlite3.connect(path)
+    for column in ("allow_pending", "keys_pending", "text_pending", "allow", "keys", "text_active"):
+        c.execute(f"ALTER TABLE member DROP COLUMN {column}")
+    c.commit()
+    c.close()
+    s = DepositStore(path, clock=clock)
+    s.authenticate(SECRET, s.issue("nas00001", "dsm.update", _key(), "d" * 64))
+    assert s.writer("nas00001")[0] == frozenset({"dsm.update"})
+    s.close()
+
+
+# --- Ordres en réponse aux dépôts, issues dans les constantes (plan …ordre-signe, tâche 7) ---
+
+OID = "0d" * 32
+
+
+def _queued(store, clock, member="nas00001", text=TEXT, oid=OID, na_in=600):
+    """Un NAS relié par un texte qui écrit, d'empreinte `text`, et un ordre en attente pour lui."""
+    store.authenticate(SECRET, store.issue(member, "access.close", _key(), text))
+    store.add_order(
+        oid,
+        '{"act":"access.close"}',
+        json.dumps({"id": "i", "cd": "c", "ad": "a", "sig": "s"}),
+        "access.close",
+        clock.t + na_in,
+        {member: ("queued", None)},
+    )
+
+
+def _deposit_app(store, clock, **kw):
+    return TestClient(deposit_app(store, lambda m: None, clock=clock, **kw))
+
+
+def test_deposit_answers_200_with_queued_orders(store, clock):
+    _queued(store, clock)
+    with _deposit_app(store, clock) as c:
+        r = c.post(
+            "/v1/vitals",
+            content=gzip.compress(json.dumps(vitals_body()).encode()),
+            headers={"Authorization": f"Fulmar {SECRET}", "Content-Encoding": "gzip"},
+        )
+    assert r.status_code == 200
+    assert r.json() == {
+        "o": [
+            {
+                "order": '{"act":"access.close"}',
+                "asr": {"id": "i", "cd": "c", "ad": "a", "sig": "s"},
+            }
+        ]
+    }
+    assert store.recent_orders()[0]["targets"][0]["state"] == "sent"
+
+
+def test_orders_are_sent_once(store, clock):
+    _queued(store, clock)
+    hd = {"Authorization": f"Fulmar {SECRET}", "Content-Encoding": "gzip"}
+    with _deposit_app(store, clock) as c:
+        assert (
+            c.post(
+                "/v1/vitals", content=gzip.compress(json.dumps(vitals_body()).encode()), headers=hd
+            ).status_code
+            == 200
+        )
+        clock.t += 30
+        again = c.post(
+            "/v1/vitals", content=gzip.compress(json.dumps(vitals_body(seq=2)).encode()), headers=hd
+        )
+    assert again.status_code == 204
+
+
+def test_no_order_goes_to_a_releveur_of_another_version(store, clock):
+    _queued(store, clock, text="ee" * 32)
+    with _deposit_app(store, clock) as c:
+        r = c.post(
+            "/v1/vitals",
+            content=gzip.compress(json.dumps(vitals_body()).encode()),
+            headers={"Authorization": f"Fulmar {SECRET}", "Content-Encoding": "gzip"},
+        )
+    assert r.status_code == 204
+    assert store.recent_orders()[0]["targets"][0]["state"] == "queued"
+
+
+def test_expired_orders_are_not_sent(store, clock):
+    _queued(store, clock, na_in=-400)
+    with _deposit_app(store, clock) as c:
+        r = c.post(
+            "/v1/vitals",
+            content=gzip.compress(json.dumps(vitals_body()).encode()),
+            headers={"Authorization": f"Fulmar {SECRET}", "Content-Encoding": "gzip"},
+        )
+    assert r.status_code == 204
+
+
+def test_outcomes_in_vitals_are_recorded(store, clock):
+    _queued(store, clock)
+    seen = []
+    hd = {"Authorization": f"Fulmar {SECRET}", "Content-Encoding": "gzip"}
+    with _deposit_app(store, clock, on_outcome=lambda *a: seen.append(a)) as c:
+        c.post("/v1/vitals", content=gzip.compress(json.dumps(vitals_body()).encode()), headers=hd)
+        clock.t += 30
+        body = vitals_body(seq=2) | {"o": [[OID, "done", None, "telnet closed"]]}
+        assert (
+            c.post(
+                "/v1/vitals", content=gzip.compress(json.dumps(body).encode()), headers=hd
+            ).status_code
+            == 204
+        )
+    target = store.recent_orders()[0]["targets"][0]
+    assert (target["state"], target["code"], target["detail"]) == ("done", None, "telnet closed")
+    assert seen == [("nas00001", OID, "done", None, "telnet closed")]
+
+
+def test_an_outcome_for_an_order_of_another_nas_changes_nothing(store, clock):
+    _queued(store, clock, member="nas00002")
+    store.authenticate(SECRET, store.issue("nas00001", text_fp=TEXT))
+    body = vitals_body() | {"o": [[OID, "done", None, ""]]}
+    with _deposit_app(store, clock) as c:
+        c.post(
+            "/v1/vitals",
+            content=gzip.compress(json.dumps(body).encode()),
+            headers={"Authorization": f"Fulmar {SECRET}", "Content-Encoding": "gzip"},
+        )
+    assert store.recent_orders()[0]["targets"][0]["state"] == "queued"
+
+
+@pytest.mark.parametrize(
+    "outcomes",
+    [
+        [["x", "done", None, ""]],
+        [[OID, "exploded", None, ""]],
+        [[OID, "done", "1", ""]],
+        [[OID, "done", None, "x" * 201]],
+        [[OID, "done", None, "a\nb"]],
+        [[OID, "done", None]],
+        [[OID, "done", None, ""]] * 17,
+        "nope",
+    ],
+)
+def test_malformed_outcomes_refuse_the_deposit_400(outcomes):
+    with pytest.raises(Invalid):
+        parse_vitals(vitals_body() | {"o": outcomes})
+
+
+def test_unanswered_order_expires(store, clock):
+    _queued(store, clock)
+    store.deliver("nas00001", TEXT)
+    clock.t += 600 + 901
+    assert store.recent_orders()[0]["targets"][0]["state"] == "expired"

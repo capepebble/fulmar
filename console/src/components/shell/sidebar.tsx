@@ -142,8 +142,8 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
       <div className="mt-auto flex flex-col gap-3 px-2.5">
         <p className="meta m-0 leading-[1.45]">
           {tr(lang, {
-            en: "State and charts read by each NAS’s agent.",
-            fr: "État et courbes lus par l'agent de chaque NAS.",
+            en: "State and charts sent by each NAS’s task.",
+            fr: "État et courbes envoyés par la tâche de chaque NAS.",
           })}
         </p>
         <span className="flex items-center gap-2">

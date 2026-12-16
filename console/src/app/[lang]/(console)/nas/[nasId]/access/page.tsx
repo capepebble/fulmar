@@ -5,7 +5,7 @@ import type { Locale } from "@/i18n";
 import { readAccess } from "@/lib/agents/access-read";
 import { loadAgents } from "@/lib/agents/config";
 import type { DepositState } from "@/lib/agents/releveur";
-import { releveurState } from "@/lib/agents/setup";
+import { licenceStatus, releveurState } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { tabMetadata } from "@/lib/fleet/page";
 import type { Nas } from "@/lib/fleet/types";
@@ -37,6 +37,8 @@ function demoDeposit(): DepositState {
     refused: null,
     textCurrent: true,
     restSince: null,
+    allow: [],
+    relay: false,
   };
 }
 
@@ -48,9 +50,10 @@ function consoleHost(host: string | null): string | null {
 async function Access({ nas, lang }: { nas: Nas; lang: Locale }) {
   const agent = loadAgents().find((a) => a.id === nas.id);
   // Un NAS du parc : l'état des dépôts de sa tâche, lu au hub.
-  const [view, deposit] = await Promise.all([
+  const [view, deposit, licence] = await Promise.all([
     readAccess(nas.id, nas.live, lang),
     !nas.live ? demoDeposit() : agent?.releveur ? releveurState(nas.id) : null,
+    agent?.member ? licenceStatus() : null,
   ]);
   return (
     <AccessSection
@@ -63,6 +66,7 @@ async function Access({ nas, lang }: { nas: Nas; lang: Locale }) {
       host={consoleHost((await headers()).get("host"))}
       now={new Date()}
       tz={consoleTimeZone()}
+      licensed={licence?.active === true}
     />
   );
 }

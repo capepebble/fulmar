@@ -32,6 +32,11 @@ class Volume(BaseModel):
     size_total_bytes: int | None
     size_used_bytes: int | None
     used_pct: float | None
+    status_from_space: bool = Field(
+        False,
+        description='A status other than "normal" that only reflects the space used (DSM says '
+        '"attention" when a volume is almost full), with no RAID or disk trouble.',
+    )
 
 
 class Pool(BaseModel):
@@ -46,6 +51,11 @@ class Pool(BaseModel):
     )
     scrubbing_last_at: str | None = Field(description="Last data scrubbing, ISO 8601 UTC.")
     scrubbing_scheduled: bool | None
+    status_from_space: bool = Field(
+        False,
+        description='A status other than "normal" that only reflects the space used (DSM says '
+        '"attention" when a volume is almost full), with no RAID or disk trouble.',
+    )
 
 
 class Disk(BaseModel):
@@ -106,6 +116,21 @@ def _disk(item) -> Disk:
     )
 
 
+def _from_space(status: str | None, space) -> bool:
+    """DSM 7.4 tire l'état d'un volume, et de son groupe, de sa place : presque plein, il dit
+    « attention » (`space_status.detail` « fs_almost_full ») sans que rien ne soit dégradé (vu le
+    2026-12-11 sur un DS1821+). Vrai si l'état hors « normal » est exactement celui que donne la
+    place, et que la place parle de remplissage."""
+    s = as_map(space)
+    reason = f"{as_str(s.get('detail')) or ''} {as_str(s.get('status')) or ''}"
+    return (
+        status is not None
+        and status not in HEALTHY
+        and as_str(s.get("summary_status")) == status
+        and "full" in reason
+    )
+
+
 def _volume(item) -> Volume:
     m = as_map(item)
     size = as_map(m.get("size"))
@@ -120,6 +145,7 @@ def _volume(item) -> Volume:
         size_total_bytes=total,
         size_used_bytes=used,
         used_pct=pct(used, total),
+        status_from_space=_from_space(as_str(m.get("status")), m.get("space_status")),
     )
 
 
@@ -150,15 +176,23 @@ def _epoch(value) -> str | None:
 def _pool(item) -> Pool:
     m = as_map(item)
     raid = as_str(m.get("device_type"))
+    status, failures = as_str(m.get("status")), as_int(m.get("disk_failure_number"))
+    # Un disque qui n'est plus « normal » dans le RAID, ou une panne comptée : l'« attention »
+    # ne vient plus seulement de la place.
+    devices = [
+        as_map(d) for r in as_list(m.get("raids")) for d in as_list(as_map(r).get("devices"))
+    ]
+    sound = failures == 0 and all(as_str(d.get("status")) in HEALTHY for d in devices)
     return Pool(
         id=as_str(m.get("id")),
-        status=as_str(m.get("status")),
+        status=status,
         raid=raid,
         disks=[str(d) for d in as_list(m.get("disks"))],
         disk_failures=as_int(m.get("disk_failure_number")),
         redundant=True if raid in _REDUNDANT else False if raid in _NOT_REDUNDANT else None,
         scrubbing_last_at=_epoch(m.get("last_done_time")),
         scrubbing_scheduled=as_bool(m.get("is_scheduled")),
+        status_from_space=sound and _from_space(status, m.get("space_status")),
     )
 
 

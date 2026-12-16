@@ -7,6 +7,7 @@ import { StateBadge, ToneBadge } from "@/components/ui/badge";
 import { type TabItem, Tabs } from "@/components/ui/tabs";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { releveurState } from "@/lib/agents/setup";
 import { listNasIds, nasName } from "@/lib/fleet";
 import { hasHyperBackup } from "@/lib/fleet/applies";
 import { nasFromParams } from "@/lib/fleet/page";
@@ -66,6 +67,63 @@ function tabsFor(nas: Nas, lang: Locale): TabItem[] {
       ? { count: failedTasks, tone: "crit" as const }
       : {}),
   }));
+}
+
+/** Ce qu'il faut faire, en haut de la page du NAS, là où l'on regarde : une tâche d'une version
+ * précédente (texte à remplacer, une fois), ou un NAS qui n'a jamais rien envoyé. Un utilisateur
+ * seul doit trouver le geste sans aide. */
+async function TaskNotice({
+  nasId,
+  name,
+  lang,
+}: {
+  nasId: string;
+  name: string;
+  lang: Locale;
+}) {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const state = await releveurState(nasId);
+  if (!state) return null;
+  const silent = state.lastAt === null && state.refused === null;
+  const older = state.textCurrent === false;
+  if (!silent && !older) return null;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--warn)] bg-warn-bg px-4 py-3"
+    >
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <p className="m-0 font-semibold text-[14px]">
+          {older
+            ? t(
+                `${name} needs a new text, once`,
+                `${name} attend un nouveau texte, une seule fois`,
+              )
+            : t(
+                `Nothing received from ${name} yet`,
+                `Rien reçu de ${name} pour l'instant`,
+              )}
+        </p>
+        <p className="m-0 text-[13.5px] text-fg-2">
+          {older
+            ? t(
+                "Its task in DSM comes from an earlier version of Fulmar. Prepare the new text here, then paste it in place of the old one in the same task. Two minutes; afterwards, updates need nothing in DSM.",
+                "Sa tâche dans DSM vient d'une version précédente de Fulmar. Préparez le nouveau texte ici, puis collez-le à la place de l'ancien dans la même tâche. Deux minutes ; ensuite, les mises à jour ne demandent plus rien dans DSM.",
+              )
+            : t(
+                "Was the task run in DSM? Through Tailscale, DSM must be allowed to connect out (one boot-up task, see “Nothing arriving?” in Access) and the deposit address must be the hub's 100.x address.",
+                "La tâche a-t-elle été exécutée dans DSM ? Par Tailscale, DSM doit pouvoir se connecter vers le tailnet (une tâche de démarrage, voir « Rien n'arrive ? » dans Accès) et l'adresse de dépôt doit être l'adresse en 100.x du hub.",
+              )}
+        </p>
+      </div>
+      <Link
+        href={`/nas/${nasId}/access#remplacer`}
+        className="btn btn-primary shrink-0"
+      >
+        {t("Replace the text", "Remplacer le texte")}
+      </Link>
+    </div>
+  );
 }
 
 /** En-tête d'un NAS : nom, badges de compte, contexte, lecture, puis ses onglets. */
@@ -146,6 +204,9 @@ async function NasHeader({ params }: { params: NasParams }) {
           </div>
         ) : null}
       </PageHeader>
+      {nas.live ? (
+        <TaskNotice nasId={nas.id} name={nas.name} lang={lang} />
+      ) : null}
       <Tabs
         items={tabsFor(nas, lang)}
         label={t("NAS sections", "Sections du NAS")}

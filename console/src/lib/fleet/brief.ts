@@ -409,7 +409,7 @@ export function briefTiles(
   }
 
   // Machine : les constantes du moment ; depuis le 2026-11-26, le ton des contrôles Système et
-  // Conteneurs (DSM joignable, processeur, mémoire, températures, heure, conteneurs).
+  // Conteneurs (NAS joignable, processeur, mémoire, températures, heure, conteneurs).
   const v = nas.vitals;
   const machine = groupLight(nas, ["system", "containers"]);
   const machineBad = machine && machine !== "ok" && machine !== "muted";

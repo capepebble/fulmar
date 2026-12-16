@@ -167,6 +167,14 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
     )
     assert checks["storage.redundancy"]["items"] == ["/volume1 : SHR sans protection"]
     assert checks["backup.coverage"]["items"] == ["Compta été", "docker", "homes"]
+    # Fulmar ne lit que les tâches Hyper Backup : il ne dit pas « dans aucune sauvegarde »
+    # (réplication, Cloud Sync, USB Copy lui échappent ; vu le 2026-12-11 sur le DS1821+).
+    assert checks["backup.coverage"]["observed"] == (
+        "3 dossiers partagés dans aucune tâche Hyper Backup."
+    )
+    assert checks["backup.coverage"]["expected"] == (
+        "Chaque dossier partagé est dans une tâche Hyper Backup."
+    )
     assert checks["accounts.password_policy"]["items"] == [
         "longueur minimale 8 (au moins 10 attendus)",
         "mots de passe courants acceptés",

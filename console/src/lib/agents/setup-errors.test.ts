@@ -41,3 +41,28 @@ describe("refus du hub", () => {
     }
   });
 });
+
+describe("refus de la licence des actions", () => {
+  it("dit que les actions viennent avec Perso ou Pro", () => {
+    for (const code of ["licence_required", "plan_required"]) {
+      const texts = setupProblem({ status: 402, code });
+      expect(texts.fr).toMatch(/Perso ou Pro/);
+      expect(texts.en).toMatch(/Perso or Pro/);
+    }
+  });
+  it("dit qu'il n'y a plus de place", () => {
+    expect(setupProblem({ status: 402, code: "licence_full" }).fr).toMatch(
+      /place/,
+    );
+  });
+  it("dit un code faux, un hub de trop, un service injoignable", () => {
+    expect(setupProblem({ status: 401, code: "bad_code" }).fr).toMatch(/code/i);
+    expect(setupProblem({ status: 409, code: "too_many_keys" }).fr).toMatch(
+      /cinq/i,
+    );
+    expect(setupProblem({ status: 503, code: "unavailable" }).fr).toMatch(
+      /Cape Pebble/,
+    );
+    expect(setupProblem({ status: 409, code: "no_claim" }).fr).toMatch(/code/);
+  });
+});

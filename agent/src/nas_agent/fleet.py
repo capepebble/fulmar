@@ -18,15 +18,16 @@ import logging
 import re
 import secrets
 import shutil
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.routing import BaseRoute, Match, Mount, NoMatchFound, get_route_path
 from starlette.types import Receive, Scope, Send
 
@@ -37,8 +38,14 @@ from nas_agent.deposit.caller import DepositCaller
 from nas_agent.deposit.store import DepositStore
 from nas_agent.engine import OpError
 from nas_agent.history import HistoryStore
+from nas_agent.licence import Licence, LicenceError
+from nas_agent.orders import PrepareBody, SubmitBody, prepare, recent, submit
 from nas_agent.setup import MEMBER_SCOPES, ensure_console_token, write_private
 from nas_agent.tokens import Principal
+from nas_agent.update import UpdateBody
+from nas_agent.update import approve as approve_update
+from nas_agent.update import prepare as prepare_update
+from nas_agent.update import status as update_status
 
 if TYPE_CHECKING:
     from nas_agent.app_factory import Runtime
@@ -73,14 +80,71 @@ class Member:
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]*$")
 
 
-class ReleveurBody(BaseModel):
-    """« Ajouter un NAS » : son nom et son lieu pour la console, et l'adresse de dépôt telle que
-    le NAS doit la joindre (`hôte:port`, celle de la console et le port du dépôt)."""
+WriteAct = Literal["access.close", "packages.update", "dsm.update"]
+
+
+class LicenceStartBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=320)
+    lang: Literal["fr", "en"] = "fr"
+
+
+class LicenceClaimBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=320)
+    code: str = Field(pattern=r"^[0-9]{8}$")
+    label: str = Field(default="Fulmar", max_length=60)
+
+
+class TextBody(BaseModel):
+    """Ce que porte un texte au-delà de son NAS : l'adresse de dépôt telle que le NAS doit la
+    joindre (`hôte:port`, celle de la console et le port du dépôt), les actions permises sur
+    ordre signé et les clés d'accès admises (lignes `A` et `K` ; rien : lecture seule)."""
 
     model_config = ConfigDict(extra="forbid")
+    deposit: str | None = Field(default=None, min_length=3, max_length=260)
+    allow: list[WriteAct] = Field(default_factory=list, max_length=3)
+    keys: list[str] = Field(default_factory=list, max_length=4)
+    # Par le relais (conception 2026-12-13-depot-par-le-relais) : le NAS dépose chez Cape Pebble,
+    # chiffré pour ce hub, sans rien ouvrir ; Perso ou Pro.
+    relay: bool = False
+
+    @field_validator("deposit")
+    @classmethod
+    def _address(cls, value: str | None) -> str | None:
+        from nas_agent.releveur.text import valid_deposit_address
+
+        if value is not None and not valid_deposit_address(value):
+            raise ValueError("host:port, as the NAS reaches it")
+        return value
+
+    @field_validator("keys")
+    @classmethod
+    def _keys(cls, value: list[str]) -> list[str]:
+        from nas_agent.releveur.text import _valid_key
+
+        if len(set(value)) != len(value) or not all(map(_valid_key, value)):
+            raise ValueError("passkeys: ES256 or Ed25519, on an HTTPS console, each once")
+        return value
+
+    @model_validator(mode="after")
+    def _writer(self) -> TextBody:
+        if len(set(self.allow)) != len(self.allow):
+            raise ValueError("each allowed action once")
+        if self.allow and not self.keys:
+            raise ValueError("allowing an action needs at least one passkey")
+        if self.keys and not self.allow:
+            raise ValueError("passkeys only come with allowed actions")
+        if not self.relay and self.deposit is None:
+            raise ValueError("a deposit address, or the relay")
+        return self
+
+
+class ReleveurBody(TextBody):
+    """« Ajouter un NAS » : son nom et son lieu pour la console, et ce que porte son texte."""
+
     name: str = Field(min_length=1, max_length=64)
     place: str = Field(default="", max_length=64)
-    deposit: str = Field(min_length=3, max_length=260)
 
     @field_validator("name", "place")
     @classmethod
@@ -90,14 +154,12 @@ class ReleveurBody(BaseModel):
             raise ValueError("no control characters")
         return value
 
-    @field_validator("deposit")
-    @classmethod
-    def _address(cls, value: str) -> str:
-        from nas_agent.releveur.text import valid_deposit_address
 
-        if not valid_deposit_address(value):
-            raise ValueError("host:port, as the NAS reaches it")
-        return value
+class RevokedKeyBody(BaseModel):
+    """Une clé d'accès retirée de la console : sa clé brute, en base64url."""
+
+    model_config = ConfigDict(extra="forbid")
+    raw: str = Field(pattern=r"^(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9_-]{86})$")
 
 
 def current_text_fingerprint() -> str:
@@ -151,10 +213,14 @@ class Fleet:
         audit: AuditLog,
         build: BuildRuntime,
         deposits: DepositStore | None = None,
+        licence: Licence | None = None,
     ):
         if hub.console_token_file is None:
             raise ValueError("The fleet lives in the engine's project only.")
         self.hub = hub
+        # La licence des actions (conception 2026-12-12-actions-payantes) : sans elle, des textes
+        # libres seulement.
+        self.licence = licence
         self.audit = audit
         self.build = build
         # Les relevés des NAS reliés par le releveur (hub sans mot de passe).
@@ -243,6 +309,7 @@ class Fleet:
             mute_s=self.hub.audit.unreachable_minutes * 60,
             text=lambda: store.text_of(member_id),
             resting=lambda: store.rest_since(member_id),
+            transient=store.transient,
         )
 
     def history_for(self, member_id: str) -> HistoryStore | None:
@@ -311,23 +378,18 @@ class Fleet:
         """Un NAS de plus, relié par le releveur : son jeton à usage unique, le texte à coller dans
         DSM, et l'heure où ce jeton cesse de valoir. Le NAS est servi aussitôt, injoignable
         jusqu'à son premier dépôt."""
-        from nas_agent.deposit.cert import pin_of
         from nas_agent.deposit.store import TOKEN_TTL_S
-        from nas_agent.releveur.text import build_text
 
+        self._deposit_ready()
         store = self.deposits
-        cert = self.hub.deposit_cert
-        if store is None or cert is None or not cert.is_file():
-            raise OpError(
-                "deposit_certificate_missing",
-                503,
-                "The deposit address has no certificate yet: is the console running?",
-            )
         async with self._lock:
             if len(self.members) >= self.hub.fleet_max:
                 raise OpError("fleet_full", 409, "This hub follows as many NAS as it may.")
+            member_id = self._new_id()
+            program_sha = await self._actions_program(member_id, body.allow)
+            box = await self._relay_box() if body.relay else None
             member = Member(
-                id=self._new_id(),
+                id=member_id,
                 added_at=datetime.now(UTC).isoformat(timespec="seconds"),
                 name=body.name,
                 place=body.place,
@@ -338,8 +400,7 @@ class Fleet:
                 directory / "nas.json",
                 json.dumps(member.public(), indent=2) + "\n",
             )
-            token = store.issue(member.id)
-            text = build_text(body.deposit, [pin_of(cert)], token)
+            _token, text = self._issue_text(member.id, body, program_sha, box)
             try:
                 await self._start(member)
             except BaseException:
@@ -358,6 +419,186 @@ class Fleet:
         )
         expires = datetime.now(UTC) + timedelta(seconds=TOKEN_TTL_S)
         return member, text, expires
+
+    async def refresh_licence(self, extra: list[str] | tuple[str, ...] = ()) -> None:
+        """Le jeton du jour pour les NAS dont le texte permet une action, et `extra`."""
+        if self.licence is None or self.deposits is None:
+            return
+        await self.licence.refresh([*self.deposits.actions_members(), *extra])
+
+    async def _actions_program(self, member_id: str, allow: list[str]) -> str | None:
+        """L'empreinte du programme des actions à épingler dans un texte qui permet `allow`, une
+        fois la place de ce NAS prise ; None pour un texte libre (conception
+        2026-12-12-actions-payantes, sections 3 et 7)."""
+        if not allow:
+            return None
+        licence = self.licence
+        if licence is None or not licence.status()["active"]:
+            raise OpError(
+                "licence_required",
+                402,
+                "Actions come with Perso or Pro: add your licence to this hub first.",
+            )
+        await self.refresh_licence((member_id,))
+        current = licence.current_program()
+        if current is None:
+            raise OpError(
+                "licence_unavailable",
+                503,
+                "The actions program is not available yet: try again in a moment.",
+            )
+        if member_id not in licence.granted():
+            raise OpError(
+                "licence_full",
+                402,
+                "Your plan has no free place for one more NAS with actions.",
+            )
+        return current["r"]
+
+    def text_fingerprints(self) -> set[str]:
+        """Les empreintes des textes de ce chargeur : le texte libre, celui qui épingle le
+        programme des actions en vigueur, et ceux qui épinglent un programme plus ancien signé
+        par Cape Pebble. Un NAS mis à jour par signature garde son texte collé, qui épingle
+        l'ancien programme : ce n'est pas un texte à recoller (conception
+        2026-12-13-mise-a-jour-signee) ; seul un autre chargeur l'est."""
+        from nas_agent.releveur.text import current_text_fingerprint as fingerprint
+        from nas_agent.update import signed_free_programs
+
+        out = {fingerprint()}
+        current = self.licence.current_program() if self.licence is not None else None
+        if current is not None:
+            out.add(fingerprint(current["r"]))
+        out.update(fingerprint(r) for r in signed_free_programs())
+        if self.licence is not None:
+            out.update(fingerprint(r) for r in self.licence.signed_programs())
+        return out
+
+    async def _relay_box(self) -> str:
+        """Une boîte du relais pour un NAS qui dépose par lui (Perso ou Pro)."""
+        from nas_agent.licence import LicenceError
+
+        if self.licence is None:
+            raise OpError("licence_required", 402, "The relay comes with Perso or Pro.")
+        try:
+            return await self.licence.drop_box()
+        except LicenceError as err:
+            raise OpError(err.code, err.status, str(err)) from err
+
+    def _issue_text(
+        self,
+        member_id: str,
+        body: TextBody,
+        program_sha: str | None = None,
+        box: str | None = None,
+    ) -> tuple[str, str]:
+        """Un jeton à usage unique et le texte qui le porte. Les actions et les clés attendent que
+        ce jeton serve (le texte réellement collé fait foi) ; l'empreinte attendue des dépôts est
+        celle des textes de cette version, la même pour tous les NAS : libre, ou qui épingle le
+        programme des actions `program_sha`."""
+        from nas_agent.deposit.cert import pin_of
+        from nas_agent.releveur.text import WRITE_ACTS, build_text
+        from nas_agent.releveur.text import current_text_fingerprint as fingerprint
+        from nas_agent.update import hub_public_key
+
+        store, cert = self.deposits, self.hub.deposit_cert
+        if store is None or cert is None:
+            raise OpError("deposit_certificate_missing", 503, "The deposit address is not ready.")
+        allow = [a for a in WRITE_ACTS if a in body.allow]
+        token = store.issue(
+            member_id, ",".join(allow), ",".join(body.keys), fingerprint(program_sha)
+        )
+        if box is not None:
+            store.set_box(member_id, box)
+        relay = box is not None and self.licence is not None
+        return token, build_text(
+            self.licence.relay_address() if relay else body.deposit,
+            [] if relay else [pin_of(cert)],
+            token,
+            member_id,
+            allow,
+            body.keys,
+            program_sha=program_sha,
+            hub_key=hub_public_key(self.hub.data_dir),
+            box=box or "",
+        )
+
+    def _deposit_ready(self) -> None:
+        cert = self.hub.deposit_cert
+        if self.deposits is None or cert is None or not cert.is_file():
+            raise OpError(
+                "deposit_certificate_missing",
+                503,
+                "The deposit address has no certificate yet: is the console running?",
+            )
+
+    async def replace_text(
+        self, member_id: str, body: TextBody, principal: Principal, ip: str
+    ) -> tuple[Member, str, datetime]:
+        """« Remplacer le texte » : un nouveau jeton et un nouveau texte pour un NAS déjà relié,
+        avec d'autres actions ou d'autres clés. L'ancien texte vaut jusqu'à ce que le nouveau
+        soit collé (son jeton sert)."""
+        from nas_agent.deposit.store import TOKEN_TTL_S
+
+        self._deposit_ready()
+        async with self._lock:
+            member = self.members.get(member_id) if _ID.match(member_id) else None
+            if member is None:
+                raise OpError("not_found", 404, "This hub does not follow this NAS.")
+            program_sha = await self._actions_program(member.id, body.allow)
+            # Un NAS relié par le relais garde sa boîte ; on peut aussi l'y passer.
+            box = self.deposits.box_of(member.id) if self.deposits is not None else None
+            if body.relay and box is None:
+                box = await self._relay_box()
+            _token, text = self._issue_text(member.id, body, program_sha, box)
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.text",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, "allow": body.allow, "keys": len(body.keys)},
+        )
+        return member, text, datetime.now(UTC) + timedelta(seconds=TOKEN_TTL_S)
+
+    def order_outcome(
+        self, member_id: str, order_id: str, state: str, code: int | None, detail: str
+    ) -> None:
+        """L'issue d'un ordre rendue par un NAS : au journal, et en alerte si elle a échoué ou si
+        le NAS l'a refusé (service d'alertes de ce NAS)."""
+        from nas_agent.orders import outcome_event
+
+        self.audit.record(
+            channel="internal",
+            op="agent.orders.outcome",
+            token_id=None,
+            client_ip=None,
+            outcome="ok" if state in ("running", "done") else "error",
+            params={"id": member_id, "order": order_id[:16], "state": state, "code": code},
+        )
+        runtime = self._runtimes.get(member_id)
+        notify = getattr(runtime, "notify", None)
+        act = None
+        if self.deposits is not None:
+            act = next(
+                (o["act"] for o in self.deposits.recent_orders(200) if o["id"] == order_id), None
+            )
+        if notify is not None and act is not None:
+            event = outcome_event(act, state, code, detail, notify.lang)
+            if event is not None:
+                notify.add_event(event)
+
+    def revoke_key(self, raw: str, principal: Principal, ip: str) -> None:
+        self._deposit_ready()
+        if self.deposits is not None:
+            self.deposits.revoke_key(raw)
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.revoke_key",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"key": raw[:8]},
+        )
 
     def deposit_state(self, member: Member) -> dict[str, Any] | None:
         """Où en est un NAS relié par le releveur : dernier dépôt, dernier refus, empreinte du
@@ -379,10 +620,15 @@ class Fleet:
             if refused
             else None,
             "text": text,
-            "text_current": text == current_text_fingerprint() if text else None,
+            "text_current": text in self.text_fingerprints() if text else None,
             # Disques au repos, relevé complet en attente de leur réveil (conception du
             # 2026-12-09) : depuis quand, ou None.
             "rest_since": datetime.fromtimestamp(rest, UTC).isoformat() if rest else None,
+            # Les actions que le texte réellement collé permet sur ordre signé (conception
+            # 2026-12-11-ecritures-ordre-signe) ; vide : lecture seule.
+            "allow": sorted(writer[0]) if (writer := store.writer(member.id)) else [],
+            # Relié par le relais (conception 2026-12-13-depot-par-le-relais) : aucune adresse.
+            "relay": store.box_of(member.id) is not None,
         }
 
     async def remove(self, member_id: str, principal: Principal, ip: str) -> None:
@@ -407,6 +653,8 @@ class Fleet:
             outcome="ok",
             params={"id": member_id, "kind": "releveur"},
         )
+        # Sa place aux actions se libère au relais (quatorze jours plus tard).
+        await self.refresh_licence()
 
 
 async def _serve(runtime: Runtime, ready: asyncio.Future[None], stop: asyncio.Event) -> None:
@@ -483,6 +731,125 @@ def add_fleet_routes(
     async def add_releveur(request: Request, body: ReleveurBody) -> dict[str, Any]:
         principal, ip = manager(request, "agent.fleet.add")
         member, text, expires = await fleet.add_releveur(body, principal, ip)
+        from nas_agent.releveur.text import text_fingerprint
+
+        return {
+            "nas": member.public(),
+            "text": text,
+            "fingerprint": text_fingerprint(text),
+            "characters": len(text),
+            "expires_at": expires.isoformat(timespec="seconds"),
+        }
+
+    def console(request: Request, op: str) -> tuple[Principal, str]:
+        from nas_agent.setup import is_console
+
+        principal, ip = manager(request, op)
+        if not is_console(principal):
+            raise OpError("forbidden", 403, "Only the console prepares and sends signed orders.")
+        return principal, ip
+
+    @app.post("/v1/orders/prepare", include_in_schema=False)
+    async def prepare_order(request: Request, body: PrepareBody) -> dict[str, Any]:
+        console(request, "agent.orders.prepare")
+        return await prepare(fleet, body, time.time())
+
+    @app.post("/v1/orders", include_in_schema=False)
+    async def submit_order(request: Request, body: SubmitBody) -> dict[str, Any]:
+        principal, ip = console(request, "agent.orders.submit")
+        return submit(fleet, body, principal, ip, time.time())
+
+    @app.get("/v1/orders", include_in_schema=False)
+    async def list_orders(request: Request) -> dict[str, Any]:
+        console(request, "agent.orders")
+        return {"orders": recent(fleet)}
+
+    # Les mises à jour du programme des NAS (conception 2026-12-13-mise-a-jour-signee) : la
+    # console seule, comme les ordres.
+
+    @app.get("/v1/updates", include_in_schema=False)
+    async def list_updates(request: Request) -> dict[str, Any]:
+        console(request, "agent.updates")
+        return update_status(fleet)
+
+    @app.post("/v1/updates/prepare", include_in_schema=False)
+    async def prepare_updates(request: Request, body: UpdateBody) -> dict[str, Any]:
+        console(request, "agent.updates.prepare")
+        return prepare_update(fleet, body.nas, time.time())
+
+    @app.post("/v1/updates", include_in_schema=False)
+    async def approve_updates(request: Request, body: UpdateBody) -> dict[str, Any]:
+        principal, ip = console(request, "agent.updates.approve")
+        return approve_update(fleet, body, principal, ip, time.time())
+
+    # La licence des actions (conception 2026-12-12-actions-payantes, section 7) : la console
+    # seule, et le hub seul parle au relais.
+
+    def licence_of() -> Licence:
+        if fleet.licence is None:
+            raise OpError("licence_unavailable", 503, "This hub has no licence service.")
+        return fleet.licence
+
+    def licence_failed(err: LicenceError) -> OpError:
+        return OpError(err.code, err.status, str(err))
+
+    @app.get("/v1/licence", include_in_schema=False)
+    async def licence_status(request: Request) -> dict[str, Any]:
+        console(request, "agent.licence")
+        return licence_of().status() if fleet.licence is not None else {"active": False}
+
+    @app.post("/v1/licence/start", status_code=202, include_in_schema=False)
+    async def licence_start(request: Request, body: LicenceStartBody) -> dict[str, Any]:
+        console(request, "agent.licence.start")
+        try:
+            await licence_of().start(body.email, body.lang)
+        except LicenceError as err:
+            raise licence_failed(err) from err
+        return {"sent": True}
+
+    @app.post("/v1/licence/claim", status_code=201, include_in_schema=False)
+    async def licence_claim(request: Request, body: LicenceClaimBody) -> dict[str, Any]:
+        principal, ip = console(request, "agent.licence.claim")
+        licence = licence_of()
+        try:
+            await licence.claim(body.email, body.code, body.label)
+        except LicenceError as err:
+            raise licence_failed(err) from err
+        await fleet.refresh_licence()
+        fleet.audit.record(
+            channel="rest",
+            op="agent.licence.claim",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"label": body.label},
+        )
+        return licence.status()
+
+    @app.delete("/v1/licence", status_code=204, include_in_schema=False)
+    async def licence_forget(request: Request) -> Response:
+        principal, ip = console(request, "agent.licence.forget")
+        await licence_of().forget()
+        fleet.audit.record(
+            channel="rest",
+            op="agent.licence.forget",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={},
+        )
+        return Response(status_code=204)
+
+    @app.post("/v1/fleet/revoked-keys", status_code=204, include_in_schema=False)
+    async def revoked_key(request: Request, body: RevokedKeyBody) -> Response:
+        principal, ip = manager(request, "agent.fleet.revoke_key")
+        fleet.revoke_key(body.raw, principal, ip)
+        return Response(status_code=204)
+
+    @app.post("/v1/fleet/{member_id}/text", status_code=201, include_in_schema=False)
+    async def replace_text(request: Request, member_id: str, body: TextBody) -> dict[str, Any]:
+        principal, ip = manager(request, "agent.fleet.text")
+        member, text, expires = await fleet.replace_text(member_id, body, principal, ip)
         from nas_agent.releveur.text import text_fingerprint
 
         return {

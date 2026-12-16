@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 
 from nas_agent.auth import Authenticator
 from nas_agent.engine import OpError
-from nas_agent.tokens import TokenStore
+from nas_agent.tokens import Principal, TokenStore
 
 # Les droits de la console : lecture, contrôles, téléphones, le parc et l'installation.
 CONSOLE_SCOPES: frozenset[str] = frozenset(
@@ -37,6 +37,14 @@ CONSOLE_SCOPES: frozenset[str] = frozenset(
 # téléphones de ce NAS, sans l'installation ni le parc, qui restent au hub.
 MEMBER_SCOPES: frozenset[str] = CONSOLE_SCOPES - {"agent:setup", "fleet:manage"}
 CONSOLE_LABEL = "console-projet"
+
+
+def is_console(principal: Principal) -> bool:
+    """Le jeton de la console du projet : le seul qui prépare et envoie des ordres signés (un
+    jeton d'API ou le MCP n'a pas de clé d'accès, conception 2026-12-11-ecritures-ordre-signe)."""
+    return principal.label == CONSOLE_LABEL and "fleet:manage" in principal.scopes
+
+
 # Dix ans : le jeton vit avec le projet ; révoqué ou perdu, il est remplacé au démarrage.
 CONSOLE_TTL_DAYS = 3650
 

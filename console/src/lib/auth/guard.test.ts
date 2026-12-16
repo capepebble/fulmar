@@ -5,7 +5,13 @@ import { describe, expect, it } from "vitest";
 // Next.js appelle une action serveur par son identifiant, quelle que soit la page visée : une
 // requête vers une page ouverte sans session (/connexion) peut viser n'importe quelle action.
 // Chaque action vérifie donc elle-même la session, sauf celles qui l'ouvrent.
-const OPEN_ACTIONS = new Set(["welcome", "signIn"]);
+// La connexion par clé d'accès en fait partie : son défi et sa vérification (revue du 2026-12-16).
+const OPEN_ACTIONS = new Set([
+  "welcome",
+  "signIn",
+  "passkeySignInOptions",
+  "passkeySignIn",
+]);
 
 function serverActionFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

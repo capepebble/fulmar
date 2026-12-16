@@ -804,10 +804,11 @@ wheels = [
 
 [[package]]
 name = "nas-agent"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
+    { name = "cryptography" },
     { name = "defusedxml" },
     { name = "fastapi" },
     { name = "mcp" },
@@ -827,6 +828,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14" },
+    { name = "cryptography", specifier = ">=37" },
     { name = "defusedxml", specifier = ">=0.7" },
     { name = "fastapi", specifier = ">=0.162" },
     { name = "mcp", specifier = ">=2.3,<3" },

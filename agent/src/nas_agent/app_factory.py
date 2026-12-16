@@ -29,12 +29,13 @@ from nas_agent.config import ConfigError, Settings
 from nas_agent.db import open_db
 from nas_agent.deposit.caller import HubHasNoDsm
 from nas_agent.deposit.model import METRICS as RELEVEUR_METRICS
-from nas_agent.deposit.server import deposit_app
+from nas_agent.deposit.server import DepositGate, deposit_app
 from nas_agent.deposit.store import DepositStore
 from nas_agent.dsm.gateway import DsmCaller, DsmUnsupported
 from nas_agent.engine import Engine
 from nas_agent.fleet import FLEET_DIR, Fleet, MemberRoute, add_fleet_routes
 from nas_agent.history import HistoryStore
+from nas_agent.licence import Licence
 from nas_agent.mcp_server import McpEndpoint
 from nas_agent.notify.service import NotifyService, build_channels
 from nas_agent.ratelimit import Lockout
@@ -68,6 +69,9 @@ class Runtime:
     # Les relevés déposés par les releveurs du parc (hub sans mot de passe).
     deposit_store: DepositStore | None = None
     sampler: Sampler | None = None
+    licence: Licence | None = None
+    # La porte des dépôts, commune au dépôt direct et à la relève du relais.
+    gate: DepositGate | None = None
 
     def close(self) -> None:
         """Les bases fermées, une fois l'application arrêtée (NAS retiré du hub)."""
@@ -136,6 +140,16 @@ def forget_dsm_passwords(data_dir: Path) -> None:
             )
 
 
+async def _licence_loop(fleet: Fleet) -> None:
+    """Le jeton du jour : au démarrage, puis toutes les 24 heures (il vaut quatorze jours)."""
+    while True:
+        try:
+            await fleet.refresh_licence()
+        except Exception:
+            log.exception("Licence refresh failed")
+        await asyncio.sleep(86400)
+
+
 def build_runtime(
     settings: Settings,
     *,
@@ -143,6 +157,7 @@ def build_runtime(
     relay_transport: Transport | None = None,
     synology: SynologyFeed | None = None,
     caller: DsmCaller | None = None,
+    licence: Licence | None = None,
 ) -> Runtime:
     """L'agent assemblé. Un hub (`settings.hub`) n'a pas de DSM à lui : sa racine sert le parc,
     et rien d'autre. `caller` : le NAS se lit par le dernier relevé de son releveur (un NAS du
@@ -238,6 +253,11 @@ def build_runtime(
         if settings.hub:
             # Les relevés des releveurs : l'adresse de dépôt et le parc les partagent.
             deposits = DepositStore(settings.data_dir / "deposit.db")
+            # La licence des actions (conception 2026-12-12-actions-payantes) : le hub seul.
+            if licence is None:
+                licence = Licence(settings.data_dir, settings.licence_url)
+        else:
+            licence = None
         fleet = Fleet(
             settings,
             audit,
@@ -248,8 +268,19 @@ def build_runtime(
                 caller=member_caller,
             ),
             deposits=deposits,
+            licence=licence,
         )
         fleet.load()
+    gate = (
+        DepositGate(
+            deposits,
+            fleet.history_for,
+            on_outcome=fleet.order_outcome,
+            licence=fleet.licence,
+        )
+        if deposits is not None and fleet is not None
+        else None
+    )
 
     # Carte sur table (conception 2026-11-26) : les jetons, et la taille du parc.
     engine.access = AccessSources(
@@ -272,6 +303,14 @@ def build_runtime(
             tasks.append(asyncio.create_task(feed.run()))
         if not bare:
             tasks.append(asyncio.create_task(verdicts.run(engine)))
+        if fleet is not None and fleet.licence is not None:
+            tasks.append(asyncio.create_task(_licence_loop(fleet)))
+            if deposits is not None and gate is not None:
+                # Le dépôt par le relais (conception 2026-12-13-depot-par-le-relais).
+                from nas_agent.relaypull import RelayDrop
+
+                drop = RelayDrop(settings.data_dir, fleet.licence, deposits, gate)
+                tasks.append(asyncio.create_task(drop.run()))
         # L'adresse de dépôt d'un hub, sur son port interne : la console seule la joint, et la
         # relaie en HTTPS aux releveurs (plan 2026-12-08-bloc-1, décision 2).
         depot = None
@@ -279,7 +318,13 @@ def build_runtime(
         if deposits is not None and fleet is not None:
             depot = _DepositServer(
                 uvicorn.Config(
-                    deposit_app(deposits, fleet.history_for),
+                    deposit_app(
+                        deposits,
+                        fleet.history_for,
+                        on_outcome=fleet.order_outcome,
+                        licence=fleet.licence,
+                        gate=gate,
+                    ),
                     host=settings.bind_host,
                     port=settings.deposit_port,
                     # Même processus que l'agent : ne pas régler le journal de uvicorn pour tous
@@ -347,4 +392,6 @@ def build_runtime(
         fleet=fleet,
         deposit_store=deposits,
         sampler=sampler,
+        licence=fleet.licence if fleet is not None else None,
+        gate=gate,
     )

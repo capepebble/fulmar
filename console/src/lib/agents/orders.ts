@@ -1,0 +1,244 @@
+import type { Locale, Texts } from "@/i18n";
+
+// Les ordres signés dans la console (conception 2026-12-11-ecritures-ordre-signe, sections 7 et
+// 9) : préparés par le hub, signés par la clé d'accès, revérifiés par le hub et par le NAS.
+// Les raisons sont celles de l'agent (`nas_agent/orders.py`, REASONS), dites ici en deux langues.
+
+export type OrderAct = "access.close" | "packages.update" | "dsm.update";
+
+export type Prepared = {
+  order: string | null;
+  challenge: string | null;
+  plan: { nas: string; args: unknown }[];
+  refused: { nas: string; reason: string }[];
+};
+
+export type Submitted = {
+  id: string;
+  queued: string[];
+  refused: { nas: string; reason: string }[];
+};
+
+export type OrderRow = {
+  id: string;
+  act: string;
+  at: string;
+  state: string;
+  code: number | null;
+  detail: string | null;
+};
+
+export const ORDER_REASONS: Record<string, Texts> = {
+  format: { en: "The order is malformed", fr: "L'ordre est mal formé" },
+  nas: {
+    en: "The order does not name this NAS",
+    fr: "L'ordre ne vise pas ce NAS",
+  },
+  action: {
+    en: "This NAS's text does not allow this action",
+    fr: "Le texte de ce NAS ne permet pas cette action",
+  },
+  time: {
+    en: "The NAS clock is more than five minutes off, or the order expired",
+    fr: "L'horloge du NAS est décalée de plus de cinq minutes, ou l'ordre a expiré",
+  },
+  replay: { en: "This order was already used", fr: "Cet ordre a déjà servi" },
+  key: {
+    en: "This NAS's text has no passkey",
+    fr: "Le texte de ce NAS n'a aucune clé d'accès",
+  },
+  signature: {
+    en: "The signature is from no key in this NAS's text",
+    fr: "La signature n'est d'aucune clé du texte de ce NAS",
+  },
+  authenticator: {
+    en: "The passkey did not verify you, or comes from another console",
+    fr: "La clé d'accès ne vous a pas vérifié, ou vient d'une autre console",
+  },
+  client: {
+    en: "The signature is not for this order",
+    fr: "La signature ne porte pas sur cet ordre",
+  },
+  crypto: {
+    en: "This NAS's Python cannot verify a signature",
+    fr: "Le Python de ce NAS ne peut pas vérifier une signature",
+  },
+  busy: {
+    en: "Another action is still running on this NAS",
+    fr: "Une autre action tourne encore sur ce NAS",
+  },
+  revoked: {
+    en: "This passkey was removed from the console",
+    fr: "Cette clé d'accès a été retirée de la console",
+  },
+  not_offered: {
+    en: "Synology does not offer this version to this NAS",
+    fr: "Synology ne propose pas cette version à ce NAS",
+  },
+  timeout: {
+    en: "The action did not finish in time",
+    fr: "L'action n'a pas fini à temps",
+  },
+  version: {
+    en: "The installed version is not the ordered one",
+    fr: "La version installée n'est pas celle de l'ordre",
+  },
+  still_open: {
+    en: "Access is still open after the order",
+    fr: "L'accès est toujours ouvert après l'ordre",
+  },
+  dsm: { en: "DSM refused the call", fr: "DSM a refusé l'appel" },
+  download: {
+    en: "DSM could not download the update",
+    fr: "DSM n'a pas pu télécharger la mise à jour",
+  },
+  reread: {
+    en: "DSM could not read back the state after the action",
+    fr: "DSM n'a pas pu relire l'état après l'action",
+  },
+  unsupported: {
+    en: "Action unknown to this NAS",
+    fr: "Action inconnue de ce NAS",
+  },
+  error: {
+    en: "Unexpected error on the NAS",
+    fr: "Erreur inattendue sur le NAS",
+  },
+  memory: {
+    en: "The NAS could not remember the order",
+    fr: "Le NAS n'a pas pu retenir l'ordre",
+  },
+  not_found: {
+    en: "This hub does not follow this NAS",
+    fr: "Ce hub ne suit pas ce NAS",
+  },
+  not_writer: {
+    en: "This NAS's text is read only: replace it to allow actions",
+    fr: "Le texte de ce NAS est en lecture seule : remplacez-le pour permettre des actions",
+  },
+  not_allowed: {
+    en: "This NAS's text does not allow this action: replace it",
+    fr: "Le texte de ce NAS ne permet pas cette action : remplacez-le",
+  },
+  nothing_to_do: {
+    en: "Nothing to do on this NAS",
+    fr: "Rien à faire sur ce NAS",
+  },
+  no_survey: {
+    en: "No recent reading of this NAS yet",
+    fr: "Pas encore de relevé récent de ce NAS",
+  },
+  expired: {
+    en: "The NAS did not answer in time",
+    fr: "Le NAS n'a pas répondu à temps",
+  },
+};
+
+/** Une raison dite en phrase ; une précision suit les deux-points (le paquet en cause, ou le
+ * code et le texte d'un avertissement de DSM). */
+export function reasonText(reason: string, lang: Locale): string {
+  const i = reason.indexOf(":");
+  const base = i < 0 ? reason : reason.slice(0, i);
+  const arg = i < 0 ? "" : reason.slice(i + 1);
+  if (base === "warning") {
+    const j = arg.indexOf(":");
+    const said = j < 0 ? arg : `${arg.slice(0, j)}: ${arg.slice(j + 1)}`;
+    return lang === "fr"
+      ? `DSM avertit avant l'action (${said})`
+      : `DSM warns before the action (${said})`;
+  }
+  if (base === "licence") {
+    // Le jeton du jour (conception 2026-12-12-actions-payantes, section 4).
+    const said: Record<string, Texts> = {
+      nas: {
+        en: "Today's token does not name this NAS: no place for it in the plan",
+        fr: "Le jeton du jour ne nomme pas ce NAS : pas de place pour lui dans l'abonnement",
+      },
+      time: {
+        en: "Today's token has expired: the hub has not heard from Cape Pebble for fourteen days, or the NAS clock is wrong",
+        fr: "Le jeton du jour a expiré : le hub n'a plus de nouvelles de Cape Pebble depuis quatorze jours, ou l'horloge du NAS est fausse",
+      },
+    };
+    return (said[arg] ?? {
+      en: "No valid token: actions come with Perso or Pro",
+      fr: "Aucun jeton valable : les actions viennent avec Perso ou Pro",
+    })[lang];
+  }
+  if (base === "blocked")
+    return lang === "fr"
+      ? `DSM refuse l'action${arg ? ` : ${arg}` : ""}`
+      : `DSM refuses the action${arg ? `: ${arg}` : ""}`;
+  const texts = ORDER_REASONS[base];
+  if (!texts)
+    return lang === "fr"
+      ? `Raison inconnue (${reason})`
+      : `Unknown reason (${reason})`;
+  return arg ? `${texts[lang]} (${arg})` : texts[lang];
+}
+
+/** Un avertissement de DSM qu'un nouvel ordre peut accepter : son code, ou null. */
+export function warningCode(reason: string | null): string | null {
+  const m = reason?.match(/^warning:([A-Za-z0-9]+)/);
+  return m ? m[1] : null;
+}
+
+const pairs = (v: unknown): { nas: string; reason: string }[] | null =>
+  Array.isArray(v) &&
+  v.every(
+    (r) =>
+      r &&
+      typeof (r as { nas?: unknown }).nas === "string" &&
+      typeof (r as { reason?: unknown }).reason === "string",
+  )
+    ? (v as { nas: string; reason: string }[])
+    : null;
+
+export function prepared(body: Record<string, unknown>): Prepared | null {
+  const refused = pairs(body.refused);
+  if (!refused || !Array.isArray(body.plan)) return null;
+  const order = typeof body.order === "string" ? body.order : null;
+  const challenge = typeof body.challenge === "string" ? body.challenge : null;
+  if ((order === null) !== (challenge === null)) return null;
+  const plan = body.plan.filter(
+    (p): p is { nas: string; args: unknown } =>
+      !!p && typeof (p as { nas?: unknown }).nas === "string",
+  );
+  return { order, challenge, plan, refused };
+}
+
+export function submitted(body: Record<string, unknown>): Submitted | null {
+  const refused = pairs(body.refused);
+  if (
+    typeof body.id !== "string" ||
+    !Array.isArray(body.queued) ||
+    !body.queued.every((q) => typeof q === "string") ||
+    !refused
+  )
+    return null;
+  return { id: body.id, queued: body.queued as string[], refused };
+}
+
+/** Les ordres qui visaient ce NAS, les plus récents d'abord, avec son état. */
+export function orderRows(
+  body: Record<string, unknown>,
+  nas: string,
+): OrderRow[] {
+  if (!Array.isArray(body.orders)) return [];
+  const rows: OrderRow[] = [];
+  for (const o of body.orders as Record<string, unknown>[]) {
+    if (!o || typeof o.id !== "string" || typeof o.act !== "string") continue;
+    const target = (Array.isArray(o.targets) ? o.targets : []).find(
+      (t: unknown) => (t as { nas?: unknown } | null)?.nas === nas,
+    ) as Record<string, unknown> | undefined;
+    if (!target || typeof target.state !== "string") continue;
+    rows.push({
+      id: o.id,
+      act: o.act,
+      at: new Date(Number(o.created) * 1000).toISOString(),
+      state: target.state,
+      code: typeof target.code === "number" ? target.code : null,
+      detail: typeof target.detail === "string" ? target.detail : null,
+    });
+  }
+  return rows;
+}

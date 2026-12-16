@@ -36,7 +36,34 @@ CREATE TABLE IF NOT EXISTS member (
     survey_boot TEXT, survey_seq INTEGER, survey_at REAL,
     vitals_boot TEXT, vitals_seq INTEGER, vitals_at REAL,
     refused_kind TEXT, refused_code INTEGER, refused_at REAL,
-    rest_since REAL
+    rest_since REAL,
+    allow_pending TEXT, keys_pending TEXT, text_pending TEXT,
+    allow TEXT, keys TEXT, text_active TEXT,
+    program_n INTEGER, program_r TEXT,
+    upd TEXT, upd_refused TEXT, upd_at REAL,
+    box TEXT
+);
+CREATE TABLE IF NOT EXISTS revoked_key (
+    raw TEXT PRIMARY KEY,
+    at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    asr TEXT NOT NULL,
+    act TEXT NOT NULL,
+    created REAL NOT NULL,
+    na REAL NOT NULL,
+    key TEXT
+);
+CREATE TABLE IF NOT EXISTS order_target (
+    order_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    code INTEGER,
+    detail TEXT,
+    updated REAL NOT NULL,
+    PRIMARY KEY (order_id, member_id)
 );
 CREATE TABLE IF NOT EXISTS survey (
     id TEXT PRIMARY KEY,
@@ -85,31 +112,67 @@ class DepositStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._conn.executescript(SCHEMA)
-        # Une base d'avant la veille des disques (2026-12-09) : la colonne s'ajoute.
+        # Une base plus ancienne : d'avant la veille des disques (2026-12-09), d'avant les écritures
+        # par ordre signé (2026-12-12). Les colonnes s'ajoutent.
         columns = {row[1] for row in self._conn.execute("PRAGMA table_info(member)")}
-        if "rest_since" not in columns:
-            self._conn.execute("ALTER TABLE member ADD COLUMN rest_since REAL")
+        for column, kind in (
+            ("rest_since", "REAL"),
+            ("allow_pending", "TEXT"),
+            ("keys_pending", "TEXT"),
+            ("text_pending", "TEXT"),
+            ("allow", "TEXT"),
+            ("keys", "TEXT"),
+            ("text_active", "TEXT"),
+            # Les mises à jour signées (conception 2026-12-13-mise-a-jour-signee).
+            ("program_n", "INTEGER"),
+            ("program_r", "TEXT"),
+            ("upd", "TEXT"),
+            ("upd_refused", "TEXT"),
+            ("upd_at", "REAL"),
+            # Le dépôt par le relais (conception 2026-12-13-depot-par-le-relais).
+            ("box", "TEXT"),
+            # Le numéro de la marche du programme du NAS (revue du 2026-12-16) : un dépôt d'une
+            # marche passée ne revient pas.
+            ("epoch", "INTEGER"),
+        ):
+            if column not in columns:
+                self._conn.execute(f"ALTER TABLE member ADD COLUMN {column} {kind}")
+        # La clé qui a signé chaque ordre (revue de sécurité du 2026-12-12) : la retirer annule
+        # ses ordres encore en attente.
+        if "key" not in {row[1] for row in self._conn.execute("PRAGMA table_info(orders)")}:
+            self._conn.execute("ALTER TABLE orders ADD COLUMN key TEXT")
         path.chmod(0o600)
         self._lock = threading.Lock()
         self._clock = clock
         self._cache: dict[str, tuple[float, Survey]] = {}
 
+    @property
+    def transient(self) -> frozenset[str]:
+        """Les appels (« api.method ») jamais écrits sur le disque : après un redémarrage, ils
+        manquent jusqu'au relevé suivant."""
+        return frozenset(self._transient)
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()
 
-    def issue(self, member_id: str) -> str:
+    def issue(self, member_id: str, allow: str = "", keys: str = "", text_fp: str = "") -> str:
         """Un jeton à usage unique pour un nouveau texte de ce NAS. Le secret en place vaut
-        jusqu'à ce que ce jeton serve : afficher un texte ne coupe pas le releveur en marche."""
+        jusqu'à ce que ce jeton serve : afficher un texte ne coupe pas le releveur en marche. Les
+        actions permises, les clés (lignes `A` et `K`) et l'empreinte de ce texte attendent elles
+        aussi que le jeton serve : c'est le texte réellement collé qui fait foi."""
         token = secrets.token_urlsafe(32)
         with self._lock, transaction(self._conn):
             self._conn.execute(
-                "INSERT INTO member (id, token_hash, issued_at) VALUES (?, ?, ?) "
+                "INSERT INTO member (id, token_hash, issued_at, allow_pending, keys_pending, "
+                "text_pending) VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, "
                 "issued_at = excluded.issued_at, revoked_at = NULL, "
+                "allow_pending = excluded.allow_pending, keys_pending = excluded.keys_pending, "
+                "text_pending = excluded.text_pending, "
                 # Un NAS retiré puis remis ne reprend pas son ancien secret sans le nouveau texte.
                 "secret_hash = CASE WHEN member.revoked_at IS NULL THEN member.secret_hash END",
-                (member_id, _hash(token), self._clock()),
+                (member_id, _hash(token), self._clock(), allow, keys, text_fp),
             )
         return token
 
@@ -141,15 +204,209 @@ class DepositStore:
                 self._conn.execute(
                     "UPDATE member SET secret_hash = NULL WHERE secret_hash = ?", (hashed,)
                 )
+                # Un nouveau secret : un NAS réinstallé, dont les numéros de marche repartent. Le
+                # même secret (texte remplacé) garde le numéro connu : aucune fenêtre où un ancien
+                # dépôt scellé avec ce secret reviendrait.
                 self._conn.execute(
-                    "UPDATE member SET secret_hash = ?, enrolled_at = ? WHERE id = ?",
+                    "UPDATE member SET secret_hash = ?, enrolled_at = ?, epoch = NULL WHERE id = ?",
                     (hashed, self._clock(), invited[0]),
                 )
-            self._conn.execute("UPDATE member SET token_hash = NULL WHERE id = ?", (invited[0],))
+            # Le jeton sert : le texte qui le portait est collé, ses actions et ses clés valent.
+            self._conn.execute(
+                "UPDATE member SET token_hash = NULL, allow = allow_pending, keys = keys_pending, "
+                "text_active = text_pending WHERE id = ?",
+                (invited[0],),
+            )
         if replaced is not None:
             # Voulu quand on recolle un texte sur un NAS réinstallé ; à regarder sinon.
             log.warning("Deposit secret replaced by a new enrollment: member=%s", replaced)
         return invited[0], OK
+
+    def writer(self, member_id: str) -> tuple[frozenset[str], list] | None:
+        """Les actions permises et les clés admises du texte réellement collé sur ce NAS, ou
+        None s'il est en lecture seule (conception 2026-12-11-ecritures-ordre-signe, section 5)."""
+        from nas_agent.releveur.protocol import ACTS, parse_keys
+
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT allow, keys FROM member WHERE id = ? AND revoked_at IS NULL", (member_id,)
+            ).fetchone()
+        if not row or not row[0]:
+            return None
+        allow = frozenset(a for a in row[0].split(",") if a in ACTS)
+        return (allow, parse_keys(row[1] or "")) if allow else None
+
+    def actions_members(self) -> list[str]:
+        """Les NAS dont le texte, collé ou en attente, permet une action : ceux qui demandent une
+        place à la licence (conception 2026-12-12-actions-payantes, section 7)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id FROM member WHERE revoked_at IS NULL AND "
+                "(COALESCE(allow, '') != '' OR COALESCE(allow_pending, '') != '') ORDER BY id"
+            ).fetchall()
+        return [r[0] for r in rows]
+
+    def active_text(self, member_id: str) -> str | None:
+        """L'empreinte du texte réellement collé sur ce NAS (celui dont le jeton a servi)."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT text_active FROM member WHERE id = ?", (member_id,)
+            ).fetchone()
+        return row[0] if row and row[0] else None
+
+    def revoke_key(self, raw_b64url: str) -> None:
+        """Une clé d'accès retirée de la console : le hub refuse aussitôt tout ordre qu'elle signe,
+        avant même qu'on recolle les textes (conception, section 7)."""
+        now = self._clock()
+        with self._lock, transaction(self._conn):
+            self._conn.execute(
+                "INSERT OR IGNORE INTO revoked_key (raw, at) VALUES (?, ?)", (raw_b64url, now)
+            )
+            # Ses ordres encore en attente sont annulés : ils ne partiront pas (revue de sécurité
+            # du 2026-12-12). Un ordre déjà parti est entre les mains du NAS.
+            self._conn.execute(
+                "UPDATE order_target SET state = 'refused', detail = 'revoked', updated = ? "
+                "WHERE state = 'queued' AND order_id IN (SELECT id FROM orders WHERE key = ?)",
+                (now, raw_b64url),
+            )
+
+    def is_revoked(self, raw: bytes) -> bool:
+        from nas_agent.releveur.protocol import b64e
+
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM revoked_key WHERE raw = ?", (b64e(raw),)
+            ).fetchone()
+        return row is not None
+
+    # Les ordres signés (conception 2026-12-11-ecritures-ordre-signe, section 7)
+
+    def order_known(self, order_id: str) -> bool:
+        with self._lock:
+            row = self._conn.execute("SELECT 1 FROM orders WHERE id = ?", (order_id,)).fetchone()
+        return row is not None
+
+    def add_order(
+        self,
+        order_id: str,
+        body: str,
+        asr: str,
+        act: str,
+        na: float,
+        targets: dict[str, tuple[str, str | None]],
+        key: str | None = None,
+    ) -> None:
+        """Un ordre accepté par le hub, et pour chaque NAS visé son état (`queued` ou `refused`)
+        et la raison d'un refus."""
+        now = self._clock()
+        with self._lock, transaction(self._conn):
+            self._conn.execute(
+                "INSERT INTO orders (id, body, asr, act, created, na, key) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (order_id, body, asr, act, now, na, key),
+            )
+            self._conn.executemany(
+                "INSERT INTO order_target (order_id, member_id, state, detail, updated) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(order_id, m, state, detail, now) for m, (state, detail) in targets.items()],
+            )
+
+    def queued_for(self, member_id: str, now: float, limit: int = 8) -> list[tuple[str, str, str]]:
+        """Les ordres en attente pour ce NAS, encore valables : (id, ordre, assertion)."""
+        with self._lock:
+            return self._queued(member_id, now, limit)
+
+    def _queued(self, member_id: str, now: float, limit: int) -> list[tuple[str, str, str]]:
+        from nas_agent.releveur.protocol import SKEW
+
+        rows = self._conn.execute(
+            "SELECT o.id, o.body, o.asr FROM orders o JOIN order_target t "
+            "ON t.order_id = o.id WHERE t.member_id = ? AND t.state = 'queued' "
+            "AND o.na + ? >= ? "
+            "AND (o.key IS NULL OR o.key NOT IN (SELECT raw FROM revoked_key)) "
+            "ORDER BY o.created LIMIT ?",
+            (member_id, SKEW, now, limit),
+        ).fetchall()
+        return [(r[0], r[1], r[2]) for r in rows]
+
+    # Un ordre parti sans réponse du NAS au-delà de sa fin et d'un quart d'heure : sans suite.
+    EXPIRE_AFTER_S = 900
+
+    def _expire(self, now: float) -> None:
+        with transaction(self._conn):
+            self._conn.execute(
+                "UPDATE order_target SET state = 'expired', updated = ? WHERE state IN "
+                "('queued', 'sent') AND order_id IN (SELECT id FROM orders WHERE na + ? < ?)",
+                (now, self.EXPIRE_AFTER_S, now),
+            )
+
+    def deliver(self, member_id: str, text: str, limit: int = 8) -> list[dict]:
+        """Les ordres à joindre à la réponse d'un dépôt de ce NAS, passés à `sent` : seulement si
+        le releveur qui dépose tourne le texte réellement collé (son empreinte), jamais à un
+        releveur d'une autre version."""
+        now = self._clock()
+        if text != self.active_text(member_id):
+            return []
+        with self._lock:
+            self._expire(now)
+            rows = self._queued(member_id, now, limit)
+            if rows:
+                with transaction(self._conn):
+                    self._conn.executemany(
+                        "UPDATE order_target SET state = 'sent', updated = ? "
+                        "WHERE order_id = ? AND member_id = ?",
+                        [(now, r[0], member_id) for r in rows],
+                    )
+        return [{"order": body, "asr": json.loads(asr)} for _oid, body, asr in rows]
+
+    def outcome(
+        self, member_id: str, order_id: str, state: str, code: int | None, detail: str
+    ) -> str | None:
+        """L'issue qu'un NAS rend pour un ordre qui le visait ; l'action de l'ordre, ou None si
+        cet ordre ne le visait pas (rien ne change alors)."""
+        now = self._clock()
+        with self._lock, transaction(self._conn):
+            row = self._conn.execute(
+                "SELECT o.act FROM orders o JOIN order_target t ON t.order_id = o.id "
+                "WHERE o.id = ? AND t.member_id = ?",
+                (order_id, member_id),
+            ).fetchone()
+            if row is None:
+                return None
+            self._conn.execute(
+                "UPDATE order_target SET state = ?, code = ?, detail = ?, updated = ? "
+                "WHERE order_id = ? AND member_id = ?",
+                (state, code, detail or None, now, order_id, member_id),
+            )
+        return row[0]
+
+    def recent_orders(self, limit: int = 50) -> list[dict]:
+        with self._lock:
+            self._expire(self._clock())
+            orders = self._conn.execute(
+                "SELECT id, act, created, na FROM orders ORDER BY created DESC LIMIT ?", (limit,)
+            ).fetchall()
+            targets = self._conn.execute(
+                "SELECT order_id, member_id, state, code, detail FROM order_target "
+                "WHERE order_id IN (SELECT id FROM orders ORDER BY created DESC LIMIT ?) "
+                "ORDER BY member_id",
+                (limit,),
+            ).fetchall()
+        by_order: dict[str, list[dict]] = {}
+        for t in targets:
+            by_order.setdefault(t[0], []).append(
+                {"nas": t[1], "state": t[2], "code": t[3], "detail": t[4]}
+            )
+        return [
+            {
+                "id": o[0],
+                "act": o[1],
+                "created": o[2],
+                "na": o[3],
+                "targets": by_order.get(o[0], []),
+            }
+            for o in orders
+        ]
 
     def revoke(self, member_id: str) -> None:
         with self._lock, transaction(self._conn):
@@ -174,15 +431,30 @@ class DepositStore:
         kind = "survey" if isinstance(deposit, Survey) else "vitals"
         now = self._clock()
         with self._lock, transaction(self._conn):
-            boot, seq, at = self._conn.execute(
-                f"SELECT {kind}_boot, {kind}_seq, {kind}_at FROM member WHERE id = ?",  # noqa: S608
+            boot, seq, at, epoch = self._conn.execute(
+                f"SELECT {kind}_boot, {kind}_seq, {kind}_at, epoch "  # noqa: S608
+                "FROM member WHERE id = ?",
                 (member_id,),
             ).fetchone()
+            # Une marche passée du programme ne revient pas : le NAS numérote ses marches, et ce
+            # numéro est dans le dépôt, que seul le NAS écrit (scellé, par le relais). Qui garde
+            # d'anciens dépôts ne peut ni les rejouer après un redémarrage, ni faire passer un
+            # ancien démarrage pour le nouveau. Un programme d'avant n'en porte pas : il garde
+            # les règles d'avant tant que le hub ne connaît aucun numéro pour ce NAS ; ensuite, un
+            # dépôt sans numéro est un rejeu ou un retour en arrière, et un programme ne redevient
+            # jamais plus ancien (seul un nouveau secret, un NAS réinstallé, fait repartir le
+            # numéro).
+            if epoch is not None and (deposit.epoch is None or deposit.epoch < epoch):
+                return STALE
             # L'ordre suit le compteur du releveur, pas l'horloge du NAS, qui peut sauter.
             if boot == deposit.boot and seq is not None and deposit.seq <= seq:
                 return STALE
             if at is not None and now - at < MIN_INTERVAL[kind]:
                 return TOO_SOON
+            if deposit.epoch is not None and (epoch is None or deposit.epoch > epoch):
+                self._conn.execute(
+                    "UPDATE member SET epoch = ? WHERE id = ?", (deposit.epoch, member_id)
+                )
             self._conn.execute(
                 f"UPDATE member SET {kind}_boot = ?, {kind}_seq = ?, {kind}_at = ?, text = ? "  # noqa: S608
                 "WHERE id = ?",
@@ -193,6 +465,19 @@ class DepositStore:
                 "WHERE id = ? AND refused_kind = ?",
                 (member_id, kind),
             )
+            # Le programme en marche ; une mise à jour refusée par le NAS n'est plus proposée.
+            if deposit.program is not None:
+                self._conn.execute(
+                    "UPDATE member SET program_n = ?, program_r = ? WHERE id = ?",
+                    (deposit.program[0], deposit.program[1], member_id),
+                )
+            refusal = deposit.update_refusal if isinstance(deposit, Vitals) else None
+            if refusal is not None:
+                self._conn.execute(
+                    "UPDATE member SET upd_refused = ? WHERE id = ? AND upd IS NOT NULL "
+                    "AND json_extract(upd, '$.u.r') = ?",
+                    (refusal[2], member_id, refusal[1]),
+                )
             # Disques au repos : l'heure du début, gardée tant que dure le repos ; un relevé ou
             # des constantes sans repos l'effacent.
             resting = isinstance(deposit, Vitals) and deposit.rest
@@ -225,6 +510,57 @@ class DepositStore:
                 )
                 self._cache[member_id] = (now, merged)
         return OK
+
+    def set_box(self, member_id: str, box: str) -> None:
+        """La boîte du relais par laquelle ce NAS dépose."""
+        with self._lock:
+            self._conn.execute("UPDATE member SET box = ? WHERE id = ?", (box, member_id))
+
+    def box_of(self, member_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT box FROM member WHERE id = ?", (member_id,)).fetchone()
+        return row[0] if row else None
+
+    def has_boxes(self) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM member WHERE box IS NOT NULL AND revoked_at IS NULL LIMIT 1"
+            ).fetchone()
+        return row is not None
+
+    def offer_update(self, member_id: str, offer: dict) -> None:
+        """La mise à jour proposée à ce NAS : `{"u": {n, r, k, s}, "m": …}`, et `ua`, l'ordre
+        signé d'une clé d'accès, pour un texte qui en a. Remplace une offre précédente."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE member SET upd = ?, upd_refused = NULL, upd_at = ? WHERE id = ?",
+                (json.dumps(offer, separators=(",", ":")), self._clock(), member_id),
+            )
+
+    def update_for(self, member_id: str) -> dict | None:
+        """L'offre à joindre à la réponse d'un dépôt : tant que le NAS ne tourne pas ce programme
+        et ne l'a pas refusée."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT upd, upd_refused, program_r FROM member WHERE id = ?", (member_id,)
+            ).fetchone()
+        if row is None or row[0] is None or row[1] is not None:
+            return None
+        offer = json.loads(row[0])
+        return None if offer["u"]["r"] == row[2] else offer
+
+    def program_state(self, member_id: str) -> dict:
+        """Le programme en marche, l'offre en cours et son refus éventuel, pour la console."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT program_n, program_r, upd, upd_refused, upd_at FROM member WHERE id = ?",
+                (member_id,),
+            ).fetchone()
+        if row is None:
+            return {"running": None, "offer": None, "refused": None, "at": None}
+        running = {"n": row[0], "r": row[1]} if row[1] else None
+        offer = json.loads(row[2])["u"] if row[2] else None
+        return {"running": running, "offer": offer, "refused": row[3], "at": row[4]}
 
     def _with_slow_reads(self, member_id: str, survey: Survey) -> Survey:
         """Les lectures lentes (toutes les 6 heures) du relevé précédent restent, tant qu'un

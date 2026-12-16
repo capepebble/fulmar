@@ -159,6 +159,9 @@ class Settings:
     deposit_cert: Path | None = None
     # Port interne de l'adresse de dépôt, joint par la console seule, sur le réseau du projet.
     deposit_port: int = 8770
+    # Le relais de Cape Pebble, qui délivre les licences et les jetons des actions (conception
+    # 2026-12-12-actions-payantes) ; joint seulement par un hub qui a une licence.
+    licence_url: str = "https://api.nasrelay.com"
 
     @property
     def db_path(self) -> Path:
@@ -198,6 +201,7 @@ _ENV: dict[str, tuple[str | None, str, type]] = {
     "NAS_AGENT_HUB": (None, "hub", bool),
     "NAS_AGENT_DEPOSIT_CERT": (None, "deposit_cert", Path),
     "NAS_AGENT_DEPOSIT_PORT": (None, "deposit_port", int),
+    "NAS_AGENT_LICENCE_URL": (None, "licence_url", str),
 }
 
 

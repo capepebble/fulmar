@@ -97,16 +97,17 @@ def _coverage(b, r: Reads) -> Verdict:
         return Verdict(
             "warning",
             r.say(
-                fr=f"{plural(n, 'dossier partagé', 'dossiers partagés')} dans aucune sauvegarde.",
-                en=f"{plural(n, 'shared folder', 'shared folders')} in no backup.",
+                fr=f"{plural(n, 'dossier partagé', 'dossiers partagés')} dans aucune tâche "
+                "Hyper Backup.",
+                en=f"{plural(n, 'shared folder', 'shared folders')} in no Hyper Backup task.",
             ),
             tuple(sorted(missing)),
         )
     return Verdict(
         "ok",
         r.say(
-            fr="Chaque dossier partagé est dans une sauvegarde.",
-            en="Every shared folder is in a backup.",
+            fr="Chaque dossier partagé est dans une tâche Hyper Backup.",
+            en="Every shared folder is in a Hyper Backup task.",
         ),
     )
 
@@ -184,8 +185,8 @@ SPECS = (
         ("backup.hyperbackup.tasks", "shares.list"),
         lambda _t, lang: say(
             lang,
-            fr="Chaque dossier partagé est dans une sauvegarde.",
-            en="Every shared folder is in a backup.",
+            fr="Chaque dossier partagé est dans une tâche Hyper Backup.",
+            en="Every shared folder is in a Hyper Backup task.",
         ),
         Text(
             fr="Ajouter ces dossiers à une tâche Hyper Backup, ou les sauvegarder autrement.",

@@ -78,6 +78,11 @@ export function loadCertificate(dir, options = {}) {
 // donc jamais seul : un nouveau certificat ferait taire tous les releveurs.
 export const DEPOSIT_VALIDITY_DAYS = 3660;
 const DEPOSIT_PATHS = new Set(["/v1/survey", "/v1/vitals"]);
+// Le programme du releveur, par son empreinte (texte 0.4.0 : le chargeur le prend ici).
+const PROGRAM_PATH = /^\/v1\/program\/[0-9a-f]{64}$/;
+// Ce qui revient au releveur, au plus : les ordres en attente (il en lit 64 Ko), le programme
+// (son chargeur en lit 2 Mo).
+const ANSWER_MAX = { deposit: 64 * 1024, program: 2 * 1024 * 1024 + 1 };
 // Le plus gros dépôt que le hub accepte, compressé (agent : deposit/model.py, MAX_COMPRESSED).
 const DEPOSIT_MAX_BYTES = 1024 * 1024;
 // Ce que le hub lit d'un dépôt ; rien d'autre ne passe, ni cookie, ni adresse d'origine.
@@ -133,8 +138,10 @@ export function loadDepositCertificate(dir, options = {}) {
 }
 
 /**
- * La porte TLS de l'adresse de dépôt : `POST /v1/survey` et `/v1/vitals`, relayés au hub en
- * clair sur le réseau du projet ; tout le reste reçoit 404 sans rien relayer.
+ * La porte TLS de l'adresse de dépôt : `POST /v1/survey` et `/v1/vitals`, et `GET /v1/program/`
+ * suivi d'une empreinte, relayés au hub en clair sur le réseau du projet, leur réponse bornée
+ * rendue au releveur (les ordres signés en attente, le programme) ; tout le reste reçoit 404 sans
+ * rien relayer.
  * @param {{ key: string, cert: string, upstreamPort: number, upstreamHost?: string }} options
  * @returns {https.Server}
  */
@@ -151,6 +158,43 @@ export function createDepositFront({
   return https.createServer(
     { key, cert, minVersion: "TLSv1.2" },
     (req, res) => {
+      // La réponse du hub, rendue telle quelle, sans dépasser sa borne.
+      const answer = (limit) => (up) => {
+        const type = up.headers["content-type"];
+        res.writeHead(
+          up.statusCode ?? 502,
+          type ? { "content-type": type } : {},
+        );
+        let sent = 0;
+        up.on("data", (chunk) => {
+          sent += chunk.length;
+          if (sent > limit) {
+            up.destroy();
+            res.destroy();
+            return;
+          }
+          res.write(chunk);
+        });
+        up.on("end", () => res.end());
+      };
+      if (req.method === "GET" && PROGRAM_PATH.test(req.url ?? "")) {
+        req.resume();
+        const upstream = http.request(
+          {
+            host: upstreamHost,
+            port: upstreamPort,
+            method: "GET",
+            path: req.url,
+          },
+          answer(ANSWER_MAX.program),
+        );
+        upstream.on("error", () => {
+          if (!res.headersSent) refuse(res, 503);
+          else res.destroy();
+        });
+        upstream.end();
+        return;
+      }
       if (req.method !== "POST" || !DEPOSIT_PATHS.has(req.url ?? "")) {
         req.resume();
         refuse(res, 404);
@@ -173,11 +217,8 @@ export function createDepositFront({
           path: req.url,
           headers,
         },
-        (up) => {
-          // Le releveur ne lit que le code : rien d'autre ne lui revient.
-          up.resume();
-          refuse(res, up.statusCode ?? 502);
-        },
+        // Le code, et les ordres signés en attente quand il y en a (texte 0.4.0).
+        answer(ANSWER_MAX.deposit),
       );
       upstream.on("error", () => {
         if (!res.headersSent) refuse(res, 503);

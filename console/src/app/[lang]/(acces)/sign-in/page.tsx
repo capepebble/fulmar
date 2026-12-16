@@ -4,6 +4,7 @@ import { tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
 import { AccessForm, Field, PlainHttpNotice } from "../access-form";
 import { signIn } from "../actions";
+import { PasskeySignIn } from "./passkey";
 
 type Props = {
   params: Promise<{ lang: string }>;
@@ -36,6 +37,7 @@ export default async function SignIn({ params, searchParams }: Props) {
       <h1 className="m-0 font-bold text-[28px] tracking-[-0.02em]">
         {t("Sign in", "Connexion")}
       </h1>
+      <PasskeySignIn />
       <AccessForm
         action={signIn}
         submit={t("Sign in", "Se connecter")}

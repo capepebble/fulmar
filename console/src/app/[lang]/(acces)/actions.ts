@@ -4,6 +4,14 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Texts } from "@/i18n";
 import { authStore, loginAttempts, passwordMode } from "@/lib/auth";
+import {
+  checkSignIn,
+  type Proof,
+  passwordSignInAllowed,
+  type SignInOptions,
+  signInOptions,
+} from "@/lib/auth/gesture";
+import { gestureContext } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
 import { passwordProblem } from "@/lib/auth/password";
 import {
@@ -97,6 +105,14 @@ export async function signIn(
   form: FormData,
 ): Promise<FormState> {
   if (!passwordMode()) return { error: NO_SIGN_IN };
+  // Clé d'accès exigée : le mot de passe n'est même pas regardé, rien à deviner ici.
+  if (!passwordSignInAllowed(authStore()))
+    return {
+      error: {
+        en: "This console asks for a passkey to sign in: open it under the name your passkey was created for. Passkey lost? See “Forgotten password” in the guide.",
+        fr: "Cette console demande une clé d'accès pour se connecter : ouvrez-la sous le nom où votre clé a été créée. Clé perdue ? Voir « Mot de passe oublié » dans le guide.",
+      },
+    };
   const key = await clientKey();
   const attempts = loginAttempts();
   const ticket = attempts.begin(key);
@@ -108,6 +124,36 @@ export async function signIn(
   attempts.success(key, ticket);
   await openSession();
   redirect(safeNext(form.get("next")));
+}
+
+/** Ce que la page de connexion propose en plus du mot de passe : un défi pour les clés d'accès
+ * créées sous ce nom, s'il y en a. Sans session, comme la page. */
+export async function passkeySignInOptions(): Promise<SignInOptions> {
+  if (!passwordMode()) return { available: false };
+  return signInOptions(await gestureContext());
+}
+
+/** Se connecter par Touch ID, Face ID ou une clé de sécurité. Aucun compteur d'essais : une
+ * clé d'accès ne se devine pas, et son propriétaire entre même quand les essais de mot de passe
+ * d'un autre ont fermé la porte du mot de passe. */
+export async function passkeySignIn(
+  proof: unknown,
+  next: unknown,
+): Promise<FormState> {
+  if (!passwordMode()) return { error: NO_SIGN_IN };
+  const ctx = await gestureContext();
+  if (!checkSignIn(proof as Proof | undefined, ctx)) {
+    console.warn(`Connexion refusée : clé d'accès, depuis ${ctx.client}.`);
+    return {
+      error: {
+        en: "That passkey did not sign you in. Try again, or use the password.",
+        fr: "Cette clé d'accès n'a pas ouvert la console. Recommencez, ou passez par le mot de passe.",
+      },
+    };
+  }
+  console.log(`Connexion par clé d'accès, depuis ${ctx.client}.`);
+  await openSession();
+  redirect(safeNext(typeof next === "string" ? next : null));
 }
 
 /** Se déconnecter partout : un seul compte, une seule clé ; la changer fait tomber toutes les

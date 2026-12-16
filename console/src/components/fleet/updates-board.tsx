@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { type Locale, tr } from "@/i18n";
+import type { WriteAct } from "@/lib/agents/releveur";
+import { OrderButton } from "../nas/order-button";
 import { nasHref } from "../shell/nav";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
 
 // Page « Mises à jour » : ce que DSM et les paquets ont de plus récent chez Synology, NAS par
-// NAS. Fulmar n'installe plus rien (bloc 1 du 2026-12-08) : il dit ce qui attend, et où
-// l'installer dans DSM.
+// NAS, et où les installer dans DSM ; ou, là où le texte du NAS le permet, « Tout mettre à
+// jour » par un ordre signé d'un seul geste (conception 2026-12-11-ecritures-ordre-signe).
 
 export interface UpdatableNas {
   id: string;
@@ -26,16 +28,64 @@ export function UpdatesBoard({
   lang,
   fleet,
   unread,
+  allow = {},
 }: {
   lang: Locale;
   fleet: UpdatableNas[];
   /** Les NAS qui n'ont pas été lus : on ne sait rien de leurs mises à jour. */
   unread: { id: string; name: string }[];
+  /** Les actions que le texte de chaque NAS relié permet sur ordre signé. */
+  allow?: Record<string, WriteAct[]>;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const waiting = fleet.filter((n) => n.dsm || n.packages.length);
+  const names = Object.fromEntries(fleet.map((n) => [n.id, n.name]));
+  const can = (act: WriteAct, has: (n: UpdatableNas) => boolean) =>
+    waiting
+      .filter((n) => has(n) && allow[n.id]?.includes(act))
+      .map((n) => n.id);
+  const packages = can("packages.update", (n) => n.packages.length > 0);
+  const dsm = can("dsm.update", (n) => n.dsm !== null);
   return (
     <div className="flex flex-col gap-4">
+      {packages.length || dsm.length ? (
+        <Card labelledBy="tout-mettre-a-jour">
+          <CardHeader
+            id="tout-mettre-a-jour"
+            title={t("Update everything", "Tout mettre à jour")}
+            meta={t(
+              "One signature for several NAS, each one checked by the NAS itself",
+              "Une signature pour plusieurs NAS, chacun vérifié par le NAS lui-même",
+            )}
+          />
+          <div className="flex flex-wrap gap-4 px-[18px] py-3">
+            {packages.length ? (
+              <OrderButton
+                act="packages.update"
+                nas={packages}
+                names={names}
+                allowed
+                label={{
+                  en: `Update packages (${packages.length} NAS)`,
+                  fr: `Mettre à jour les paquets (${packages.length} NAS)`,
+                }}
+              />
+            ) : null}
+            {dsm.length ? (
+              <OrderButton
+                act="dsm.update"
+                nas={dsm}
+                names={names}
+                allowed
+                label={{
+                  en: `Update DSM (${dsm.length} NAS)`,
+                  fr: `Mettre à jour DSM (${dsm.length} NAS)`,
+                }}
+              />
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
       {unread.length ? (
         <Card labelledBy="non-lus">
           <CardHeader
@@ -64,7 +114,7 @@ export function UpdatesBoard({
                   "Nothing to install on the NAS read",
                   "Rien à installer sur les NAS lus",
                 )
-              : t("Everything is up to date", "Tout est à jour")}
+              : t("DSM and packages are up to date", "DSM et paquets à jour")}
           </p>
           <p className="meta m-0 mt-1">
             {t(
@@ -112,7 +162,10 @@ export function UpdatesBoard({
         <CardHeader
           id="ou-installer"
           title={t("Where to install them", "Où les installer")}
-          meta={t("Fulmar installs nothing", "Fulmar n'installe rien")}
+          meta={t(
+            "In DSM, or by a signed order",
+            "Dans DSM, ou par un ordre signé",
+          )}
         />
         <p className="m-0 px-[18px] pt-3 text-fg-2">
           {t(

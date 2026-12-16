@@ -12,6 +12,7 @@ import ssl
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -26,17 +27,29 @@ from nas_agent.dsm.gateway import DsmError, DsmUnsupported
 from nas_agent.engine import _each_value_ok
 from nas_agent.releveur import releveur as rv
 from nas_agent.releveur.reads import encode, read_list
+from tests.orders_signer import Signer
 from tests.real_nas import nas_responses
 
 SOURCE = Path(rv.__file__).read_text()
 
 
-def _text(hub="127.0.0.1:1", pins="ab" * 32, token="t" * 43, reads=None) -> str:
-    """Un texte de tâche réduit à ses valeurs de tête ; pose la liste des lectures dans le module,
-    comme le fait le texte compressé (`nas_agent.releveur.text`)."""
+def _text(
+    hub="127.0.0.1:1",
+    pins="ab" * 32,
+    token="t" * 43,
+    reads=None,
+    member="abcd1234",
+    allow="",
+    keys="",
+) -> str:
+    """Un texte de tâche réduit à ses valeurs de tête (texte 0.4.0) ; pose la liste des lectures
+    dans le module, comme le fait le programme servi (`nas_agent.releveur.text`)."""
     rv.R = encode(read_list(build_catalog())) if reads is None else reads
-    z = hashlib.sha256(json.dumps(rv.R).encode()).hexdigest()
-    return f"#!/bin/sh\nH='{hub}'\nP='{pins}'\nT='{token}'\nZ='{z}'\n"
+    r = hashlib.sha256(json.dumps(rv.R).encode()).hexdigest()
+    return (
+        f"#!/bin/sh\nH='{hub}'\nP='{pins}'\nT='{token}'\nI='{member}'\nA='{allow}'\n"
+        f"K='{keys}'\nR='{r}'\n"
+    )
 
 
 def fake_api(responses):
@@ -63,25 +76,88 @@ def info_for(responses) -> dict:
     }
 
 
-def test_python_38_syntax_and_standard_library_only():
-    tree = ast.parse(SOURCE, feature_version=(3, 8))
+def _imports(tree: ast.AST) -> set[str]:
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom):
             names.add((node.module or "").split(".")[0])
-    assert names and names <= set(sys.stdlib_module_names)
+    return names
+
+
+def test_python_38_syntax_and_standard_library_only():
+    """Le programme libre : bibliothèque standard seule, plus `cryptography` (livrée avec DSM)
+    pour vérifier une mise à jour et sceller ou ouvrir les enveloppes du relais, et seulement là
+    (conceptions 2026-12-13-mise-a-jour-signee et 2026-12-13-depot-par-le-relais)."""
+    tree = ast.parse(SOURCE, feature_version=(3, 8))
+    names = _imports(tree)
+    assert names and names - {"cryptography"} <= set(sys.stdlib_module_names)
+    users = [
+        f.name
+        for f in ast.walk(tree)
+        if isinstance(f, ast.FunctionDef) and "cryptography" in _imports(f)
+    ]
+    assert set(users) == {
+        "check_update",
+        "drop_kdf",
+        "drop_raw",
+        "drop_hub_key",
+        "drop_seal",
+        "drop_open_answer",
+        "drop_private",
+    }
+
+
+def test_the_protocol_needs_cryptography_only_to_check_an_order():
+    """Le protocole des ordres, que porte le programme des actions : `cryptography` (présente dans
+    le Python de DSM) seulement dans la vérification d'un ordre signé."""
+    source = (files("nas_agent.releveur") / "protocol.py").read_text(encoding="utf-8")
+    tree = ast.parse(source, feature_version=(3, 8))
+    verify = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "check_order"
+    )
+    names = _imports(tree)
+    assert names - {"cryptography"} <= set(sys.stdlib_module_names)
+    outside = [n for n in tree.body if n is not verify]
+    assert "cryptography" not in set().union(*(_imports(n) for n in outside))
+    assert "cryptography" in _imports(verify)
+
+
+def test_the_free_program_has_no_code_that_writes():
+    """Conception 2026-12-12-actions-payantes, section 3 : un NAS relié par un texte libre n'a
+    pas le code pour écrire, ni même pour lire un ordre."""
+    for absent in ("def check_order", "def take_orders", "def run_", "synologset1", "LICENCE_KEYS"):
+        assert absent not in SOURCE, absent
+    assert SOURCE.count("\n#@actions\n") == 1
 
 
 def test_load_reads_header_and_fingerprints_without_values():
     rv.load(_text(token="a" * 43))
     first = rv.F
     assert rv.C["H"] == "127.0.0.1:1" and rv.C["T"] == "a" * 43
-    rv.load(_text(hub="hub.example:8470", pins="cd" * 32, token="b" * 43))
+    key = Signer().text_key()
+    rv.load(
+        _text(
+            hub="hub.example:8470",
+            pins="cd" * 32,
+            token="b" * 43,
+            member="ffff0000",
+            allow="access.close",
+            keys=key,
+        )
+    )
     assert rv.F == first
     rv.load(_text(reads=[["Core.System", "info", 3]]))
     assert rv.F != first
+
+
+def test_load_reads_the_seven_head_values():
+    key = Signer().text_key()
+    rv.load(_text(allow="access.close,dsm.update", keys=key))
+    assert set(rv.C) == set("HPTIAKR")
+    assert rv.ME == "abcd1234" and rv.C["A"] == "access.close,dsm.update" and rv.C["K"] == key
+    assert not hasattr(rv, "ALLOW")
 
 
 def test_survey_reads_every_call_with_engine_params(monkeypatch):
@@ -275,7 +351,7 @@ def test_send_pins_the_certificate_and_keeps_the_token_in_a_header(depot):
     hub, pin, got = depot
     rv.BOOT = "boot-1"
     rv.load(_text(hub=hub, pins=f"{'00' * 32},{pin}", token="T" * 43))
-    assert rv.send("vitals", {"s": []}, "s" * 64, 1) == 204
+    assert rv.send("vitals", {"s": []}, "s" * 64, 1) == (204, b"")
     req = got[-1]
     assert req["path"] == "/v1/vitals"
     assert req["headers"]["Authorization"] == "Fulmar " + "s" * 64
@@ -283,15 +359,40 @@ def test_send_pins_the_certificate_and_keeps_the_token_in_a_header(depot):
     body = json.loads(gzip.decompress(req["body"]))
     assert body["k"] == "vitals" and body["b"] == "boot-1" and body["h"] == rv.F
     assert "T" * 43 not in json.dumps(body)
-    assert rv.send("vitals", {"s": []}, "s" * 64, 0) == 204
+    assert rv.send("vitals", {"s": []}, "s" * 64, 0) == (204, b"")
     assert "Fulmar-Enroll" not in got[-1]["headers"]
+
+
+def test_send_requires_tls_13(tmp_path):
+    cert, key, pin = _certificate(tmp_path)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(cert, key)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    rv.BOOT = "boot-1"
+    rv.load(_text(hub=f"127.0.0.1:{server.server_address[1]}", pins=pin))
+    try:
+        assert rv.send("vitals", {"s": []}, "5e" * 32, False) == (0, b"")
+    finally:
+        server.shutdown()
 
 
 def test_send_refuses_another_certificate(depot):
     hub, _pin, got = depot
     rv.BOOT = "boot-1"
     rv.load(_text(hub=hub, pins="00" * 32))
-    assert rv.send("survey", {"r": []}, "s" * 64, 1) == 0
+    assert rv.send("survey", {"r": []}, "s" * 64, 1) == (0, b"")
     assert got == []
 
 
@@ -477,7 +578,7 @@ def test_mine_asks_dsm_only_when_the_database_is_not_the_one_it_knows(tmp_path, 
         holder.close()
 
 
-def test_stop_removes_its_service_and_the_secret_only_when_the_task_is_gone(tmp_path, monkeypatch):
+def test_stop_after_removal_erases_program_copy_and_order_memory(tmp_path, monkeypatch):
     d, k = tmp_path / "run", tmp_path / "root"
     d.mkdir()
     k.mkdir()
@@ -485,11 +586,12 @@ def test_stop_removes_its_service_and_the_secret_only_when_the_task_is_gone(tmp_
     monkeypatch.setattr(rv, "K", str(k) + "/")
     ran = []
     monkeypatch.setattr(rv.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
-    for name in ("r.py", "task.sh", "from"):
+    for name in ("l.py", "task.sh", "from"):
         (d / name).write_text("x")
-    (k / "secret").write_text("s")
+    for name in ("secret", "program", "orders", "dsm-order"):
+        (k / name).write_text("s")
     rv.stop(False)
-    assert not d.exists() and (k / "secret").exists()
+    assert not d.exists() and (k / "secret").exists() and (k / "program").exists()
     rv.stop(True)
     # Supprimer la tâche ne laisse rien sur le NAS, pas même un dossier vide (essai du 2026-12-07).
     assert not k.exists()
@@ -541,7 +643,7 @@ def loop(tmp_path, monkeypatch):
 def test_main_stops_and_forgets_when_its_task_is_gone_three_times(loop, monkeypatch):
     answers = iter([1, -1, 1, -1, -1, -1])
     monkeypatch.setattr(rv, "mine", lambda: next(answers))
-    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: 204)
+    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: (204, b""))
     rv.main()
     assert loop == [True]
 
@@ -560,8 +662,8 @@ def test_a_refused_releveur_goes_quiet_and_never_uninstalls_itself(loop, monkeyp
         sent.append((k, body.get("s"), enroll, len(reads)))
         if state["accept"]:
             state["accept"] -= 1
-            return 204
-        return 403
+            return 204, b""
+        return 403, b""
 
     monkeypatch.setattr(rv, "send", send)
     turns, naps = [], []
@@ -599,8 +701,8 @@ def test_a_releveur_accepted_again_resumes(loop, monkeypatch):
         # Le refus tombe sur un envoi de constantes : six relevés sont alors en attente.
         if state["full"] >= 2 and state["refused"] < 20:
             state["refused"] += 1
-            return 403
-        return 204
+            return 403, b""
+        return 204, b""
 
     monkeypatch.setattr(rv, "send", send)
     with pytest.raises(RunAway):
@@ -622,7 +724,7 @@ def test_a_refused_releveur_asks_hourly_even_when_the_hub_is_down(loop, monkeypa
     def send(k, body, sec, enroll):
         sent.append(k)
         # Accepté, puis refusé une fois, puis plus de réponse du tout.
-        return 204 if len(sent) == 1 else 403 if len(sent) == 2 else 0
+        return (204 if len(sent) == 1 else 403 if len(sent) == 2 else 0), b""
 
     monkeypatch.setattr(rv, "send", send)
     with pytest.raises(RunAway):
@@ -633,7 +735,7 @@ def test_a_refused_releveur_asks_hourly_even_when_the_hub_is_down(loop, monkeypa
 
 def test_main_stops_but_keeps_its_secret_when_its_task_is_disabled(loop, monkeypatch):
     monkeypatch.setattr(rv, "mine", lambda: 0)
-    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: 204)
+    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: (204, b""))
     rv.main()
     assert loop == [False]
 
@@ -647,7 +749,9 @@ def test_first_gesture_is_to_enroll(loop, monkeypatch):
     monkeypatch.setattr(rv, "mine", lambda: order.append("mine") or 0)
     monkeypatch.setattr(rv, "vitals", lambda prev: order.append("vitals") or ([], (0.0, {})))
     monkeypatch.setattr(
-        rv, "send", lambda k, body, sec, enroll: order.append((k, body.get("s"), enroll)) or 204
+        rv,
+        "send",
+        lambda k, body, sec, enroll: order.append((k, body.get("s"), enroll)) or (204, b""),
     )
     rv.main()
     assert order[0] == ("vitals", [], 1)
@@ -664,7 +768,7 @@ def test_no_survey_is_sent_without_the_api_table(loop, monkeypatch):
     sent = []
     monkeypatch.setattr(rv, "api", api)
     monkeypatch.setattr(rv, "mine", lambda: 1)
-    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: sent.append(k) or 204)
+    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: sent.append(k) or (204, b""))
     with pytest.raises(RunAway):
         rv.main()
     assert "survey" not in sent
@@ -682,7 +786,7 @@ def test_unreadable_vitals_do_not_stop_the_survey(loop, monkeypatch):
     monkeypatch.setattr(rv, "vitals", broken)
     monkeypatch.setattr(rv, "mine", lambda: 1)
     monkeypatch.setattr(rv, "api", lambda a, m, v, p, g=None: (1, {"SYNO.X": {"maxVersion": 1}}))
-    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: sent.append(k) or 204)
+    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: sent.append(k) or (204, b""))
     monkeypatch.setattr(rv.time, "sleep", naps.append)
     with pytest.raises(RunAway):
         rv.main()
@@ -694,7 +798,7 @@ def test_unreadable_vitals_do_not_stop_the_survey(loop, monkeypatch):
 def test_not_knowing_never_stops_nor_forgets(loop, monkeypatch):
     """B3 : tant que DSM ne dit rien, le releveur continue et garde son secret."""
     monkeypatch.setattr(rv, "mine", lambda: 2)
-    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: 204)
+    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: (204, b""))
     with pytest.raises(RunAway):
         rv.main()
     assert loop == []
@@ -703,7 +807,7 @@ def test_not_knowing_never_stops_nor_forgets(loop, monkeypatch):
 def test_three_times_gone_between_silences_stops(loop, monkeypatch):
     answers = iter([-1, 2, -1, 2, 2, -1])
     monkeypatch.setattr(rv, "mine", lambda: next(answers))
-    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: 204)
+    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: (204, b""))
     rv.main()
     assert loop == [True]
 
@@ -855,7 +959,7 @@ def test_an_unreachable_hub_does_not_make_the_releveur_read_more(loop, monkeypat
     monkeypatch.setattr(rv, "mine", lambda: 1)
     monkeypatch.setattr(rv, "api", lambda a, m, v, p, g=None: (1, {"SYNO.X": {"maxVersion": 1}}))
     sent = []
-    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: sent.append(k) or 0)
+    monkeypatch.setattr(rv, "send", lambda k, body, sec, enroll: sent.append(k) or (0, b""))
     with pytest.raises(RunAway):
         rv.main()
     # Dix heures, un relevé complet toutes les dix minutes : soixante, pas deux cents.
@@ -941,7 +1045,7 @@ def _resting_loop(
             surveys.append(io["n"])
         elif "z" in body:
             rests.append(body["z"])
-        return 204
+        return 204, b""
 
     monkeypatch.setattr(rv, "send", send)
     with pytest.raises(RunAway):
@@ -1135,8 +1239,66 @@ def test_a_command_to_the_disk_without_data_does_not_count(loop, monkeypatch):
     monkeypatch.setattr(
         rv,
         "send",
-        lambda k, body, sec, enroll: (surveys.append(1) if k == "survey" else None) or 204,
+        lambda k, body, sec, enroll: (surveys.append(1) if k == "survey" else None) or (204, b""),
     )
     with pytest.raises(RunAway):
         rv.main()
     assert len(surveys) <= 10 * 4 + 4
+
+
+def test_the_run_number_only_grows_and_is_kept_private(tmp_path, monkeypatch):
+    """Revue du 2026-12-16 : chaque marche du programme porte un numéro plus grand que la
+    précédente, gardé sur le NAS, au moins l'heure ; le hub refuse un dépôt d'une marche passée."""
+    k = tmp_path / "k"
+    monkeypatch.setattr(rv, "K", str(k) + "/")
+    monkeypatch.setattr(rv.time, "time", lambda: 1_800_000_000.4)
+    first = rv.epoch()
+    assert first == 1_800_000_000
+    assert (k / "epoch").read_text() == str(first)
+    assert (k / "epoch").stat().st_mode & 0o777 == 0o600
+    # Relancé dans la même seconde, ou l'horloge revenue en arrière : il croît quand même.
+    assert rv.epoch() == first + 1
+    monkeypatch.setattr(rv.time, "time", lambda: 1_000.0)
+    assert rv.epoch() == first + 2
+    # L'horloge a avancé : au moins l'heure.
+    monkeypatch.setattr(rv.time, "time", lambda: 1_900_000_000.0)
+    assert rv.epoch() == 1_900_000_000
+    # Fichier abîmé : il repart de l'heure.
+    (k / "epoch").write_text("pas un nombre")
+    assert rv.epoch() == 1_900_000_000
+
+
+def test_the_run_number_survives_a_disk_that_refuses_to_write(tmp_path, monkeypatch):
+    monkeypatch.setattr(rv, "K", str(tmp_path / "k") + "/")
+    monkeypatch.setattr(rv.time, "time", lambda: 1_800_000_000.0)
+
+    def full(path, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rv, "write_private", full)
+    assert rv.epoch() == 1_800_000_000
+
+
+def test_every_deposit_carries_the_run_number(depot, monkeypatch):
+    hub, pin, got = depot
+    monkeypatch.setattr(rv, "BOOT", "boot-1", raising=False)
+    rv.load(_text(hub=hub, pins=pin, token="T" * 43))
+    monkeypatch.setattr(rv, "EPOCH", 1_800_000_123)
+    assert rv.send("vitals", {"s": []}, "s" * 64, 0) == (204, b"")
+    assert json.loads(gzip.decompress(got[-1]["body"]))["e"] == 1_800_000_123
+    # Hors de main() (essais, programme lancé à la main) : pas de numéro, pas de champ.
+    monkeypatch.setattr(rv, "EPOCH", 0)
+    assert rv.send("vitals", {"s": []}, "s" * 64, 0) == (204, b"")
+    assert "e" not in json.loads(gzip.decompress(got[-1]["body"]))
+
+
+def test_removing_the_task_also_erases_the_run_number(tmp_path, monkeypatch):
+    k, d = tmp_path / "k", tmp_path / "d"
+    k.mkdir()
+    d.mkdir()
+    (k / "epoch").write_text("12")
+    monkeypatch.setattr(rv, "K", str(k) + "/")
+    monkeypatch.setattr(rv, "D", str(d) + "/")
+    monkeypatch.setattr(rv.subprocess, "run", lambda *a, **kw: None)
+    rv.stop(1)
+    assert not (k / "epoch").exists()

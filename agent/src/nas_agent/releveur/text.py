@@ -1,53 +1,140 @@
-"""Le texte à coller dans une tâche de démarrage de DSM (conception 2026-12-03, section 0).
+"""Le texte à coller dans une tâche de démarrage de DSM (conception 2026-12-03, section 0 ; texte
+0.4.0 : conception 2026-12-11-ecritures-ordre-signe, section 5).
 
-Le programme et ses 70 lectures font environ 13 000 caractères : plus que les 8 192 qu'accepte
-l'interface de DSM. Le texte porte donc en clair ce qui change d'un NAS à l'autre (adresse du
-dépôt, empreintes épinglées, jeton à usage unique) et les gestes qu'il fait, puis le programme
-compressé (`Z`), identique sur tous les NAS d'une même version, sans ses commentaires (un
-millier de caractères, qui restent dans le dépôt) et avec une espace par niveau de retrait au
-lieu de quatre (même code, vérifié par un test). `nas-agent releveur show` en donne la
-version lisible et commentée ; l'empreinte du texte, sans ses trois valeurs de tête, est la
-même partout et se vérifie hors du hub (conception, section 8, point 6).
+Depuis la 0.4.0, le texte ne porte plus le programme, seulement son empreinte `R` : un chargeur
+d'une vingtaine de lignes, en clair, prend la copie gardée dans `/root/.fulmar/` ou demande le
+programme au hub (certificat épinglé), et n'exécute que des octets dont le SHA-256 est `R`. Le
+texte porte aussi, en clair, les valeurs propres au NAS : adresse du dépôt (`H`), empreintes du
+certificat (`P`), jeton à usage unique (`T`), identifiant du NAS dans le hub (`I`), actions
+permises sur ordre signé (`A`, vide : lecture seule) et clés d'accès admises (`K`). Il tient à 42 % des 8 192 caractères qu'accepte DSM (3 420 mesurés le 2026-12-13 avec les clés de
+publication, la clé du hub et la boîte du relais, 4 311 au pire, soit 53 %), et
+le programme peut grandir sans rien coûter au texte. L'empreinte du texte, sans ses six valeurs
+propres au NAS, est la même partout et se vérifie hors du hub (page « Vérifier un texte »).
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
+import json
 import re
-import zlib
+from collections.abc import Mapping
 from functools import cache
 from importlib.resources import files
 from typing import Any
 
+from nas_agent import __version__
 from nas_agent.catalog.ops import build_catalog
 from nas_agent.releveur.reads import encode, read_list
+from nas_agent.releveur.signing import RELEASE_KEYS, release_keys, version_number
 
 MAX_TEXT_CHARS = 8192
-VERSION = "1"
+VERSION = "2"
+WRITE_ACTS = ("access.close", "packages.update", "dsm.update")
+MAX_KEYS = 4
 
 _HUB = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?:[0-9]{1,5}$")
 _PIN = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
-_HEAD = re.compile(r"^([HPT])='[^']*'$", re.MULTILINE)
+_MEMBER = re.compile(r"^[0-9a-f]{8}$")
+_HEAD = re.compile(r"^([HPTIAKMB])='[^']*'$", re.MULTILINE)
+_VALUE = re.compile(r"^([HPTIAKMBR])='([^']*)'$", re.MULTILINE)
+_BOX = re.compile(r"^[0-9a-f]{32}$")
+_B64KEY = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_RELEASE_ID = re.compile(r"^P[0-9]$")
+
+# Le chargeur, écrit tel quel sur le NAS et lancé par le service : il ne fait rien d'autre que
+# choisir le programme (R, ou la mise à jour acceptée sur ce NAS et signée par Cape Pebble), le
+# vérifier et le lancer (essayé sur le NAS d'essai le 2026-12-12 ; mise à jour : conception
+# 2026-12-13-mise-a-jour-signee, section 4). Jamais de signe pour cent dans le texte : DSM refuse
+# une tâche qui en porte (erreur 117, sonde du 2026-12-13) ; d'où le bourrage base64 en trop,
+# ignoré au décodage, et le message signé écrit par concaténation.
+_LOADER = """# Fulmar : lance le programme d'empreinte R, ou une version plus récente signée par Cape Pebble et acceptée sur ce NAS.
+import base64,hashlib,http.client,json,os,re,ssl,sys
+C=dict(re.findall(r"^([HPMBR])='([^']*)'$",open("/run/fulmar/task.sh").read(),re.M))
+KEEP="/root/.fulmar/"
+F=KEEP+"program"
+# Les clés de publication de Cape Pebble (Ed25519) : P1 en service, P2 en réserve.
+PUB=@KEYS@
+def want():
+    # La mise à jour acceptée sous ce texte (son R, b) et par son hub (sa clé M, h), signée d'une
+    # clé de publication ; sinon R.
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as E
+        u=json.load(open(KEEP+"update"))
+        n,r=u["n"],u["r"]
+        if u["b"]==C["R"] and u["h"]==C["M"] and type(n) is int and re.fullmatch("[0-9a-f]{64}",r):
+            d=lambda s:base64.urlsafe_b64decode(s+"==")
+            E.from_public_bytes(d(PUB[u["k"]])).verify(d(u["s"]),b"fulmar-program\\n"+str(n).encode()+b"\\n"+r.encode())
+            return r
+    except Exception:
+        pass
+    return C["R"]
+W=want()
+def good(b):
+    return hashlib.sha256(b).hexdigest()==W
+try:
+    b=open(F,"rb").read()
+except OSError:
+    b=b""
+if not good(b):
+    h,_,p=C["H"].rpartition(":")
+    # P : le certificat du hub, épinglé. Vide (par le relais) : vérifié par les autorités de DSM.
+    if C["P"]:
+        x=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        x.check_hostname=False
+        x.verify_mode=ssl.CERT_NONE
+    else:
+        x=ssl.create_default_context()
+    x.minimum_version=ssl.TLSVersion.TLSv1_3
+    s=http.client.HTTPSConnection(h,int(p),context=x,timeout=30)
+    s.connect()
+    if C["P"] and hashlib.sha256(s.sock.getpeercert(True)).hexdigest() not in C["P"].split(","):
+        sys.exit(1)
+    # La boîte du relais (B) : le relais ne sert le programme des actions qu'à un abonné.
+    s.request("GET","/v1/program/"+W,headers={"Fulmar-Box":C.get("B","")})
+    b=s.getresponse().read(1<<21)
+    if not good(b):
+        sys.exit(1)
+    os.makedirs(KEEP,0o700,exist_ok=True)
+    open(F+".new","wb").write(b)
+    os.replace(F+".new",F)
+exec(compile(b,"releveur","exec"),{"__name__":"__main__","RUN":W,"PUB":PUB})
+"""
+
+
+def loader(keys: Mapping[str, str]) -> str:
+    """Le chargeur, avec les clés publiques de publication qu'il admet (`P1`, `P2`)."""
+    if not keys or not all(_RELEASE_ID.match(k) and _B64KEY.match(v) for k, v in keys.items()):
+        raise ValueError("Release keys must be P<n> and 43 base64url characters")
+    return _LOADER.replace("@KEYS@", json.dumps(dict(sorted(keys.items())), separators=(",", ":")))
+
+
+LOADER = loader(RELEASE_KEYS)
 
 # Les gestes du texte, en clair : tout ce que root exécute hors du programme. La copie du texte
 # que DSM laisse lisible par tous les comptes du NAS (elle porte le jeton) est effacée dès qu'elle
 # est recopiée, et à toute sortie, même sur une erreur.
 _TEMPLATE = """#!/bin/sh
-# Fulmar, releveur {version} : lit ce NAS et dépose au hub, sans mot de passe ; n'exécute rien de reçu.
-# Version lisible : nas-agent releveur show. Retirer : supprimer cette tâche (arrêt dans la minute).
+# Fulmar, releveur {version} : lit ce NAS et dépose au hub, sans mot de passe. Lance le programme d'empreinte R, ou une version plus récente signée par Cape Pebble et acceptée par vous (clé du hub M, ou une clé de K).
+# Vérifier ce texte avant de le coller : https://fulmar.watch/verifier
+# Écritures : seulement les actions de A, signées par une clé de K ; A vide, lecture seule. Retirer : supprimer cette tâche (arrêt en trois minutes au plus).
 H='{hub}'
 P='{pins}'
 T='{token}'
-Z='{blob}'
+I='{member}'
+A='{allow}'
+K='{keys}'
+M='{hub_key}'
+B='{box}'
+R='{program}'
 exec >/dev/null 2>&1
 trap 'rm -f "$0"' EXIT
 umask 077
 mkdir -p /run/fulmar && chmod 700 /run/fulmar || exit 1
 cp "$0" /run/fulmar/task.sh && echo "$0" >/run/fulmar/from && rm -f "$0" || exit 1
-/usr/bin/python3 -I -c 'import base64,sys,zlib;open("/run/fulmar/r.py","wb").write(zlib.decompress(base64.b64decode(sys.argv[1])))' "$Z" || exit 1
-printf '[Service]\\nExecStart=/usr/bin/python3 -I /run/fulmar/r.py\\nRestart=on-failure\\nRestartSec=30\\n' >/run/systemd/system/fulmar.service
+cat >/run/fulmar/l.py <<'FULMAR'
+{loader}FULMAR
+printf '[Service]\\nExecStart=/usr/bin/python3 -I /run/fulmar/l.py\\nRestart=on-failure\\nRestartSec=30\\n' >/run/systemd/system/fulmar.service
 systemctl daemon-reload
 systemctl restart fulmar
 """
@@ -64,58 +151,133 @@ class TextTooLong(Exception):
         self.length = length
 
 
-def program(reads: list[list[Any]] | None = None, *, commented: bool = False) -> str:
-    """Le programme tel qu'il tourne sur le NAS : `releveur.py`, sa liste de lectures écrite,
-    ses lignes de commentaire retirées (elles ne tiendraient pas dans le texte). `commented` :
-    la version à relire, au même code."""
+def program(reads: list[list[Any]] | None = None) -> bytes:
+    """Le programme tel que le hub le sert et que le NAS l'exécute : `releveur.py`, commentaires
+    compris, avec sa liste de lectures écrite. Son SHA-256 est la valeur `R` du texte."""
     source = (files("nas_agent.releveur") / "releveur.py").read_text(encoding="utf-8")
     if source.count("\nR=[]\n") != 1:
         raise RuntimeError("releveur.py must hold exactly one empty R list")
+    if source.count("\nN=0\n") != 1:
+        raise RuntimeError("releveur.py must hold exactly one N=0 line")
     listed = encode(read_list(build_catalog())) if reads is None else reads
-    source = source.replace("\nR=[]\n", f"\nR={listed!r}\n")
-    if commented:
-        return source
-    # Une espace par niveau de retrait au lieu de quatre : même code, et le texte tient dans
-    # les 8 192 caractères (le programme n'a ni chaîne sur plusieurs lignes ni retrait hors des
-    # multiples de quatre ; un test vérifie que le code reste le même).
-    lines = [
-        " " * ((len(line) - len(line.lstrip(" "))) // 4) + line.lstrip(" ")
-        for line in source.split("\n")
-        if not line.lstrip().startswith("#")
-    ]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+    number = version_number(__version__)
+    source = source.replace("\nN=0\n", f"\nN={number}\n")
+    return source.replace("\nR=[]\n", f"\nR={listed!r}\n").encode("utf-8")
 
 
-def build_text(hub: str, pins: list[str], token: str, reads: list[list[Any]] | None = None) -> str:
+@cache
+def program_fingerprint() -> str:
+    """L'empreinte du programme de cette version : la valeur `R` de ses textes."""
+    return hashlib.sha256(program()).hexdigest()
+
+
+def _valid_key(key: str) -> bool:
+    from nas_agent.releveur.protocol import parse_keys
+
+    return "," not in key and "'" not in key and len(parse_keys(key)) == 1
+
+
+def build_text(
+    hub: str,
+    pins: list[str],
+    token: str,
+    member: str,
+    allow: list[str] | tuple[str, ...] = (),
+    keys: list[str] | tuple[str, ...] = (),
+    reads: list[list[Any]] | None = None,
+    program_sha: str | None = None,
+    *,
+    hub_key: str = "",
+    box: str = "",
+) -> str:
+    """`program_sha` : l'empreinte d'un programme des actions signé (conception
+    2026-12-12-actions-payantes, section 3) ; sans elle, celle du programme libre. `hub_key` : la
+    clé publique Ed25519 du hub (ligne `M`), qui signe son accord aux mises à jour (conception
+    2026-12-13-mise-a-jour-signee)."""
     if not _HUB.match(hub):
         raise ValueError("Deposit address must be host:port")
-    if not 1 <= len(pins) <= 2 or not all(_PIN.match(p) for p in pins):
+    # En direct, le certificat du dépôt épinglé ; par le relais (conception
+    # 2026-12-13-depot-par-le-relais), aucune empreinte, et la boîte du relais.
+    if box:
+        if pins or not _BOX.match(box):
+            raise ValueError("A relay text has no pin and a box of 32 hexadecimal characters")
+    elif not 1 <= len(pins) <= 2 or not all(_PIN.match(p) for p in pins):
         raise ValueError("One or two SHA-256 pins, in lowercase hexadecimal")
     if not _TOKEN.match(token):
         raise ValueError("Token must be 32 to 64 URL-safe characters")
-    blob = base64.b64encode(zlib.compress(program(reads).encode("utf-8"), 9)).decode("ascii")
-    text = _TEMPLATE.format(version=VERSION, hub=hub, pins=",".join(pins), token=token, blob=blob)
+    if not _MEMBER.match(member):
+        raise ValueError("NAS identifier must be 8 lowercase hexadecimal characters")
+    if len(set(allow)) != len(allow) or not set(allow) <= set(WRITE_ACTS):
+        raise ValueError(f"Allowed actions are among {', '.join(WRITE_ACTS)}")
+    if len(keys) > MAX_KEYS or len(set(keys)) != len(keys) or not all(map(_valid_key, keys)):
+        raise ValueError(f"At most {MAX_KEYS} passkeys, ES256 or Ed25519, on an HTTPS console")
+    if allow and not keys:
+        raise ValueError("Allowing an action needs at least one passkey")
+    if keys and not allow:
+        raise ValueError("Passkeys only come with allowed actions")
+    if program_sha is not None and not _PIN.match(program_sha):
+        raise ValueError("Program fingerprint must be a SHA-256 in lowercase hexadecimal")
+    if not _B64KEY.match(hub_key):
+        raise ValueError("Hub key must be an Ed25519 public key, 43 base64url characters")
+    text = _TEMPLATE.format(
+        version=VERSION,
+        hub=hub,
+        pins=",".join(pins),
+        token=token,
+        member=member,
+        allow=",".join(a for a in WRITE_ACTS if a in allow),
+        keys=",".join(keys),
+        hub_key=hub_key,
+        box=box,
+        program=program_sha
+        or (
+            hashlib.sha256(program(reads)).hexdigest()
+            if reads is not None
+            else program_fingerprint()
+        ),
+        loader=loader(release_keys()),
+    )
     if len(text) > MAX_TEXT_CHARS:
         raise TextTooLong(len(text))
     return text
 
 
+def text_values(text: str) -> dict[str, str]:
+    """Les valeurs de tête d'un texte collé, lues strictement : une ligne et une seule par lettre,
+    sinon `ValueError`."""
+    found: dict[str, str] = {}
+    for letter, value in _VALUE.findall(text):
+        if letter in found:
+            raise ValueError(f"Line {letter} appears twice")
+        found[letter] = value
+    missing = [letter for letter in "HPTIAKMBR" if letter not in found]
+    if missing:
+        raise ValueError(f"Missing line {', '.join(missing)}")
+    return found
+
+
 def text_fingerprint(text: str) -> str:
-    """Empreinte du texte sans ses trois valeurs de tête : la même sur tous les NAS d'une version.
-    Le releveur calcule la même (variable `F`) et la joint à chaque dépôt."""
+    """Empreinte du texte sans ses huit valeurs propres au NAS ou au hub : la même sur tous les NAS d'une
+    version. Le releveur calcule la même (variable `F`) et la joint à chaque dépôt."""
     return hashlib.sha256(_HEAD.sub(r"\1=''", text).encode("utf-8")).hexdigest()
 
 
-@cache
-def current_text_fingerprint() -> str:
+def current_text_fingerprint(program_sha: str | None = None) -> str:
     """L'empreinte des textes de cette version du releveur : la même sur tous les NAS, quelles
-    que soient leurs trois valeurs de tête."""
-    return text_fingerprint(build_text("hub.invalid:1", ["00" * 32], "t" * 43))
+    que soient leurs valeurs propres. Avec `program_sha` : celle des textes qui épinglent ce
+    programme des actions. Elle dépend des clés de publication que porte le chargeur."""
+    return _fingerprint(program_sha, tuple(sorted(release_keys().items())))
 
 
-def decode_program(text: str) -> str:
-    """Le programme que porte un texte collé, pour le relire ou le comparer à la version publiée."""
-    match = re.search(r"^Z='([A-Za-z0-9+/=]+)'$", text, re.MULTILINE)
-    if match is None:
-        raise ValueError("No program in this text")
-    return zlib.decompress(base64.b64decode(match.group(1))).decode("utf-8")
+@cache
+def _fingerprint(program_sha: str | None, _keys: tuple) -> str:
+    return text_fingerprint(
+        build_text(
+            "hub.invalid:1",
+            ["00" * 32],
+            "t" * 43,
+            "00000000",
+            program_sha=program_sha,
+            hub_key="A" * 43,
+        )
+    )

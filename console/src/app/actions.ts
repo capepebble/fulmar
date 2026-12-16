@@ -1,9 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { tr } from "@/i18n";
+import { headers } from "next/headers";
+import { type Texts, tr } from "@/i18n";
 import { isLocale } from "@/i18n/locales";
 import { loadAgents } from "@/lib/agents/config";
+import type { LicenceState } from "@/lib/agents/licence";
+import type { OrderAct, Prepared, Submitted } from "@/lib/agents/orders";
 import type { PhonesView } from "@/lib/agents/phones";
 import {
   openPairing,
@@ -12,10 +15,30 @@ import {
   revokePhone,
 } from "@/lib/agents/phones-read";
 import { forgetReads } from "@/lib/agents/read";
-import { removeFromFleet } from "@/lib/agents/setup";
+import {
+  type AddReleveurResult,
+  allowFrom,
+  NO_WRITER_KEY,
+  validDeposit,
+} from "@/lib/agents/releveur";
+import {
+  approveProgramUpdate,
+  claimLicence,
+  forgetLicence,
+  type ProgramPrepared,
+  prepareOrder,
+  prepareProgramUpdate,
+  removeFromFleet,
+  replaceText,
+  startLicence,
+  submitOrder,
+} from "@/lib/agents/setup";
+import { authStore } from "@/lib/auth";
 import { validPurpose } from "@/lib/auth/gesture";
 import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
+import type { AssertionInput } from "@/lib/auth/webauthn";
+import { rawKey, writerKeys } from "@/lib/auth/writer-keys";
 import { listNasIds } from "@/lib/fleet";
 import {
   cleanFolderName,
@@ -289,4 +312,259 @@ export async function assignGroup(
   if (folderId !== null && !knownFolder(folderId)) return invalid(lang);
   memory().setNasFolder(nasId, folderId);
   return groupsChanged();
+}
+
+/** « Remplacer le texte » d'un NAS déjà relié (conception 2026-12-11-ecritures-ordre-signe,
+ * section 9) : d'autres actions permises ou d'autres clés ; un nouveau jeton, geste exigé.
+ * L'ancien texte vaut jusqu'au collage du nouveau. */
+export async function replaceTextAction(
+  nasId: string,
+  form: FormData,
+  proof?: unknown,
+): Promise<AddReleveurResult> {
+  await requireSession();
+  const member =
+    typeof nasId === "string"
+      ? loadAgents().find((a) => a.id === nasId && a.member)
+      : undefined;
+  if (!member)
+    return {
+      ok: false,
+      error: {
+        en: "This NAS was not added to this hub.",
+        fr: "Ce NAS n'a pas été ajouté à ce hub.",
+      },
+    };
+  const deposit = String(form.get("deposit") ?? "").trim();
+  // Relié par le relais : le hub garde sa boîte, aucune adresse.
+  const relay = form.get("relay") === "1";
+  if (!relay && !validDeposit(deposit))
+    return {
+      ok: false,
+      error: {
+        en: "Write the deposit address as name:port or IP:port, for example nas.local:3420.",
+        fr: "Écrivez l'adresse de dépôt sous la forme nom:port ou IP:port, par exemple nas.local:3420.",
+      },
+    };
+  const allow = allowFrom(form);
+  if (allow === null)
+    return {
+      ok: false,
+      error: { en: "Unknown action.", fr: "Action inconnue." },
+    };
+  const keys = allow.length ? writerKeys(authStore().passkeys()) : [];
+  if (allow.length && !keys.length) return { ok: false, error: NO_WRITER_KEY };
+  const gesture = await confirmGesture(proof, `nas.text:${member.id}`);
+  if (!gesture.ok)
+    return {
+      ok: false,
+      error: { en: refusal(gesture, "en"), fr: refusal(gesture, "fr") },
+    };
+  const result = await replaceText(
+    member.id,
+    relay ? { relay: true, allow, keys } : { deposit, allow, keys },
+  );
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+/** Préparer un ordre signé : le hub le rédige d'après le dernier relevé ; la page le fait signer
+ * par une clé d'accès créée à cette adresse (le NAS vérifie l'origine de la clé). */
+export async function prepareOrderAction(
+  act: OrderAct,
+  nas: string[],
+  opts: { service?: "ssh" | "telnet"; ack?: string[] } = {},
+): Promise<
+  { ok: true; prepared: Prepared; keys: string[] } | { ok: false; error: Texts }
+> {
+  await requireSession();
+  if (
+    !["access.close", "packages.update", "dsm.update"].includes(act) ||
+    !Array.isArray(nas) ||
+    !nas.length ||
+    !nas.every((n) => typeof n === "string" && /^[0-9a-f]{8}$/.test(n))
+  )
+    return {
+      ok: false,
+      error: { en: "Invalid request.", fr: "Requête invalide." },
+    };
+  const origin = (await headers()).get("origin");
+  const keys = authStore()
+    .passkeys()
+    .filter((k) => k.origin === origin && rawKey(k))
+    .map((k) => k.id);
+  if (!keys.length) return { ok: false, error: NO_WRITER_KEY };
+  const result = await prepareOrder({ act, nas, ...opts });
+  return result.ok ? { ...result, keys } : result;
+}
+
+/** Envoyer un ordre signé : le hub refait les vérifications du NAS, puis l'ordre attend le dépôt
+ * suivant de chaque NAS visé. */
+export async function submitOrderAction(
+  order: string,
+  assertion: AssertionInput,
+): Promise<{ ok: true; submitted: Submitted } | { ok: false; error: Texts }> {
+  await requireSession();
+  if (
+    typeof order !== "string" ||
+    !assertion ||
+    typeof assertion.id !== "string"
+  )
+    return {
+      ok: false,
+      error: { en: "Invalid request.", fr: "Requête invalide." },
+    };
+  const result = await submitOrder(order, {
+    id: assertion.id,
+    cd: assertion.clientDataJSON,
+    ad: assertion.authenticatorData,
+    sig: assertion.signature,
+  });
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+// Les mises à jour signées du releveur (conception 2026-12-13-mise-a-jour-signee) : un clic pour
+// les NAS sans clé d'accès (le hub signe son accord), un Touch ID pour ceux qui en ont (une clé
+// créée à cette adresse, comme pour les ordres).
+
+const NAS_IDS = (nas: unknown): nas is string[] =>
+  Array.isArray(nas) &&
+  nas.length > 0 &&
+  nas.length <= 1000 &&
+  nas.every((n) => typeof n === "string" && /^[0-9a-f]{8}$/.test(n));
+
+export async function prepareProgramUpdateAction(
+  nas: string[],
+): Promise<
+  | { ok: true; prepared: ProgramPrepared; keys: string[] }
+  | { ok: false; error: Texts }
+> {
+  await requireSession();
+  if (!NAS_IDS(nas))
+    return {
+      ok: false,
+      error: { en: "Invalid request.", fr: "Requête invalide." },
+    };
+  const result = await prepareProgramUpdate(nas);
+  if (!result.ok) return result;
+  const origin = (await headers()).get("origin");
+  const keys = authStore()
+    .passkeys()
+    .filter((k) => k.origin === origin && rawKey(k))
+    .map((k) => k.id);
+  if (result.prepared.order && !keys.length)
+    return { ok: false, error: NO_WRITER_KEY };
+  return { ...result, keys };
+}
+
+export async function approveProgramUpdateAction(
+  nas: string[],
+  order?: string,
+  assertion?: AssertionInput,
+  proof?: unknown,
+): Promise<
+  | { ok: true; offered: string[]; refused: { nas: string; reason: string }[] }
+  | { ok: false; error: Texts }
+> {
+  await requireSession();
+  if (!NAS_IDS(nas) || (order !== undefined && typeof order !== "string"))
+    return {
+      ok: false,
+      error: { en: "Invalid request.", fr: "Requête invalide." },
+    };
+  const signed =
+    order && assertion && typeof assertion.id === "string"
+      ? {
+          order,
+          asr: {
+            id: assertion.id,
+            cd: assertion.clientDataJSON,
+            ad: assertion.authenticatorData,
+            sig: assertion.signature,
+          },
+        }
+      : undefined;
+  // Sans ordre signé d'une clé d'accès (Touch ID), l'accord du hub part sur un geste de la
+  // console, comme ajouter un NAS : c'est la présence d'une signature, pas d'un champ, qui choisit
+  // (revue de sécurité automatique du 2026-12-13).
+  // Un ordre signé ne couvre que les NAS qu'il nomme : un NAS de plus dans la demande exige le
+  // geste (revue de sécurité automatique du 2026-12-13).
+  let covered = false;
+  if (signed) {
+    try {
+      const named = (JSON.parse(signed.order) as { nas?: unknown }).nas;
+      covered =
+        Array.isArray(named) &&
+        nas.every((n) => (named as unknown[]).includes(n));
+    } catch {
+      covered = false;
+    }
+  }
+  if (!covered) {
+    const gesture = await confirmGesture(proof, "fleet.update");
+    if (!gesture.ok)
+      return {
+        ok: false,
+        error: { en: refusal(gesture, "en"), fr: refusal(gesture, "fr") },
+      };
+  }
+  const result = await approveProgramUpdate(nas, signed);
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+// La licence des actions (conception 2026-12-12-actions-payantes, section 8) : un code envoyé au
+// courriel du compte Perso ou Pro, échangé contre une clé que le hub garde. Rien de dangereux à
+// l'ajouter ni à la retirer : sans elle, la lecture continue ; le verrou des actions, c'est le
+// jeton que chaque NAS vérifie.
+
+const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,255}$/;
+
+export async function startLicenceAction(
+  email: string,
+  lang?: string,
+): Promise<{ ok: true } | { ok: false; error: Texts }> {
+  await requireSession();
+  if (typeof email !== "string" || !EMAIL.test(email.trim()))
+    return {
+      ok: false,
+      error: {
+        en: "This is not an email address.",
+        fr: "Ce n'est pas une adresse électronique.",
+      },
+    };
+  return startLicence(email.trim(), lang === "en" ? "en" : "fr");
+}
+
+export async function claimLicenceAction(
+  email: string,
+  code: string,
+  label: string,
+): Promise<{ ok: true; licence: LicenceState } | { ok: false; error: Texts }> {
+  await requireSession();
+  if (typeof code !== "string" || !/^[0-9]{8}$/.test(code.trim()))
+    return {
+      ok: false,
+      error: {
+        en: "The code has eight digits.",
+        fr: "Le code a huit chiffres.",
+      },
+    };
+  const got = await claimLicence(
+    String(email ?? "").trim(),
+    code.trim(),
+    String(label ?? "")
+      .trim()
+      .slice(0, 60),
+  );
+  if (got.ok) revalidatePath("/", "layout");
+  return got;
+}
+
+export async function forgetLicenceAction(): Promise<boolean> {
+  await requireSession();
+  const done = await forgetLicence();
+  if (done) revalidatePath("/", "layout");
+  return done;
 }

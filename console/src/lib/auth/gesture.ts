@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { AuthStore } from "./store";
 import type { LoginAttempts } from "./throttle";
 import {
@@ -18,7 +18,7 @@ import {
 
 /** Les actions que le verrou couvre, et leur cible. Rien d'autre ne reçoit de défi. */
 const PURPOSE =
-  /^(?:nas\.add|lock\.off|passkey\.add|nas\.remove:[A-Za-z0-9_.-]{1,64}|phone\.pair:[A-Za-z0-9_.-]{1,64}|phone\.forget:[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.-]{1,128}|passkey\.remove:[A-Za-z0-9_-]{1,1400})$/;
+  /^(?:nas\.add|fleet\.update|lock\.off|signin\.strict|passkey\.add|nas\.remove:[A-Za-z0-9_.-]{1,64}|nas\.text:[A-Za-z0-9_.-]{1,64}|phone\.pair:[A-Za-z0-9_.-]{1,64}|phone\.forget:[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.-]{1,128}|passkey\.remove:[A-Za-z0-9_-]{1,1400})$/;
 
 /** Le défi qui sert à créer une clé : jamais celui d'un geste. */
 const CREATE = "passkey.create";
@@ -58,10 +58,50 @@ export class Challenges {
   }
 }
 
+/** Les défis de la connexion par clé d'accès. Ils se demandent sans session : gardés en mémoire
+ * comme ceux des gestes, un flot de demandes chasserait celui du propriétaire pendant qu'il pose
+ * son doigt. Ils se calculent donc (HMAC d'une clé née avec le serveur), et seul un défi qui a
+ * ouvert une session est retenu, pour ne pas servir deux fois. */
+export class SignInChallenges {
+  private readonly key = randomBytes(32);
+  private readonly used = new Map<string, number>();
+
+  private challengeOf(id: string): string {
+    return createHmac("sha256", this.key)
+      .update(`fulmar-sign-in\n${id}`)
+      .digest("base64url");
+  }
+
+  issue(now: number): { id: string; challenge: string } {
+    const id = `${now + TTL_MS}.${b64url(randomBytes(16))}`;
+    return { id, challenge: this.challengeOf(id) };
+  }
+
+  /** Le défi de cet identifiant, s'il est en cours (deux minutes au plus) et jamais servi. Un
+   * identifiant inventé donne un défi que personne n'a signé : il n'ouvre rien. */
+  check(id: unknown, now: number): string | null {
+    if (typeof id !== "string" || !/^\d{1,16}\.[A-Za-z0-9_-]{22}$/.test(id))
+      return null;
+    const expires = Number(id.split(".")[0]);
+    if (!(expires > now) || expires > now + TTL_MS || this.used.has(id))
+      return null;
+    return this.challengeOf(id);
+  }
+
+  /** Ce défi a ouvert une session : il ne servira plus. */
+  spend(id: string, now: number): void {
+    for (const [known, expires] of this.used)
+      if (expires <= now) this.used.delete(known);
+    this.used.set(id, Number(id.split(".")[0]));
+  }
+}
+
 export type GestureContext = {
   store: AuthStore;
   attempts: LoginAttempts;
   challenges: Challenges;
+  /** Les défis de la page de connexion, à part de ceux des gestes. */
+  signIn: SignInChallenges;
   /** L'origine de la page (en-tête Origin), qui donne le nom de la clé d'accès. */
   origin: string | null;
   /** L'adresse du client, pour les compteurs d'essais du mot de passe. */
@@ -90,17 +130,23 @@ export type Proof =
 
 export type GestureResult =
   | { ok: true }
-  | { ok: false; reason: "required" | "wrong" | "blocked" };
+  | { ok: false; reason: "required" | "wrong" | "blocked" | "passkey" };
 
 /** Toujours confirmé, verrou coupé ou non : une clé ajoutée sans geste par un intrus (témoin
  * volé, verrou coupé) confirmerait encore ses gestes une fois le verrou rallumé. */
-const ALWAYS = new Set(["passkey.add"]);
+// De même le réglage de la connexion : verrou coupé, un intrus ne rouvre pas la porte du mot de
+// passe.
+const ALWAYS = new Set(["passkey.add", "signin.strict"]);
 
 function locked(ctx: GestureContext, purpose: string): boolean {
   return (
     ctx.enabled &&
     ctx.store.hasAccount() &&
-    (ctx.store.lockEnabled() || ALWAYS.has(purpose))
+    // Une clé d'accès exigée pour se connecter : chaque action engageante en demande une,
+    // que le verrou ait été coupé ou non.
+    (ctx.store.lockEnabled() ||
+      ALWAYS.has(purpose) ||
+      !passwordSignInAllowed(ctx.store))
   );
 }
 
@@ -139,6 +185,10 @@ export async function checkGesture(
   if (!proof || typeof proof !== "object" || proof.kind === "none")
     return { ok: false, reason: "required" };
   if (proof.kind === "password") {
+    // Clé d'accès exigée pour se connecter : le mot de passe ne confirme plus rien non plus,
+    // sinon il suffirait, avec un témoin volé, à couper l'exigence ou à s'ajouter une clé.
+    if (!passwordSignInAllowed(ctx.store))
+      return { ok: false, reason: "passkey" };
     const ticket = ctx.attempts.begin(ctx.client, ctx.now);
     if (ticket === null) return { ok: false, reason: "blocked" };
     if (
@@ -176,6 +226,85 @@ export async function checkGesture(
     new Date(ctx.now).toISOString(),
   );
   return { ok: true };
+}
+
+// Se connecter par une clé d'accès (revue du 2026-12-16). Une console jointe par un vrai nom finit
+// souvent derrière un proxy, parfois sur Internet : le mot de passe seul y est exposé aux essais,
+// et ses compteurs, tous appareils confondus, laissent un tiers en fermer la porte un quart
+// d'heure à volonté. Une clé d'accès ne se devine pas et ne se rejoue pas : elle n'a pas de
+// compteur d'essais, et reste donc ouverte à son propriétaire quand le mot de passe est bloqué.
+
+export type SignInOptions =
+  | { available: false }
+  | {
+      available: true;
+      challengeId: string;
+      challenge: string;
+      rpId: string;
+      /** Les clés d'accès créées sous ce nom : des identifiants, rien de secret. */
+      keys: string[];
+    };
+
+/** Ce que la page de connexion propose : rien, ou un défi pour les clés créées sous ce nom. */
+export function signInOptions(ctx: GestureContext): SignInOptions {
+  if (!ctx.enabled || !ctx.store.hasAccount()) return { available: false };
+  const rpId = ctx.origin ? rpIdFor(ctx.origin) : null;
+  const keys = keysFor(ctx, rpId);
+  if (!rpId || !keys.length) return { available: false };
+  const { id, challenge } = ctx.signIn.issue(ctx.now);
+  return { available: true, challengeId: id, challenge, rpId, keys };
+}
+
+/** Vrai si cette clé d'accès, créée sous ce nom, a signé ce défi de connexion : la personne
+ * vérifiée (Touch ID, Face ID, code de la clé), le défi jamais servi. */
+export function checkSignIn(
+  proof: Proof | undefined,
+  ctx: GestureContext,
+): boolean {
+  if (!ctx.enabled || !ctx.store.hasAccount()) return false;
+  if (!proof || typeof proof !== "object" || proof.kind !== "passkey")
+    return false;
+  const challenge = ctx.signIn.check(proof.challengeId, ctx.now);
+  const rpId = ctx.origin ? rpIdFor(ctx.origin) : null;
+  if (!challenge || !rpId || !ctx.origin) return false;
+  const key = ctx.store
+    .passkeys()
+    .find(
+      (k) =>
+        k.id === proof.assertion?.id &&
+        k.rpId === rpId &&
+        k.origin === ctx.origin,
+    );
+  if (!key) return false;
+  const result = verifyAssertion(proof.assertion, key, {
+    challenge,
+    origin: ctx.origin,
+    rpId,
+  });
+  if (!result.ok) {
+    console.warn(`Connexion : clé d'accès refusée (${result.reason}).`);
+    return false;
+  }
+  ctx.signIn.spend(proof.challengeId, ctx.now);
+  ctx.store.usedPasskey(
+    key.id,
+    result.counter,
+    new Date(ctx.now).toISOString(),
+  );
+  return true;
+}
+
+/** Le mot de passe ouvre-t-il la console ? Non quand une clé d'accès est exigée et qu'il en
+ * reste une : sans plus aucune clé, il revient, pour que personne ne reste dehors. */
+export function passwordSignInAllowed(store: AuthStore): boolean {
+  return !(store.passkeyRequired() && store.passkeys().length > 0);
+}
+
+/** Cette clé d'accès peut-elle être retirée ? Pas la dernière tant qu'une clé est exigée pour se
+ * connecter : la retirer rouvrirait la porte du mot de passe sans passer par le réglage. */
+export function canRemovePasskey(store: AuthStore, id: string): boolean {
+  const keys = store.passkeys();
+  return !(store.passkeyRequired() && keys.length === 1 && keys[0].id === id);
 }
 
 export type CreationOptions =

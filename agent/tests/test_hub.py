@@ -17,9 +17,12 @@ from nas_agent.app_factory import build_runtime
 from nas_agent.catalog.ops import build_catalog
 from nas_agent.config import ConfigError, load_settings
 from nas_agent.deposit.server import deposit_app
+from nas_agent.releveur import protocol
 from nas_agent.releveur import releveur as rv
 from nas_agent.releveur.reads import encode, read_list
 from nas_agent.releveur.text import text_fingerprint
+from tests.licence_fakes import FakeRelay, claimed
+from tests.orders_signer import Signer
 from tests.real_nas import nas_responses
 from tests.test_releveur_program import _certificate, fake_api, info_for
 
@@ -174,6 +177,28 @@ def test_a_deposit_feeds_its_nas(hub):
         assert listed["deposit"]["refused"] is None
 
 
+def test_a_releveur_nas_gives_the_phones_its_state(hub):
+    """Un téléphone s'appaire à un NAS du parc (sa boîte au relais) : l'état qu'il reçoit vient
+    des relevés de la tâche, avec ses contrôles et « NAS joignable » au vert (vérifié le
+    2026-12-12, l'appli n'ayant été essayée qu'avec l'agent à compte DSM)."""
+    pytest.importorskip("nacl")
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        assert deposit(runtime, "survey", survey_body(), token=token).status_code == 204
+        member = runtime.fleet.runtimes()[member_id]
+        assert member.relay is not None
+        built = c.portal.call(member.relay.state)
+        assert built.content["nas"]["model"]
+        checks = {x["id"]: x for x in built.content["checks"]}
+        assert len(checks) >= 47
+        assert checks["system.reachable"]["status"] == "ok"
+        assert checks["system.reachable"]["title"] in ("NAS reachable", "NAS joignable")
+
+
 def test_releveur_nas_write_nothing(hub):
     project, _pin = hub
     runtime = build_runtime(project)
@@ -222,6 +247,31 @@ def test_releveur_nas_come_back_after_a_restart(hub):
                 {"v": 1, "k": "vitals", "b": "5d0c3e0a-0001", "n": 1, "h": "ab" * 32, "s": []},
             ).status_code
             == 204
+        )
+
+
+def test_personal_reads_after_a_restart_say_they_come_back(hub):
+    """Vu le 2026-12-11 sur le DS1821+ : après un redémarrage du hub, les contrôles des comptes
+    disaient la lecture « non prise en charge par ce NAS » jusqu'au relevé suivant."""
+    project, _pin = hub
+    first = build_runtime(project)
+    with client_of(first) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        deposit(first, "survey", survey_body(), token=token)
+        h = member_headers(project, member_id)
+        checks = c.get(f"/nas/{member_id}/v1/audit/checks", headers=h).json()["data"]["checks"]
+        before = next(x for x in checks if x["id"] == "accounts.admin_two_factor")
+        assert before["status"] != "unknown"
+    first.close()
+    again = build_runtime(project)
+    with client_of(again) as c:
+        checks = c.get(f"/nas/{member_id}/v1/audit/checks", headers=h).json()["data"]["checks"]
+        after = next(x for x in checks if x["id"] == "accounts.admin_two_factor")
+        assert after["status"] == "unknown"
+        assert after["observed"].startswith(
+            ("Not read since the hub restarted", "Pas encore relu depuis le redémarrage du hub")
         )
 
 
@@ -489,3 +539,100 @@ def test_a_resting_nas_stays_readable_and_says_since_when(hub):
         assert r.status_code == 200
         listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
         assert listed["deposit"]["rest_since"] is not None
+
+
+# --- Actions et clés à la préparation du texte (plan 2026-12-12-ecritures-ordre-signe, tâche 5) ---
+
+
+def test_add_with_allowed_actions_writes_them_in_the_text(hub):
+    project, _pin = hub
+    key = Signer().text_key()
+    with client_of(
+        build_runtime(project, licence=claimed(project.data_dir, FakeRelay(places=50)))
+    ) as c:
+        r = add(c, project, allow=["dsm.update", "access.close"], keys=[key])
+        assert r.status_code == 201
+        lines = r.json()["text"].splitlines()
+        assert "A='access.close,dsm.update'" in lines and f"K='{key}'" in lines
+        assert f"I='{r.json()['nas']['id']}'" in lines
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"allow": ["access.close"]},
+        {"allow": ["reboot"], "keys": ["K"]},
+        {"allow": ["access.close"], "keys": ["K"] * 5},
+        {"allow": ["access.close"], "keys": ["rs256 https://console.test:3410 AAAA"]},
+        {"keys": ["K"]},
+    ],
+)
+def test_keys_over_four_and_other_bad_writer_values_are_refused(hub, body):
+    project, _pin = hub
+    keys = [Signer().text_key() if k == "K" else k for k in body.get("keys", [])]
+    with client_of(build_runtime(project)) as c:
+        assert add(c, project, **{**body, "keys": keys}).status_code in (400, 422)
+
+
+def test_replace_text_gives_a_new_text_for_the_same_nas(hub):
+    project, _pin = hub
+    key = Signer().text_key()
+    runtime = build_runtime(project, licence=claimed(project.data_dir, FakeRelay(places=50)))
+    with client_of(runtime) as c:
+        first = add(c, project).json()
+        member_id = first["nas"]["id"]
+        body = {"deposit": "192.168.1.10:3420", "allow": ["access.close"], "keys": [key]}
+        r = c.post(f"/v1/fleet/{member_id}/text", json=body, headers=headers(project))
+        assert r.status_code == 201
+        got = r.json()
+        assert got["nas"]["id"] == member_id and got["text"] != first["text"]
+        assert f"I='{member_id}'" in got["text"] and "A='access.close'" in got["text"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        assert runtime.fleet.deposits.authenticate(SECRET, token) == (member_id, 204)
+        assert runtime.fleet.deposits.writer(member_id)[0] == frozenset({"access.close"})
+
+
+def test_replace_text_route_needs_fleet_manage(hub):
+    project, _pin = hub
+    with client_of(build_runtime(project)) as c:
+        member_id = add(c, project).json()["nas"]["id"]
+        body = {"deposit": "192.168.1.10:3420"}
+        url = f"/v1/fleet/{member_id}/text"
+        member = c.post(url, json=body, headers=member_headers(project, member_id))
+        assert member.status_code in (401, 403)
+        assert c.post(url, json=body).status_code == 401
+        assert (
+            c.post("/v1/fleet/ffff0000/text", json=body, headers=headers(project)).status_code
+            == 404
+        )
+
+
+def test_revoked_keys_route_remembers_the_key(hub):
+    project, _pin = hub
+    signer = Signer()
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        add(c, project)
+        r = c.post(
+            "/v1/fleet/revoked-keys",
+            json={"raw": protocol.b64e(signer.raw)},
+            headers=headers(project),
+        )
+        assert r.status_code == 204
+        assert runtime.fleet.deposits.is_revoked(signer.raw)
+        bad = c.post("/v1/fleet/revoked-keys", json={"raw": "!!"}, headers=headers(project))
+        assert bad.status_code in (400, 422)
+
+
+def test_fleet_listing_says_which_actions_each_text_allows(hub):
+    """La console montre un bouton d'ordre actif seulement là où le texte collé le permet."""
+    project, _pin = hub
+    runtime = build_runtime(project, licence=claimed(project.data_dir, FakeRelay(places=50)))
+    with client_of(runtime) as c:
+        got = add(c, project, allow=["access.close"], keys=[Signer().text_key()]).json()
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]["deposit"]
+        assert listed["allow"] == []
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        runtime.fleet.deposits.authenticate(SECRET, token)
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]["deposit"]
+        assert listed["allow"] == ["access.close"]

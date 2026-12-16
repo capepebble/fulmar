@@ -679,3 +679,20 @@ async def test_the_relay_alert_in_english(parts):
     (m,) = ntfy.sent
     assert m.summary == "The relay has not answered for 30 minutes"
     assert "Last successful deposit: none" in m.body
+
+
+async def test_a_pushed_order_outcome_rings_at_the_next_tick(parts):
+    """L'issue d'un ordre signé rendue par un NAS (plan 2026-12-12-ecritures-ordre-signe,
+    tâche 7) : poussée au service, elle part au tour suivant, une seule fois."""
+    from nas_agent.orders import outcome_event
+
+    source = Source(built({"a": "ok"}))
+    ntfy = Recorder("ntfy")
+    svc = service(parts, source, [ntfy])
+    await svc.tick()
+    svc.add_event(outcome_event("dsm.update", "failed", 4501, "not_offered", "fr"))
+    await svc.tick()
+    assert len(ntfy.sent) == 1 and ntfy.sent[0].level == "critical"
+    assert "mise à jour de DSM a échoué" in ntfy.sent[0].summary
+    await svc.tick()
+    assert len(ntfy.sent) == 1

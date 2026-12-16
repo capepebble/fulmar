@@ -13,6 +13,13 @@ describe("refus de l'API d'un agent", () => {
     });
   });
 
+  it("dit qu'une lecture gardée en mémoire seulement revient au relevé suivant", () => {
+    expect(agentProblem(503, "not_kept")).toEqual({
+      en: "503: not kept",
+      fr: "503 : pas encore relu depuis le redémarrage du hub",
+    });
+  });
+
   it("montre un code inconnu tel quel, dans les deux langues", () => {
     expect(agentProblem(418, "teapot_mode")).toEqual({
       en: "418: teapot mode",
@@ -27,13 +34,17 @@ describe("refus de l'API d'un agent", () => {
       "not_found",
       "invalid_params",
       "unsupported",
+      "not_kept",
       "dsm_certificate",
       "dsm_error",
       "internal",
       "not_configured",
     ]) {
       expect(agentProblem(400, code).fr).not.toContain("_");
-      expect(agentProblem(400, code).fr).not.toBe(`400 : ${code}`);
+      // Traduit, pas seulement débarrassé de ses tirets bas.
+      expect(agentProblem(400, code).fr).not.toBe(
+        `400 : ${code.replace(/_/g, " ")}`,
+      );
     }
   });
 });

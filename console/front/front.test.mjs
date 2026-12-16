@@ -430,7 +430,7 @@ describe("createDepositFront", () => {
     );
   });
 
-  async function start() {
+  async function start(answer = () => ({ status: 204, body: "" })) {
     const seen = [];
     const upstream = http.createServer((req, res) => {
       const chunks = [];
@@ -442,8 +442,9 @@ describe("createDepositFront", () => {
           headers: req.headers,
           body: Buffer.concat(chunks),
         });
-        res.writeHead(204);
-        res.end();
+        const { status, body, type } = answer(req);
+        res.writeHead(status, type ? { "content-type": type } : {});
+        res.end(body);
       });
     });
     await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
@@ -514,6 +515,109 @@ describe("createDepositFront", () => {
     ])
       expect(await post(port, path, Buffer.from(""), {}, method)).toBe(404);
     expect(seen).toHaveLength(2);
+  });
+
+  function get(port, path) {
+    return new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path,
+          method: "GET",
+          rejectUnauthorized: false,
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () =>
+            resolve({
+              status: res.statusCode,
+              body: Buffer.concat(chunks),
+              type: res.headers["content-type"],
+            }),
+          );
+          res.on("error", () =>
+            resolve({ status: "cut", body: Buffer.concat(chunks) }),
+          );
+        },
+      );
+      req.on("error", (e) =>
+        e.code === "ECONNRESET" ? resolve({ status: "cut" }) : reject(e),
+      );
+      req.end();
+    });
+  }
+
+  // Le texte 0.4.0 (plan 2026-12-12-ecritures-ordre-signe) : le chargeur prend le programme par
+  // son empreinte, et la réponse d'un dépôt porte les ordres signés en attente.
+
+  it("relays the program by its fingerprint, and nothing else", async () => {
+    const sha = "ab".repeat(32);
+    const { seen, port } = await start((req) =>
+      req.url === `/v1/program/${sha}`
+        ? { status: 200, body: "# Fulmar", type: "text/x-python" }
+        : { status: 404, body: "" },
+    );
+    const got = await get(port, `/v1/program/${sha}`);
+    expect([got.status, got.body.toString(), got.type]).toEqual([
+      200,
+      "# Fulmar",
+      "text/x-python",
+    ]);
+    for (const path of [
+      `/v1/program/${"AB".repeat(32)}`,
+      "/v1/program/abc",
+      `/v1/program/${sha}/x`,
+    ])
+      expect((await get(port, path)).status).toBe(404);
+    expect(await post(port, `/v1/program/${sha}`, Buffer.from(""))).toBe(404);
+    expect(seen.map((s) => [s.method, s.url])).toEqual([
+      ["GET", `/v1/program/${sha}`],
+    ]);
+  });
+
+  it("passes the hub's answer to a deposit back: the signed orders waiting", async () => {
+    const orders = JSON.stringify({ o: [{ order: "{}", asr: {} }] });
+    const { port } = await start(() => ({
+      status: 200,
+      body: orders,
+      type: "application/json",
+    }));
+    const body = await new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/v1/vitals",
+          method: "POST",
+          rejectUnauthorized: false,
+          headers: { "content-length": 2 },
+        },
+        (res) => {
+          const chunks = [];
+          res.on("data", (c) => chunks.push(c));
+          res.on("end", () =>
+            resolve([res.statusCode, Buffer.concat(chunks).toString()]),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end("de");
+    });
+    expect(body).toEqual([200, orders]);
+  });
+
+  it("cuts an answer over its limit", async () => {
+    const sha = "cd".repeat(32);
+    const { port } = await start(() => ({
+      status: 200,
+      body: Buffer.alloc(2 * 1024 * 1024 + 10),
+    }));
+    const got = await get(port, `/v1/program/${sha}`);
+    expect(
+      got.status === "cut" || (got.body?.length ?? 0) <= 2 * 1024 * 1024 + 1,
+    ).toBe(true);
   });
 
   it("refuses a body over a megabyte before relaying anything", async () => {

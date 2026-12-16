@@ -3,11 +3,14 @@ import { headers } from "next/headers";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { AccountSettings } from "@/components/auth/account";
+import { ActionsLicenceCard } from "@/components/auth/actions-licence";
 import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { licenceStatus } from "@/lib/agents/setup";
 import { authStore, passwordMode } from "@/lib/auth";
 import { rpIdFor } from "@/lib/auth/webauthn";
+import { keyPrefix } from "@/lib/auth/writer-keys";
 
 export async function generateMetadata({
   params,
@@ -46,10 +49,14 @@ async function Account({ lang }: { lang: Locale }) {
       })}
     />
   );
+  // La licence des actions vaut avec ou sans verrou : voir est gratuit, agir est payant.
+  const licence = await licenceStatus();
+  const actions = <ActionsLicenceCard licence={licence} />;
   if (!passwordMode())
     return (
       <>
         {header}
+        {actions}
         <p className="meta m-0">
           {tr(lang, {
             en: "This console has no sign-in of its own, hence no lock.",
@@ -69,8 +76,10 @@ async function Account({ lang }: { lang: Locale }) {
   return (
     <>
       {header}
+      {actions}
       <AccountSettings
         locked={store.lockEnabled()}
+        strict={store.passkeyRequired()}
         rpId={rpIdFor(origin)}
         keys={store.passkeys().map((k) => ({
           id: k.id,
@@ -79,6 +88,7 @@ async function Account({ lang }: { lang: Locale }) {
           created: k.created,
           lastUsed: k.lastUsed ?? null,
           here: k.origin === origin,
+          signs: keyPrefix(k),
         }))}
       />
     </>

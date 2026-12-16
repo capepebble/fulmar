@@ -1,11 +1,14 @@
 [project]
 name = "nas-agent"
-version = "0.3.0"
+version = "0.4.0"
 description = "Agent installé sur un NAS Synology : API REST et serveur MCP en lecture, jetons à droits limités, journal chaîné."
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
 dependencies = [
     "aiohttp>=3.14",
+    # Vérifier les ordres signés par une clé d'accès, avec la même bibliothèque que le Python de
+    # DSM (37.0.3, vérifiée le 2026-12-12) ; déjà présente par pyjwt[crypto] (2026-12-12).
+    "cryptography>=37",
     "defusedxml>=0.7",
     "fastapi>=0.162",
     "mcp>=2.3,<3",
@@ -46,9 +49,14 @@ asyncio_default_fixture_loop_scope = "function"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Les programmes publiés sont servis à l'octet près : ni relus ni remis en forme.
+extend-exclude = ["src/nas_agent/releveur/published"]
 
 [tool.ruff.format]
-exclude = ["src/nas_agent/releveur/releveur.py"]
+exclude = [
+    "src/nas_agent/releveur/releveur.py",
+    "src/nas_agent/releveur/protocol.py",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
@@ -60,5 +68,6 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 # (conception 2026-12-03-sans-mot-de-passe). Seules les règles d'erreur (F) s'y appliquent ; ses
 # essais (tests/test_releveur_program.py) vérifient la syntaxe 3.8 et la bibliothèque standard.
 "src/nas_agent/releveur/releveur.py" = ["E", "I", "B", "UP", "S", "RUF"]
+"src/nas_agent/releveur/protocol.py" = ["E", "I", "B", "UP", "S", "RUF"]
 # Le texte collé dans DSM : ses lignes de shell restent entières, telles qu'on les relit dans DSM.
 "src/nas_agent/releveur/text.py" = ["E501"]

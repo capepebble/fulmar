@@ -1,10 +1,11 @@
 import { Globe, Server } from "lucide-react";
 import { type Locale, tr } from "@/i18n";
 import type { AccessOk } from "@/lib/agents/access";
-import type { DepositState } from "@/lib/agents/releveur";
+import { type DepositState, depositSilence } from "@/lib/agents/releveur";
 import { formatDateTime } from "@/lib/agents/time";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
+import { NoDepositHelp } from "./releveur-help";
 
 // L'onglet Accès d'un NAS relié par le releveur (bloc 1 du 2026-12-08) : une tâche de démarrage
 // de DSM, en root, lit le NAS et dépose ses relevés au hub. Ni compte, ni mot de passe : ce qui
@@ -34,11 +35,14 @@ export function ReleveurState({
   tz: string;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const silence = depositSilence(state, now);
   const program =
     state?.textCurrent === true ? (
       <ToneBadge tone="ok">{t("this version", "cette version")}</ToneBadge>
     ) : state?.textCurrent === false ? (
-      <ToneBadge tone="warn">{t("another version", "autre version")}</ToneBadge>
+      <ToneBadge tone="warn">
+        {t("text to replace", "texte à remplacer")}
+      </ToneBadge>
     ) : (
       <span className="meta">{t("not known yet", "pas encore connu")}</span>
     );
@@ -75,8 +79,8 @@ export function ReleveurState({
       {state?.textCurrent === false ? (
         <p className="meta m-0 px-[18px] pb-2">
           {t(
-            "The task runs a text other than this hub's version: add the NAS again and paste the new text in place of the old one.",
-            "La tâche fait tourner un autre texte que celui de la version de ce hub : ajoutez de nouveau le NAS et collez le nouveau texte à la place de l'ancien.",
+            "This NAS's task comes from an earlier version of Fulmar. Once only: \u201cReplace the text\u201d below, then paste the new text in place of the old one, in the same task in DSM. After that, new versions come from Updates, without pasting anything.",
+            "La tâche de ce NAS vient d'une version précédente de Fulmar. Une seule fois : « Remplacer le texte » plus bas, puis collez le nouveau texte à la place de l'ancien, dans la même tâche de DSM. Ensuite, les nouvelles versions passent par Mises à jour, sans rien recoller.",
           )}
         </p>
       ) : null}
@@ -91,6 +95,11 @@ export function ReleveurState({
               `${formatDateTime(state.refused.at, now, tz, lang)} : le hub a refusé un dépôt (${state.refused.kind}, code ${state.refused.code}), trop gros ou mal formé. Le NAS reste dit injoignable tant qu'aucun relevé ne passe.`,
             )}
           </span>
+        </div>
+      ) : null}
+      {silence ? (
+        <div className="px-[18px] py-2.5">
+          <NoDepositHelp t={t} open={silence === "never"} />
         </div>
       ) : null}
       <p className="meta m-0 px-[18px] pt-1 pb-4">

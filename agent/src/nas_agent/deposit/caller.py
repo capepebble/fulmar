@@ -9,7 +9,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 from nas_agent.deposit.model import Read, Survey
-from nas_agent.dsm.gateway import DsmError, DsmNoAnswer, DsmUnreachable, DsmUnsupported
+from nas_agent.dsm.gateway import (
+    DsmError,
+    DsmNoAnswer,
+    DsmNotKept,
+    DsmUnreachable,
+    DsmUnsupported,
+)
 from nas_agent.releveur.reads import call_key
 
 # Le releveur dépose un relevé toutes les 10 minutes : deux relevés manqués, et le NAS est tenu
@@ -53,8 +59,12 @@ class DepositCaller:
         mute_s: float | None = None,
         text: Callable[[], str | None] | None = None,
         resting: Callable[[], float | None] | None = None,
+        transient: frozenset[str] = frozenset(),
     ):
         self._latest = latest
+        # Les appels que le hub ne garde qu'en mémoire (`DepositStore.transient`) : absents d'un
+        # relevé relu sur le disque après un redémarrage, ils ne sont pas « non pris en charge ».
+        self._transient = transient
         # Depuis quand les disques du NAS sont au repos, d'après ses constantes (ou None).
         self._resting = resting
         # L'empreinte du texte qui tourne sur le NAS, jointe à chaque dépôt (contrôle « Tâche
@@ -120,6 +130,8 @@ class DepositCaller:
             if read.data == -1:
                 raise DsmNoAnswer(f"No answer from DSM on the NAS ({api})")
             raise DsmError(int(read.data), api)
+        if f"{api}.{method}" in self._transient:
+            raise DsmNotKept(api)
         raise DsmUnsupported(api)
 
 

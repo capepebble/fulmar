@@ -21,6 +21,8 @@ updates:
       default-days: 7
     # Un saut de version majeure (Node, Python) se fait à la main, avec un essai de bout en
     # bout : Node 26 ne livre plus corepack, et l'intégration continue ne construit pas les images.
+    # De même un saut de version mineure : pour une image de base (Python 3.15 vers 3.16), c'est
+    # une nouvelle série, parfois encore en préversion (3.16.0a2 proposée le 2026-12-14).
     ignore:
       - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

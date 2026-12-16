@@ -35,9 +35,48 @@ export function depositAddress(host: string | null, port: number): string {
   const name = host.replace(/:\d+$/, "");
   // Une page ouverte par une adresse de bouclage : le NAS n'y joindrait que lui-même.
   if (/^(localhost\.?|127(\.\d{1,3}){3})$/i.test(name)) return "";
+  // Un nom du tailnet (….ts.net) : le paquet Tailscale de DSM ne branche pas le DNS du tailnet,
+  // le NAS ne le résoudrait pas (vu le 2026-12-13) ; l'adresse en 100.x, elle, passe.
+  if (/\.ts\.net\.?$/i.test(name)) return "";
   const address = `${name}:${port}`;
   return validDeposit(address) ? address : "";
 }
+
+/** Une adresse de dépôt dans le tailnet (100.64.0.0/10) : le NAS la joint par Tailscale. */
+export function viaTailscale(address: string): boolean {
+  const m = /^100\.(\d{1,3})\./.exec(address.trim());
+  return m !== null && Number(m[1]) >= 64 && Number(m[1]) <= 127;
+}
+
+/** Ce que Tailscale documente pour qu'un NAS Synology ouvre des connexions vers le tailnet
+ * (« configure-host », à refaire à chaque démarrage) : sans elle, le paquet de DSM tourne sans
+ * interface réseau et le releveur ne joint pas le hub par son adresse en 100.x (vu sur le NAS
+ * d'essai le 2026-12-13 : délai dépassé avant, connexion aussitôt après). */
+export const TAILSCALE_OUTBOUND =
+  "/var/packages/Tailscale/target/bin/tailscale configure-host; /usr/syno/bin/synosystemctl restart pkgctl-Tailscale.service";
+
+// Les actions qu'un texte peut permettre sur ordre signé (conception
+// 2026-12-11-ecritures-ordre-signe) ; aucune : lecture seule.
+export const WRITE_ACTS = [
+  "access.close",
+  "packages.update",
+  "dsm.update",
+] as const;
+export type WriteAct = (typeof WRITE_ACTS)[number];
+
+/** Les cases « Autoriser » d'un formulaire, chacune une fois, dans l'ordre du texte ; null si
+ * une valeur est inconnue. */
+export function allowFrom(form: FormData): WriteAct[] | null {
+  const asked = form.getAll("allow").map(String);
+  if (!asked.every((a) => (WRITE_ACTS as readonly string[]).includes(a)))
+    return null;
+  return WRITE_ACTS.filter((a) => asked.includes(a));
+}
+
+export const NO_WRITER_KEY: Texts = {
+  en: "Add a passkey from a Mac, an iPhone or a security key first: only such a key can sign orders (a Windows Hello key cannot).",
+  fr: "Ajoutez d'abord une clé d'accès d'un Mac, d'un iPhone ou une clé de sécurité : seule une telle clé peut signer des ordres (pas une clé Windows Hello).",
+};
 
 export type AddReleveurResult =
   | {
@@ -94,9 +133,13 @@ export interface DepositState {
   /** Le texte qui tourne sur le NAS est-il celui de la version de ce hub ? `null` : pas encore
    * dit. */
   textCurrent: boolean | null;
+  /** Relié par le relais : aucune adresse de dépôt (conception 2026-12-13-depot-par-le-relais). */
+  relay: boolean;
   /** Depuis quand les disques du NAS sont au repos, son relevé complet en attente de leur réveil
    * (conception du 2026-12-09) ; `null` s'ils ne le sont pas. */
   restSince: string | null;
+  /** Les actions que le texte réellement collé permet sur ordre signé ; vide : lecture seule. */
+  allow: WriteAct[];
 }
 
 /** Où en est un NAS relié par le releveur, lu dans `GET /v1/fleet`. */
@@ -122,6 +165,27 @@ export function depositState(
     lastAt: typeof d.last_at === "string" ? d.last_at : null,
     refused,
     textCurrent: typeof d.text_current === "boolean" ? d.text_current : null,
+    relay: d.relay === true,
     restSince: typeof d.rest_since === "string" ? d.rest_since : null,
+    allow: Array.isArray(d.allow)
+      ? WRITE_ACTS.filter((a) => (d.allow as unknown[]).includes(a))
+      : [],
   };
+}
+
+// Le hub dit un NAS injoignable sans rien de lui depuis cinq minutes (`fleet.py`) : la console
+// montre alors ce qu'il faut vérifier, comme avant le premier relevé.
+const SILENT_AFTER_MS = 5 * 60_000;
+
+/** Un NAS relié par le releveur qui ne dépose pas : rien encore (`never`), ou plus rien depuis
+ * cinq minutes (`silent`) ; `null` s'il dépose, ou si le hub ne parle pas de dépôt. */
+export function depositSilence(
+  state: DepositState | null,
+  now: Date,
+): "never" | "silent" | null {
+  if (!state) return null;
+  if (state.lastAt === null) return "never";
+  const last = Date.parse(state.lastAt);
+  if (Number.isNaN(last)) return null;
+  return now.getTime() - last > SILENT_AFTER_MS ? "silent" : null;
 }

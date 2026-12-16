@@ -106,6 +106,13 @@ class NotifyService:
         self.channels = channels
         self._clock = clock
         self._relay_joined = relay_joined
+        # Les événements poussés hors des contrôles (issues des ordres signés), sonnés au tour
+        # suivant ; en mémoire seulement : les ordres et leurs issues restent dans la console.
+        self._pushed: list[dict[str, Any]] = []
+
+    def add_event(self, event: dict[str, Any]) -> None:
+        self._pushed.append(event)
+        del self._pushed[:-QUEUE_MAX]
 
     # Boucle -----------------------------------------------------------------------------------
 
@@ -124,6 +131,8 @@ class NotifyService:
         events = alert_rules.detect(built, memory, now, self.lang)
         self.store.set(MEMORY_KEY, memory.dump())
         events += self._relay_events(now)
+        events += self._pushed
+        self._pushed = []
         name = built.content.get("nas", {}).get("name")
         if name:
             if self.store.get(NAME_KEY) != name:

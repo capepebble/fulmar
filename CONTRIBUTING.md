@@ -8,7 +8,7 @@ Bug reports and ideas are welcome in the issues. Please never paste anything tha
 
 ## Pull requests
 
-Fulmar accepts contributions under a contributor license agreement (CLA), signed once through a bot on your first pull request. The agreement is being set up: until it is in place, please open an issue first rather than a pull request, so that no work of yours is left waiting.
+Fulmar accepts contributions under a contributor license agreement, in [`CLA.md`](CLA.md): you keep your copyright, you give Cape Pebble a broad licence, and what you contribute stays free in this repository. You agree to it once, by writing in your first pull request: "I have read the Fulmar Contributor License Agreement 1.0 and I agree to it." A pull request without that sentence cannot be merged. For anything larger than a small fix, please open an issue first, so that no work of yours is left waiting.
 
 ## Security
 

@@ -3,13 +3,17 @@
 import { revalidatePath } from "next/cache";
 import {
   type AddReleveurResult,
+  allowFrom,
   type DepositState,
+  NO_WRITER_KEY,
   plainLabel,
   validDeposit,
 } from "@/lib/agents/releveur";
 import { addReleveur, releveurState } from "@/lib/agents/setup";
+import { authStore } from "@/lib/auth";
 import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
+import { writerKeys } from "@/lib/auth/writer-keys";
 
 // Ajouter un NAS au hub : un nom, un lieu, l'adresse de dépôt ; le hub rend le texte à coller
 // dans DSM. Aucun compte ni mot de passe ne passe par ici (bloc 1 du 2026-12-08).
@@ -26,6 +30,8 @@ export async function addReleveurAction(
   const name = text(form, "name");
   const place = text(form, "place");
   const deposit = text(form, "deposit");
+  // Par le relais (Perso, Pro) : aucune adresse ; le hub ouvre une boîte au relais.
+  const relay = form.get("relay") === "1";
   if (!name || !plainLabel(name) || !plainLabel(place))
     return {
       ok: false,
@@ -34,7 +40,7 @@ export async function addReleveurAction(
         fr: "Donnez au NAS un nom de 64 caractères au plus.",
       },
     };
-  if (!validDeposit(deposit))
+  if (!relay && !validDeposit(deposit))
     return {
       ok: false,
       error: {
@@ -42,6 +48,15 @@ export async function addReleveurAction(
         fr: "Écrivez l'adresse de dépôt sous la forme nom:port ou IP:port, par exemple nas.local:3420.",
       },
     };
+  // Les actions cochées, et alors les clés d'accès qui pourront signer les ordres (ligne K).
+  const allow = allowFrom(form);
+  if (allow === null)
+    return {
+      ok: false,
+      error: { en: "Unknown action.", fr: "Action inconnue." },
+    };
+  const keys = allow.length ? writerKeys(authStore().passkeys()) : [];
+  if (allow.length && !keys.length) return { ok: false, error: NO_WRITER_KEY };
   // Le texte porte un jeton qui relie un NAS au hub : geste exigé (verrou de la console).
   const gesture = await confirmGesture(proof, "nas.add");
   if (!gesture.ok)
@@ -49,7 +64,11 @@ export async function addReleveurAction(
       ok: false,
       error: { en: refusal(gesture, "en"), fr: refusal(gesture, "fr") },
     };
-  const result = await addReleveur({ name, place, deposit });
+  const result = await addReleveur(
+    relay
+      ? { name, place, relay: true, allow, keys }
+      : { name, place, deposit, allow, keys },
+  );
   // Le NAS entre au parc tout de suite (injoignable jusqu'à son premier relevé).
   if (result.ok) revalidatePath("/", "layout");
   return result;

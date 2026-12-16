@@ -10,7 +10,10 @@ import {
   tokenName,
 } from "@/lib/agents/access";
 import type { DepositState } from "@/lib/agents/releveur";
+import { depositAddress } from "@/lib/agents/releveur";
 import { date, formatDateTime } from "@/lib/agents/time";
+import { authStore } from "@/lib/auth";
+import { writerKeys } from "@/lib/auth/writer-keys";
 import { plural } from "@/lib/format";
 import { nasHref } from "../shell/nav";
 import { ToneBadge } from "../ui/badge";
@@ -23,6 +26,7 @@ import {
   ReleveurTools,
 } from "./releveur-access";
 import { RemoveNas } from "./remove-nas";
+import { ReplaceText } from "./replace-text";
 
 // Onglet Accès (conception 2026-11-26-carte-sur-table) : comment Fulmar lit ce NAS (la tâche
 // « Fulmar » de son DSM, bloc 1 du 2026-12-08), ce qu'il lit, qui y accède, vers où il se
@@ -258,6 +262,7 @@ export function AccessSection({
   host,
   now,
   tz,
+  licensed = false,
 }: {
   view: AccessView;
   lang: Locale;
@@ -269,6 +274,8 @@ export function AccessSection({
   deposit: DepositState | null;
   /** L'hôte par lequel on lit la console, pour les adresses de l'API et du MCP. */
   host: string | null;
+  /** Le hub a une licence des actions (Perso ou Pro). */
+  licensed?: boolean;
   now: Date;
   tz: string;
 }) {
@@ -302,6 +309,26 @@ export function AccessSection({
       ) : null}
       <div className="grid items-start gap-4 md:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
         <ReleveurCut lang={lang} />
+        {member && !view.demo ? (
+          <ReplaceText
+            nasId={nasId}
+            name={nasName}
+            deposit={depositAddress(
+              process.env.NAS_CONSOLE_DEPOSIT_HOST?.trim() || host,
+              Number(process.env.NAS_CONSOLE_DEPOSIT_PORT ?? 0),
+            )}
+            writers={writerKeys(authStore().passkeys()).length}
+            licensed={licensed}
+            relay={deposit?.relay === true}
+            reason={
+              deposit?.textCurrent === false
+                ? "older"
+                : deposit && deposit.lastAt === null && !deposit.refused
+                  ? "silent"
+                  : undefined
+            }
+          />
+        ) : null}
         {member && !view.demo ? (
           <RemoveNas nasId={nasId} name={nasName} />
         ) : null}

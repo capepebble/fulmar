@@ -103,18 +103,24 @@ def _temperature(info, r: Reads) -> Verdict:
 def silence(
     failing: Iterable[tuple[str, str, datetime]], now: datetime, minutes: int, lang: Lang
 ) -> Verdict:
-    """DSM joignable, d'après le relevé : (lecture, code, depuis) des lectures en échec.
+    """NAS joignable, d'après le relevé : (lecture, code, depuis) des lectures en échec.
 
-    Sert au rapport d'audit et à l'état des alertes quand DSM ne répond plus du tout.
+    Sert au rapport d'audit et à l'état des alertes quand le NAS ne dépose plus rien. Depuis le
+    bloc 1 (2026-12-08), le hub ne lit plus DSM lui-même : `dsm_unreachable` dit qu'aucun relevé
+    n'arrive de la tâche « Fulmar » du NAS (lecteur des dépôts).
     """
     silent = [(code, since) for op, code, since in failing if op in _CORE_READS and code in _SILENT]
     if not silent:
-        return Verdict("ok", say(lang, fr="DSM répond.", en="DSM answers."))
+        return Verdict(
+            "ok", say(lang, fr="Le NAS envoie ses relevés.", en="The NAS sends its readings.")
+        )
     since = min(s for _, s in silent)
     elapsed = (now - since).total_seconds() / 60
     if elapsed < minutes:
         # Trop tôt pour sonner : une seconde lecture le dira.
-        return Verdict("ok", say(lang, fr="DSM répond.", en="DSM answers."))
+        return Verdict(
+            "ok", say(lang, fr="Le NAS envoie ses relevés.", en="The NAS sends its readings.")
+        )
     duration = minutes_text(elapsed, lang)
     if any(code == "dsm_certificate" for code, _ in silent):
         return Verdict(
@@ -139,15 +145,17 @@ def silence(
         "failed",
         say(
             lang,
-            fr=f"DSM ne répond plus depuis {duration}.",
-            en=f"DSM has not answered for {duration}.",
+            fr=f"Rien reçu de ce NAS depuis {duration}.",
+            en=f"Nothing received from this NAS for {duration}.",
         ),
     )
 
 
 def _reachable(_info, r: Reads) -> Verdict:
     if r.history is None or r.now is None:
-        return Verdict("ok", r.say(fr="DSM répond.", en="DSM answers."))
+        return Verdict(
+            "ok", r.say(fr="Le NAS envoie ses relevés.", en="The NAS sends its readings.")
+        )
     failing = ((op, f.code, f.since) for op, f in r.history.status.failing.items())
     return silence(failing, r.now, r.limits.unreachable_minutes, r.lang)
 
@@ -204,21 +212,30 @@ def _no_container_manager(lang: Lang) -> Verdict:
 SPECS = (
     Spec(
         "system.reachable",
-        Text(fr="DSM joignable", en="DSM reachable"),
+        Text(fr="NAS joignable", en="NAS reachable"),
         "high",
         ("system.info",),
         lambda t, lang: say(
             lang,
-            fr=f"DSM répond à l'agent ; une alerte au bout de {t.unreachable_minutes} min de "
-            "silence.",
-            en=f"DSM answers the agent; an alert after {t.unreachable_minutes} min of silence.",
+            fr=f"Le NAS envoie ses relevés au moteur ; une alerte au bout de "
+            f"{t.unreachable_minutes} min de silence.",
+            en=f"The NAS sends its readings to the engine; an alert after "
+            f"{t.unreachable_minutes} min of silence.",
         ),
+        # Les mêmes vérifications que « Rien n'arrive ? » de la console (DS1821+, 2026-12-11).
         Text(
-            fr="Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant), "
-            "puis que sa tâche « Fulmar » tourne (Panneau de configuration, Planificateur de "
-            "tâches) et joint le moteur.",
-            en="Check that the NAS is on and connected (cable, router, power cut), then that its "
-            "“Fulmar” task runs (Control Panel, Task Scheduler) and reaches the engine.",
+            fr="Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant) ; "
+            "dans DSM, que la tâche « Fulmar » existe, activée, avec l'utilisateur root, et a été "
+            "exécutée (Panneau de configuration, Planificateur de tâches) ; que le NAS joint "
+            "l'adresse de dépôt du moteur (pare-feu, port publié). Si le NAS est dans un autre "
+            "tailnet que le moteur, partager aussi la machine du moteur avec le compte du NAS et "
+            "autoriser autogroup:shared vers elle sur le seul port de dépôt.",
+            en="Check that the NAS is on and connected (cable, router, power cut); in DSM, that "
+            "the “Fulmar” task exists, is enabled, runs as root and has been run (Control Panel, "
+            "Task Scheduler); that the NAS reaches the engine's deposit address (firewall, "
+            "published port). If the NAS is in another tailnet than the engine, also share the "
+            "engine's machine with the NAS's account and allow autogroup:shared to it on the "
+            "deposit port only.",
         ),
         _reachable,
         always=True,

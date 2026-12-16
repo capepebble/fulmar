@@ -19,19 +19,21 @@ Fulmar reads your NAS around the clock and tells you plainly what is fine, what 
 - **A console for the whole fleet**: one page for every NAS, then each NAS in detail. The engine, installed on one of your NAS or on another machine that runs Docker, follows all your NAS.
 - **A NAS joins with a pasted text**: the console gives a text you paste into a boot-up task of the NAS's DSM. It reads the NAS and sends its readings to the engine. No account, no password, no package, no port opened on the NAS.
 - **Groups**: sort your NAS by client, site or anything else.
-- **Updates waiting**: DSM and packages behind Synology's catalog, NAS by NAS, and where to install them in DSM.
+- **Updates waiting**: DSM and packages behind Synology's catalog, NAS by NAS, and where to install them in DSM; or, with Perso or Pro and where the NAS's text allows it, update them by a signed order, one gesture for several NAS.
+- **Actions on a signed order** (Perso or Pro, per NAS): update DSM, update packages, close SSH and Telnet, each signed with your passkey and checked by the NAS itself. Seeing is free, forever; acting comes with a plan. The actions program is a separate module, not in this repository (see `SECURITY.md`).
 - **A monthly report** per NAS, group or fleet, printable to PDF.
 - **Alerts** by email, ntfy or webhook, including when a NAS goes silent.
+- **Sign in with a passkey**, and require one if the console can be reached from outside: no password to guess, nobody can lock you out.
 - **A lock on engaging actions**: removing a NAS, pairing or forgetting a phone and the like ask for Touch ID, Face ID, a security key or the console's password; reading never asks for anything.
 - **Cards on the table**: the Access tab of each NAS shows how Fulmar reads it, what it reads, who uses it and where it connects, and how to cut it from DSM.
 - **An API**: REST with OpenAPI, and an MCP server for AI assistants, per NAS, relayed by the console under `/api/` to tools holding a token (scoped, revocable), with a hash-chained call log.
 
 ## What it never does
 
-- **It changes nothing in DSM.** The task on each NAS only reads, through a closed list of calls written in the pasted text, and runs nothing the engine answers. Fulmar tells you what it sees and where to act; you act.
+- **It writes nothing in DSM you did not sign.** By default the task on each NAS only reads, through a closed list of calls in its program. When you prepare a NAS's text, you may allow three actions, and only these: update DSM, update packages, close SSH and Telnet. Each order is signed with your passkey (Touch ID, Face ID, a security key) and checked by the NAS itself, and leaves a line in DSM's Log Center. No account, no file, no free command.
 - **It keeps no DSM password.** There is no DSM account for Fulmar at all.
-- **Nothing is exposed to the Internet.** The console and the deposit address are published on your local network only.
-- **Nothing leaves your network** except what you choose: the alerts you configure, and Synology's public security advisories, read from synology.com (this can be turned off).
+- **Nothing is exposed to the Internet unless you choose to.** The console and the deposit address are published on your local network only. A NAS elsewhere joins through your VPN, through the Fulmar relay (Perso or Pro, nothing to open on either side), or through the deposit port alone, built to face anyone; the console can require a passkey to sign in.
+- **Nothing leaves your network** except what you choose: the alerts you configure, Synology's public security advisories, read from synology.com (this can be turned off), and, with Perso or Pro, a daily request for the token of the day, carrying only the licence number and the NAS's random numbers.
 
 ## Install
 
@@ -62,6 +64,6 @@ cd console && pnpm install && pnpm dev --port 3410 # a demo fleet, no NAS needed
 
 ## License
 
-Fulmar is free software under the GNU Affero General Public License v3.0, in [`LICENSE`](LICENSE). Contributions are welcome under a contributor license agreement.
+Copyright © 2026 Cape Pebble, publisher and exclusive licensee of Fulmar's author. Fulmar is free software under the GNU Affero General Public License, version 3 only, in [`LICENSE`](LICENSE): you may use, study, change and share it under its terms, and whoever lets others use a changed version over a network must offer them its source. Contributions are welcome under a contributor license agreement, in [`CLA.md`](CLA.md). The actions program, which comes with Perso and Pro, is not part of this repository; its licence is, in [`ACTIONS-LICENSE.md`](ACTIONS-LICENSE.md): whoever holds it may read and audit it, running it takes a plan, and it becomes free software under the AGPL-3.0 if Cape Pebble stops issuing tokens.
 
 Fulmar is published by Cape Pebble. It is an independent project, compatible with Synology NAS and not affiliated with Synology.

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { ProgramCard } from "@/components/fleet/program-card";
 import {
   type UpdatableNas,
   UpdatesBoard,
@@ -7,6 +8,8 @@ import {
 import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { isHub } from "@/lib/agents/config";
+import { fleetAllow, licenceStatus, programUpdates } from "@/lib/agents/setup";
 import { getFleet } from "@/lib/fleet";
 
 export async function generateMetadata({
@@ -45,8 +48,8 @@ export default async function UpdatesPage({
   );
 }
 
-/** DSM et les paquets en retard sur le catalogue de Synology, NAS par NAS ; Fulmar n'installe
- * rien, il dit où le faire dans DSM. */
+/** DSM et les paquets en retard sur le catalogue de Synology, NAS par NAS : où les installer dans
+ * DSM, ou un ordre signé là où le texte du NAS le permet. */
 async function Updates({ lang }: { lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const fleet = await getFleet(lang);
@@ -76,6 +79,18 @@ async function Updates({ lang }: { lang: Locale }) {
         : [],
     ),
   }));
+  // Le releveur de Fulmar sur chaque NAS (conception 2026-12-13-mise-a-jour-signee) : sur un hub.
+  const program = isHub() ? await programUpdates() : null;
+  // La version de ce hub, et la dernière publiée quand le relais l'a dite (Perso, Pro).
+  const licence = isHub() ? await licenceStatus() : null;
+  const names = Object.fromEntries(fleet.map((n) => [n.id, n.name]));
+  // Une version de Fulmar à prendre compte comme une mise à jour : l'en-tête ne dit pas « à jour ».
+  const fulmarLate = (program ?? []).filter(
+    (r) => r.state === "behind" || r.state === "refused",
+  ).length;
+  const fulmarOffered = (program ?? []).filter(
+    (r) => r.state === "offered",
+  ).length;
   const total = updatable.reduce(
     (n, nas) => n + nas.packages.length + (nas.dsm ? 1 : 0),
     0,
@@ -95,19 +110,40 @@ async function Updates({ lang }: { lang: Locale }) {
         lang={lang}
         title={t("Updates", "Mises à jour")}
         sentence={
-          total
+          licence?.newer && licence.latest && !total
             ? t(
-                `${total} ${total === 1 ? "update" : "updates"}${security ? `, ${security} for security` : ""}`,
-                `${total} ${total > 1 ? "mises à jour" : "mise à jour"}${security ? `, dont ${security} de sécurité` : ""}`,
+                `Fulmar ${licence.latest} is available`,
+                `Fulmar ${licence.latest} est disponible`,
               )
-            : unread.length
+            : fulmarOffered && !fulmarLate && !total
               ? t(
-                  `Nothing to install on the NAS read; ${unread.length} not read`,
-                  `Rien à installer sur les NAS lus ; ${unread.length} non ${unread.length > 1 ? "lus" : "lu"}`,
+                  `Fulmar is updating on ${fulmarOffered} NAS, within a minute`,
+                  `Fulmar se met à jour sur ${fulmarOffered} NAS, dans la minute`,
                 )
-              : t("All up to date", "Tout est à jour")
+              : fulmarLate && !total
+                ? t(
+                    `Fulmar can be updated on ${fulmarLate} NAS`,
+                    `Fulmar peut être mis à jour sur ${fulmarLate} NAS`,
+                  )
+                : total
+                  ? t(
+                      `${total} ${total === 1 ? "update" : "updates"}${security ? `, ${security} for security` : ""}`,
+                      `${total} ${total > 1 ? "mises à jour" : "mise à jour"}${security ? `, dont ${security} de sécurité` : ""}`,
+                    )
+                  : unread.length
+                    ? t(
+                        `Nothing to install on the NAS read; ${unread.length} not read`,
+                        `Rien à installer sur les NAS lus ; ${unread.length} non ${unread.length > 1 ? "lus" : "lu"}`,
+                      )
+                    : t("All up to date", "Tout est à jour")
         }
-        state={security ? "warning" : unread.length ? "unknown" : "ok"}
+        state={
+          security || fulmarLate || licence?.newer
+            ? "warning"
+            : unread.length || fulmarOffered
+              ? "unknown"
+              : "ok"
+        }
         readAt={readAt}
         now={now}
       />
@@ -115,7 +151,20 @@ async function Updates({ lang }: { lang: Locale }) {
         lang={lang}
         fleet={updatable}
         unread={unread.map((n) => ({ id: n.id, name: n.name }))}
+        allow={isHub() ? await fleetAllow() : {}}
       />
+      {program ? (
+        <ProgramCard
+          rows={program}
+          names={names}
+          version={{
+            current: licence?.version ?? null,
+            latest: licence?.latest ?? null,
+            newer: licence?.newer === true,
+            licensed: licence?.active === true,
+          }}
+        />
+      ) : null}
     </>
   );
 }

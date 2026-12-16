@@ -1,13 +1,24 @@
+import { type LicenceState, licenceState } from "./licence";
+import { type ProgramRow, programRows } from "./program";
 import "server-only";
 
 import { connection } from "next/server";
 import type { Texts } from "@/i18n";
 import { agentToken, localAgent } from "./config";
 import {
+  type OrderRow,
+  orderRows,
+  type Prepared,
+  prepared,
+  type Submitted,
+  submitted,
+} from "./orders";
+import {
   type AddReleveurResult,
   addedReleveur,
   type DepositState,
   depositState,
+  type WriteAct,
 } from "./releveur";
 import { setupProblem } from "./setup-errors";
 
@@ -108,11 +119,42 @@ export async function localSetupStatus(): Promise<SetupStatus> {
 export async function addReleveur(input: {
   name: string;
   place: string;
-  deposit: string;
+  /** Absente par le relais (conception 2026-12-13-depot-par-le-relais). */
+  deposit?: string;
+  relay?: boolean;
+  allow?: readonly string[];
+  keys?: readonly string[];
 }): Promise<AddReleveurResult> {
   const reply = await call("/fleet/releveur", input, 20_000);
   if ("failure" in reply) return { ok: false, error: reply.failure };
   return addedReleveur(reply.status, reply.body);
+}
+
+/** « Remplacer le texte » d'un NAS déjà relié : un nouveau jeton, d'autres actions ou clés ;
+ * l'ancien texte vaut jusqu'au collage du nouveau. */
+export async function replaceText(
+  id: string,
+  input: {
+    deposit?: string;
+    relay?: boolean;
+    allow: readonly string[];
+    keys: readonly string[];
+  },
+): Promise<AddReleveurResult> {
+  const reply = await call(
+    `/fleet/${encodeURIComponent(id)}/text`,
+    input,
+    20_000,
+  );
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  return addedReleveur(reply.status, reply.body);
+}
+
+/** Une clé d'accès retirée de la console : le hub refuse aussitôt ses ordres et annule ceux
+ * qui attendent. */
+export async function revokeKey(raw: string): Promise<boolean> {
+  const reply = await call("/fleet/revoked-keys", { raw }, 20_000);
+  return !("failure" in reply) && reply.status === 204;
 }
 
 export async function releveurState(id: string): Promise<DepositState | null> {
@@ -133,4 +175,177 @@ export async function removeFromFleet(
   if ("failure" in reply) return { ok: false, error: reply.failure };
   if (reply.status === 204) return { ok: true };
   return { ok: false, error: refusal(reply) };
+}
+
+// Les ordres signés (conception 2026-12-11-ecritures-ordre-signe, section 7) : le hub les
+// prépare d'après le dernier relevé, revérifie la signature, et les garde jusqu'au dépôt suivant.
+
+export async function prepareOrder(input: {
+  act: string;
+  nas: string[];
+  service?: string;
+  ack?: string[];
+}): Promise<{ ok: true; prepared: Prepared } | { ok: false; error: Texts }> {
+  const reply = await call("/orders/prepare", input, 20_000);
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  const got = reply.status === 200 ? prepared(reply.body) : null;
+  return got
+    ? { ok: true, prepared: got }
+    : { ok: false, error: refusal(reply) };
+}
+
+export async function submitOrder(
+  order: string,
+  asr: { id: string; cd: string; ad: string; sig: string },
+): Promise<{ ok: true; submitted: Submitted } | { ok: false; error: Texts }> {
+  const reply = await call("/orders", { order, asr }, 20_000);
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status === 409)
+    return {
+      ok: false,
+      error: {
+        en: "This order was already sent.",
+        fr: "Cet ordre a déjà été envoyé.",
+      },
+    };
+  const got = reply.status === 200 ? submitted(reply.body) : null;
+  return got
+    ? { ok: true, submitted: got }
+    : { ok: false, error: refusal(reply) };
+}
+
+export async function ordersOf(nas: string): Promise<OrderRow[]> {
+  const reply = await call("/orders");
+  if ("failure" in reply || reply.status !== 200) return [];
+  return orderRows(reply.body, nas);
+}
+
+/** Les actions que le texte de chaque NAS relié permet, en une lecture du parc. */
+export async function fleetAllow(): Promise<Record<string, WriteAct[]>> {
+  const reply = await call("/fleet");
+  if (
+    "failure" in reply ||
+    reply.status !== 200 ||
+    !Array.isArray(reply.body.nas)
+  )
+    return {};
+  const out: Record<string, WriteAct[]> = {};
+  for (const n of reply.body.nas as { id?: unknown }[]) {
+    if (typeof n?.id !== "string") continue;
+    const state = depositState(reply.body, n.id);
+    if (state) out[n.id] = state.allow;
+  }
+  return out;
+}
+
+// La licence des actions (conception 2026-12-12-actions-payantes, section 8) : la console passe
+// par le hub, seul à parler au relais de Cape Pebble.
+
+export async function licenceStatus(): Promise<LicenceState | null> {
+  const reply = await call("/licence");
+  if ("failure" in reply || reply.status !== 200) return null;
+  return licenceState(reply.body);
+}
+
+export async function startLicence(
+  email: string,
+  lang: string,
+): Promise<{ ok: true } | { ok: false; error: Texts }> {
+  const reply = await call("/licence/start", { email, lang }, 20_000);
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  return reply.status === 202
+    ? { ok: true }
+    : { ok: false, error: refusal(reply) };
+}
+
+export async function claimLicence(
+  email: string,
+  code: string,
+  label: string,
+): Promise<{ ok: true; licence: LicenceState } | { ok: false; error: Texts }> {
+  const reply = await call("/licence/claim", { email, code, label }, 30_000);
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  const got = reply.status === 201 ? licenceState(reply.body) : null;
+  return got
+    ? { ok: true, licence: got }
+    : { ok: false, error: refusal(reply) };
+}
+
+export async function forgetLicence(): Promise<boolean> {
+  const reply = await call("/licence", undefined, 20_000, "DELETE");
+  return !("failure" in reply) && reply.status === 204;
+}
+
+// Les mises à jour signées du releveur (conception 2026-12-13-mise-a-jour-signee) : le hub dit ce
+// que tourne chaque NAS, prépare l'ordre « program.update » pour ceux dont le texte a des clés
+// d'accès, puis signe son propre accord et propose la mise à jour à leur dépôt suivant.
+
+export async function programUpdates(): Promise<ProgramRow[] | null> {
+  const reply = await call("/updates");
+  if ("failure" in reply || reply.status !== 200) return null;
+  return programRows(reply.body);
+}
+
+export interface ProgramPrepared {
+  direct: string[];
+  keys: string[];
+  order: string | null;
+  challenge: string | null;
+  refused: { nas: string; reason: string }[];
+}
+
+function ids(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (v): v is string => typeof v === "string" && /^[0-9a-f]{8}$/.test(v),
+      )
+    : [];
+}
+
+function refusedList(value: unknown): { nas: string; reason: string }[] {
+  return Array.isArray(value)
+    ? value.flatMap((r) =>
+        typeof r?.nas === "string" && typeof r?.reason === "string"
+          ? [{ nas: r.nas, reason: r.reason.slice(0, 40) }]
+          : [],
+      )
+    : [];
+}
+
+export async function prepareProgramUpdate(
+  nas: string[],
+): Promise<
+  { ok: true; prepared: ProgramPrepared } | { ok: false; error: Texts }
+> {
+  const reply = await call("/updates/prepare", { nas }, 20_000);
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status !== 200) return { ok: false, error: refusal(reply) };
+  const b = reply.body as Record<string, unknown>;
+  return {
+    ok: true,
+    prepared: {
+      direct: ids(b.direct),
+      keys: ids(b.keys),
+      order: typeof b.order === "string" ? b.order : null,
+      challenge: typeof b.challenge === "string" ? b.challenge : null,
+      refused: refusedList(b.refused),
+    },
+  };
+}
+
+export async function approveProgramUpdate(
+  nas: string[],
+  signed?: {
+    order: string;
+    asr: { id: string; cd: string; ad: string; sig: string };
+  },
+): Promise<
+  | { ok: true; offered: string[]; refused: { nas: string; reason: string }[] }
+  | { ok: false; error: Texts }
+> {
+  const reply = await call("/updates", { nas, ...(signed ?? {}) }, 20_000);
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status !== 200) return { ok: false, error: refusal(reply) };
+  const b = reply.body as Record<string, unknown>;
+  return { ok: true, offered: ids(b.offered), refused: refusedList(b.refused) };
 }

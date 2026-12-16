@@ -80,8 +80,8 @@ def test_silence_waits_five_minutes_then_rings():
     assert silence(failing, AT, 5, "fr").status == "ok"
     late = [("system.utilization", "dsm_unreachable", AT - timedelta(minutes=37))]
     verdict = silence(late, AT, 5, "fr")
-    assert (verdict.status, verdict.observed) == ("failed", "DSM ne répond plus depuis 37 min.")
-    assert silence(late, AT, 5, "en").observed == "DSM has not answered for 37 min."
+    assert (verdict.status, verdict.observed) == ("failed", "Rien reçu de ce NAS depuis 37 min.")
+    assert silence(late, AT, 5, "en").observed == "Nothing received from this NAS for 37 min."
     # Une lecture refusée par DSM n'est pas un silence.
     assert silence([("system.info", "dsm_error", since)], AT, 5, "fr").status == "ok"
 
@@ -352,3 +352,22 @@ async def test_zero_is_plural_in_english_singular_in_french(audit, settings):
     )
     fr = await audit_of(audit, settings, responses, lang="fr")
     assert fr["access.logins"]["observed"] == "0 échec de connexion en 24 h."
+
+
+async def test_a_read_not_kept_since_the_hub_restarted_says_so(audit, settings):
+    from nas_agent.dsm.gateway import DsmNotKept
+
+    responses = nas_responses()
+    responses["SYNO.Core.User.list"] = DsmNotKept("SYNO.Core.User")
+    checks = await audit_of(audit, settings, responses)
+    two_factor = checks["accounts.admin_two_factor"]
+    assert two_factor["status"] == "unknown"
+    assert two_factor["observed"] == (
+        "Pas encore relu depuis le redémarrage du hub : users.list ne se garde qu'en mémoire, "
+        "il revient au prochain relevé complet."
+    )
+    checks = await audit_of(audit, settings, responses, lang="en")
+    assert checks["accounts.admin_two_factor"]["observed"] == (
+        "Not read since the hub restarted: users.list is kept in memory only and comes back "
+        "with the next full reading."
+    )

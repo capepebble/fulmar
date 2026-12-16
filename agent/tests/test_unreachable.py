@@ -31,11 +31,15 @@ async def test_silent_dsm_rings_without_the_audit(audit, settings, tmp_path):
     state = await state_with(audit, settings, tmp_path, 12)
     assert state.checks["system.reachable"] == (
         "failed",
-        "DSM joignable",
-        "DSM ne répond plus depuis 12 min.",
+        "NAS joignable",
+        "Rien reçu de ce NAS depuis 12 min.",
     )
     (check,) = [c for c in state.content["checks"] if c["id"] == "system.reachable"]
-    assert check["status"] == "failed" and check["advice"]
+    assert check["status"] == "failed"
+    # Ce qu'il faut vérifier, comme « Rien n'arrive ? » dans la console (vu sur le DS1821+ le
+    # 2026-12-11) : tâche en root et exécutée, adresse de dépôt jointe, autre tailnet.
+    for part in ("root", "adresse de dépôt", "autogroup:shared"):
+        assert part in check["advice"]
     assert {"op": "audit.checks", "reason": "dsm_unreachable"} in state.content["unavailable"]
 
 

@@ -33,6 +33,51 @@ export function setupProblem(reply: SetupReply): Texts {
         en: "This hub does not follow this NAS.",
         fr: "Ce hub ne suit pas ce NAS.",
       };
+    // La licence des actions (conception 2026-12-12-actions-payantes).
+    case "licence_required":
+    case "plan_required":
+      return {
+        en: "Actions come with Perso or Pro. Reading stays free, forever.",
+        fr: "Les actions viennent avec Perso ou Pro. La lecture reste gratuite, pour toujours.",
+      };
+    case "licence_full":
+      return {
+        en: "Your plan has no free place for one more NAS with actions. A NAS you remove frees its place after fourteen days.",
+        fr: "Votre abonnement n'a plus de place pour un NAS de plus avec actions. Un NAS retiré libère sa place au bout de quatorze jours.",
+      };
+    case "licence_unavailable":
+      return {
+        en: "The actions program is not available yet: try again in a moment.",
+        fr: "Le programme des actions n'est pas encore disponible : réessayez dans un instant.",
+      };
+    case "bad_code":
+      return {
+        en: "Wrong or expired code: ask for a new one.",
+        fr: "Code faux ou expiré : demandez-en un nouveau.",
+      };
+    case "no_claim":
+      return {
+        en: "Ask for a code first.",
+        fr: "Demandez d'abord un code.",
+      };
+    case "bad_email":
+      return {
+        en: "This is not an email address.",
+        fr: "Ce n'est pas une adresse électronique.",
+      };
+    case "too_many_keys":
+      return {
+        en: "Five hubs at most per account: remove the licence from another hub first.",
+        fr: "Cinq hubs au plus par compte : retirez d'abord la licence d'un autre hub.",
+      };
+    case "unavailable":
+    case "mail_unavailable":
+    case "bad_response":
+    case "program_refused":
+      return {
+        en: "Cape Pebble's licence service cannot be reached or answered badly: try again later. Reading is not affected.",
+        fr: "Le service des licences de Cape Pebble est injoignable ou a mal répondu : réessayez plus tard. La lecture n'en souffre pas.",
+      };
     case "deposit_certificate_missing":
       return {
         en: "The deposit address has no certificate yet: is the console running?",

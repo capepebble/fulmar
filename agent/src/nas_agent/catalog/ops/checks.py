@@ -513,8 +513,19 @@ def _disks(s, r: _Reads) -> _Verdict:
 
 
 def _pools(s, r: _Reads) -> _Verdict:
-    bad = [_pair(r, p.id, p.status) for p in s.pools if p.status != "normal"]
-    bad += [_pair(r, v.path or v.id, v.status) for v in s.volumes if v.status != "normal"]
+    # Un « attention » de DSM qui ne tient qu'au remplissage d'un volume n'est pas une
+    # dégradation : `storage.volume_usage` le signale déjà, avec ses propres seuils (vu le
+    # 2026-12-11 sur un DS1821+ plein à 87,5 %, classé à tort en échec grave ici).
+    bad = [
+        _pair(r, p.id, p.status)
+        for p in s.pools
+        if p.status != "normal" and not p.status_from_space
+    ]
+    bad += [
+        _pair(r, v.path or v.id, v.status)
+        for v in s.volumes
+        if v.status != "normal" and not v.status_from_space
+    ]
     if bad:
         n = len(bad)
         return _Verdict(
@@ -526,6 +537,21 @@ def _pools(s, r: _Reads) -> _Verdict:
             tuple(bad),
         )
     p, v = len(s.pools), len(s.volumes)
+    full = sum(v.status_from_space for v in s.volumes)
+    if full or any(p.status_from_space for p in s.pools):
+        return _Verdict(
+            "ok",
+            r.say(
+                fr=f"{_n(p, 'groupe de stockage', 'groupes de stockage')} et "
+                f"{_n(v, 'volume', 'volumes')} sans dégradation ; DSM signale "
+                f"{_n(max(full, 1), 'volume presque plein', 'volumes presque pleins')} "
+                "(voir « Remplissage des volumes »).",
+                en=f"{_n(p, 'storage pool', 'storage pools')} and {_n(v, 'volume', 'volumes')}, "
+                f"none degraded; DSM flags "
+                f"{_n(max(full, 1), 'almost full volume', 'almost full volumes')} "
+                "(see “Volume usage”).",
+            ),
+        )
     return _Verdict(
         "ok",
         r.say(
@@ -942,8 +968,9 @@ _BASE_SPECS = (
         ("storage.overview",),
         lambda _t, lang: say(
             lang,
-            fr="Groupes de stockage et volumes en état normal, aucun dégradé.",
-            en="Storage pools and volumes in normal state, none degraded.",
+            fr="Groupes de stockage et volumes sans dégradation (le remplissage a son contrôle "
+            "à part).",
+            en="Storage pools and volumes, none degraded (usage has its own check).",
         ),
         Text(
             fr="Ouvrir le Gestionnaire de stockage et réparer l'élément dégradé, après une "
@@ -1077,6 +1104,14 @@ def _unreadable(op_id: str, sub: SubResult | None, lang: Lang) -> str:
             lang,
             fr=f"Lecture impossible : {op_id} n'est pas pris en charge par ce NAS.",
             en=f"Could not read: {op_id} is not supported by this NAS.",
+        )
+    if sub is not None and sub.error == "not_kept":
+        return say(
+            lang,
+            fr=f"Pas encore relu depuis le redémarrage du hub : {op_id} ne se garde qu'en "
+            "mémoire, il revient au prochain relevé complet.",
+            en=f"Not read since the hub restarted: {op_id} is kept in memory only and comes "
+            "back with the next full reading.",
         )
     if sub is not None and sub.error == "dsm_error":
         return say(

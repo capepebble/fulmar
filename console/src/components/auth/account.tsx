@@ -1,6 +1,12 @@
 "use client";
 
-import { Fingerprint, KeyRound, Lock, LockOpen } from "lucide-react";
+import {
+  Fingerprint,
+  KeyRound,
+  Lock,
+  LockOpen,
+  ShieldCheck,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, useTransition } from "react";
 import {
@@ -8,6 +14,7 @@ import {
   finishPasskey,
   removePasskey,
   setLock,
+  setPasskeyRequired,
 } from "@/app/lock-actions";
 import { useGesture } from "@/components/auth/gesture";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -26,14 +33,20 @@ type Key = {
   lastUsed: string | null;
   /** Créée sous le nom par lequel la console est ouverte en ce moment. */
   here: boolean;
+  /** Peut signer des ordres (ES256, Ed25519) : les seize premiers caractères de sa clé brute,
+   * ceux que la page « Vérifier un texte » montre pour chaque clé de la ligne K. Sinon null. */
+  signs: string | null;
 };
 
 export function AccountSettings({
   locked,
+  strict,
   rpId,
   keys,
 }: {
   locked: boolean;
+  /** Une clé d'accès est exigée pour se connecter. */
+  strict: boolean;
   /** Le nom de la page, qui porte les clés d'accès ; null par une adresse IP. */
   rpId: string | null;
   keys: Key[];
@@ -42,6 +55,7 @@ export function AccountSettings({
     <>
       <LockCard locked={locked} />
       <PasskeysCard rpId={rpId} keys={keys} />
+      <SignInCard strict={strict} keyHere={keys.some((k) => k.here)} />
     </>
   );
 }
@@ -110,6 +124,105 @@ function LockCard({ locked }: { locked: boolean }) {
               : t("Turn the lock back on", "Rallumer le verrou")}
           </button>
         </div>
+        {error ? (
+          <p role="alert" className="m-0 text-[14px] text-crit-text">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+/** Comment on entre : le mot de passe, ou une clé d'accès exigée. Pour une console qu'on joint
+ * d'ailleurs que de chez soi (proxy inversé, nom public), le mot de passe seul ne suffit pas. */
+function SignInCard({
+  strict,
+  keyHere,
+}: {
+  strict: boolean;
+  keyHere: boolean;
+}) {
+  const lang = useLocale();
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const router = useRouter();
+  const confirm = useGesture();
+  const [busy, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+
+  async function change(required: boolean) {
+    setError(null);
+    const proof = await confirm(
+      "signin.strict",
+      required
+        ? t(
+            "Require a passkey to sign in: confirm with the passkey itself. Every session is then closed, and you sign in again with it.",
+            "Exiger une clé d'accès pour se connecter : confirmez avec la clé elle-même. Toutes les sessions sont ensuite fermées, et vous vous reconnectez avec elle.",
+          )
+        : t(
+            "Let the password alone sign in again: confirm with the passkey itself.",
+            "Laisser de nouveau le mot de passe seul ouvrir la console : confirmez avec la clé elle-même.",
+          ),
+    );
+    if (!proof) return;
+    start(async () => {
+      const result = await setPasskeyRequired(required, proof, lang);
+      if (!result.ok) return setError(result.reason);
+      router.refresh();
+    });
+  }
+
+  return (
+    <Card labelledBy="connexion">
+      <CardHeader
+        id="connexion"
+        title={
+          <span className="flex items-center gap-2">
+            <ShieldCheck className="icon size-4" aria-hidden="true" />
+            {t("Signing in", "La connexion")}
+          </span>
+        }
+        meta={
+          strict
+            ? t("passkey required", "clé d'accès exigée")
+            : t("password or passkey", "mot de passe ou clé d'accès")
+        }
+      />
+      <div className="flex flex-col gap-3 px-[18px] pb-4">
+        <p className="m-0 text-[14px] text-fg-2 leading-[1.5]">
+          {strict
+            ? t(
+                "Only a passkey opens this console: Touch ID, Face ID or a security key, under the name it was created for. The password alone opens nothing and confirms nothing, so there is nothing to guess from outside; keep a second passkey on another device. All passkeys lost: see “Forgotten password” in the guide (it takes access to the machine).",
+                "Seule une clé d'accès ouvre cette console : Touch ID, Face ID ou une clé de sécurité, sous le nom où elle a été créée. Le mot de passe seul n'ouvre rien et ne confirme rien : de l'extérieur, il n'y a rien à deviner ; gardez une seconde clé sur un autre appareil. Toutes les clés perdues : voir « Mot de passe oublié » dans le guide (il faut la main sur la machine).",
+              )
+            : t(
+                "The password opens this console, and so does a passkey. If the console can be reached from outside your network (a reverse proxy, a public name), require a passkey: a password can be guessed, phished or reused, a passkey cannot, and someone hammering the password can no longer lock you out.",
+                "Le mot de passe ouvre cette console, une clé d'accès aussi. Si la console se joint d'ailleurs que de votre réseau (proxy inversé, nom public), exigez une clé d'accès : un mot de passe se devine, se vole ou se réutilise, pas une clé d'accès, et quelqu'un qui s'acharne sur le mot de passe ne peut plus vous fermer la porte.",
+              )}
+        </p>
+        <div>
+          <button
+            type="button"
+            className={strict ? "btn" : "btn btn-primary"}
+            disabled={busy || (!strict && !keyHere)}
+            onClick={() => change(!strict)}
+          >
+            {strict
+              ? t(
+                  "Allow the password again…",
+                  "Admettre de nouveau le mot de passe…",
+                )
+              : t("Require a passkey…", "Exiger une clé d'accès…")}
+          </button>
+        </div>
+        {!strict && !keyHere ? (
+          <p className="meta m-0">
+            {t(
+              "Add a passkey under this name first (above).",
+              "Ajoutez d'abord une clé d'accès sous ce nom (ci-dessus).",
+            )}
+          </p>
+        ) : null}
         {error ? (
           <p role="alert" className="m-0 text-[14px] text-crit-text">
             {error}
@@ -241,6 +354,17 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
                     {key.here
                       ? ""
                       : t(" (another address)", " (autre adresse)")}
+                  </span>
+                  <span className="meta truncate">
+                    {key.signs
+                      ? t(
+                          `Can sign orders, key ${key.signs}…`,
+                          `Peut signer des ordres, clé ${key.signs}…`,
+                        )
+                      : t(
+                          "Cannot sign orders (Windows Hello)",
+                          "Ne peut pas signer d'ordres (Windows Hello)",
+                        )}
                   </span>
                 </span>
               </span>

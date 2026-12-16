@@ -219,7 +219,7 @@
         "severity": "high",
         "status": "ok",
         "observed": "1 groupe de stockage et 1 volume en état normal.",
-        "expected": "Groupes de stockage et volumes en état normal, aucun dégradé.",
+        "expected": "Groupes de stockage et volumes sans dégradation (le remplissage a son contrôle à part).",
         "advice": null,
         "items": [],
         "sources": ["storage.overview"]
