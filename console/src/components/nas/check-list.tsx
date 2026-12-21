@@ -111,10 +111,22 @@ function CheckItem({
       <dl className="m-0 grid gap-x-6 gap-y-2 px-[18px] pt-1 pb-4 text-[13.5px] md:grid-cols-[140px_1fr] md:pl-[144px]">
         <dt className="text-fg-3">{t("Expected", "Attendu")}</dt>
         <dd className="m-0">{check.expected}</dd>
+        {check.why ? (
+          <>
+            <dt className="text-fg-3">{t("Why", "Pourquoi")}</dt>
+            <dd className="m-0">{check.why}</dd>
+          </>
+        ) : null}
         {check.advice ? (
           <>
             <dt className="text-fg-3">{t("What to do", "Que faire")}</dt>
             <dd className="m-0">{check.advice}</dd>
+          </>
+        ) : null}
+        {check.caution ? (
+          <>
+            <dt className="text-fg-3">{t("Careful", "Attention")}</dt>
+            <dd className="m-0 text-warn-text">{check.caution}</dd>
           </>
         ) : null}
         {check.items.length ? (

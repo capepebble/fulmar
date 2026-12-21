@@ -5,6 +5,7 @@ import pytest
 
 from nas_agent.catalog.ops import build_catalog
 from nas_agent.catalog.ops.checks import _ago
+from nas_agent.catalog.ops.checks_help import CAUTION, WHY
 from nas_agent.config import AuditThresholds
 from nas_agent.dsm.gateway import DsmError, DsmNoAnswer, DsmUnreachable, DsmUnsupported
 from nas_agent.engine import Engine, OpError
@@ -144,6 +145,8 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "advice": "Activer la double authentification sur chaque compte administrateur, puis "
         "l'imposer aux administrateurs (Panneau de configuration, Sécurité, Compte). Fulmar n'a "
         "pas de compte : rien de son côté ne s'en trouve bloqué.",
+        "why": WHY["accounts.admin_two_factor"]("fr"),
+        "caution": CAUTION["accounts.admin_two_factor"]("fr"),
         "items": [],
         "sources": ["users.list", "security.settings"],
     }
@@ -246,6 +249,23 @@ async def test_audit_without_hyper_backup(audit, settings):
     assert checks["backup.recent_success"]["observed"] == "Aucune tâche Hyper Backup."
     assert checks["backup.last_result"]["status"] == "unknown"
     assert checks["backup.integrity"]["status"] == "unknown"
+
+
+async def test_audit_with_hyper_backup_but_no_task(audit, settings):
+    """Retour d'essai du 2026-12-21 : Hyper Backup installé sans tâche, « tâches en erreur » et
+    « vérification d'intégrité » disaient « inconnu ». Sans objet : l'absence de sauvegarde est
+    dite par « Dernière réussite » et « Une copie hors du NAS »."""
+    responses = nas_responses()
+    responses["SYNO.Backup.Task.list"] = {
+        **responses["SYNO.Backup.Task.list"],
+        "task_list": [],
+        "total": 0,
+    }
+    checks = by_id(await run(audit, settings, responses))
+    assert checks["backup.recent_success"]["status"] == "warning"
+    for check in ("backup.last_result", "backup.integrity"):
+        assert checks[check]["status"] == "ok", check
+        assert checks[check]["observed"].startswith("Sans objet"), check
 
 
 async def test_audit_fails_when_dsm_is_unreachable(audit, settings):

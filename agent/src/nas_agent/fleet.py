@@ -264,6 +264,13 @@ class Fleet:
                 log.warning("Fleet: %s skipped (%s).", directory.name, exc)
                 continue
             self.members[member.id] = member
+        # Au démarrage, un relevé complet demandé à chaque NAS (2026-12-21) : les lectures que le
+        # hub ne garde qu'en mémoire (comptes, connexions, fichiers) reviennent dans la minute, au
+        # lieu de manquer jusqu'au relevé suivant (dix minutes, ou plus disques au repos). Seuls les
+        # programmes 0.4.3 et plus y répondent ; les autres l'ignorent.
+        if self.deposits is not None:
+            for member_id in self.members:
+                self.deposits.ask_again(member_id)
 
     def write_manifest(self) -> None:
         """`fleet.json` pour la console, et plus aucun jeton d'un NAS retiré. Un hub sans DSM le

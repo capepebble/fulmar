@@ -110,6 +110,8 @@ function checksFrom(reads: AgentReads, lang: Locale): Check[] {
       observed: c.observed,
       expected: c.expected || spec.expected,
       advice: c.advice,
+      why: c.why ?? null,
+      caution: c.caution ?? null,
       items: c.items ?? [],
       sources: c.sources?.length ? c.sources : spec.sources,
     };

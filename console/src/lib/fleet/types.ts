@@ -29,6 +29,10 @@ export interface Check {
   expected: string;
   /** Absent quand le contrôle est bon. */
   advice: string | null;
+  /** Pourquoi il compte, et ce qui peut casser en suivant le conseil (2026-12-21) ; seulement pour
+   * un contrôle en échec ou à surveiller, et d'un agent qui les dit. */
+  why?: string | null;
+  caution?: string | null;
   items: string[];
   /** Opérations du catalogue d'où vient le verdict. */
   sources: string[];

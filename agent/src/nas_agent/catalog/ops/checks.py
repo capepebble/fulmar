@@ -31,6 +31,7 @@ from nas_agent.catalog.ops.checks_base import hours_between as _hours
 from nas_agent.catalog.ops.checks_base import pair as _pair
 from nas_agent.catalog.ops.checks_base import plural as _n
 from nas_agent.catalog.ops.checks_base import worst as _worst
+from nas_agent.catalog.ops.checks_help import CAUTION, WHY
 from nas_agent.i18n import Lang, Text, say
 
 COMPOSES = (
@@ -327,7 +328,16 @@ def _no_task(lang: Lang) -> _Verdict:
 
 
 def _no_task_unknown(lang: Lang) -> _Verdict:
-    return _Verdict("unknown", _NO_TASK_TEXT(lang))
+    # Sans tâche, rien n'est en erreur ni à vérifier : sans objet, pas inconnu (2026-12-21) ;
+    # l'absence de sauvegarde est dite par « Dernière réussite » et « Une copie hors du NAS ».
+    return _Verdict(
+        "ok",
+        say(
+            lang,
+            fr="Sans objet : aucune tâche Hyper Backup.",
+            en="Not applicable: no Hyper Backup task.",
+        ),
+    )
 
 
 def _task_name(task, lang: Lang = "fr") -> str:
@@ -512,6 +522,12 @@ def _disks(s, r: _Reads) -> _Verdict:
     )
 
 
+# Les états sains d'un groupe ou d'un volume : normal, ou un nettoyage des données en cours
+# (opération planifiée, vue le 2026-12-21 sur un DS1821+, classée à tort en échec). Une
+# réparation, une dégradation ou une panne restent hors de cette liste.
+_HEALTHY = frozenset({"normal", "background_scrubbing"})
+
+
 def _pools(s, r: _Reads) -> _Verdict:
     # Un « attention » de DSM qui ne tient qu'au remplissage d'un volume n'est pas une
     # dégradation : `storage.volume_usage` le signale déjà, avec ses propres seuils (vu le
@@ -519,12 +535,12 @@ def _pools(s, r: _Reads) -> _Verdict:
     bad = [
         _pair(r, p.id, p.status)
         for p in s.pools
-        if p.status != "normal" and not p.status_from_space
+        if p.status not in _HEALTHY and not p.status_from_space
     ]
     bad += [
         _pair(r, v.path or v.id, v.status)
         for v in s.volumes
-        if v.status != "normal" and not v.status_from_space
+        if v.status not in _HEALTHY and not v.status_from_space
     ]
     if bad:
         n = len(bad)
@@ -811,10 +827,14 @@ _BASE_SPECS = (
         ("security.settings",),
         lambda _t, lang: say(lang, fr="Pare-feu actif.", en="Firewall on."),
         Text(
-            fr="Activer le pare-feu de DSM avec un profil qui n'ouvre que les services utilisés "
-            "(Panneau de configuration, Sécurité, Pare-feu).",
-            en="Turn on the DSM firewall with a profile that only opens the services you use "
-            "(Control Panel, Security, Firewall).",
+            fr="1. Panneau de configuration, Sécurité, Pare-feu : modifier les règles du profil. "
+            "2. Autoriser d'abord votre réseau local et les ports utilisés (DSM 5000 et 5001, "
+            "partages SMB, adresse de dépôt du hub s'il est ailleurs), puis refuser le reste. "
+            "3. Cocher « Activer le pare-feu », appliquer, et vérifier depuis un autre appareil.",
+            en="1. Control Panel, Security, Firewall: edit the profile's rules. 2. First allow "
+            "your local network and the ports in use (DSM 5000 and 5001, SMB shares, the hub's "
+            "deposit address if it lives elsewhere), then deny the rest. 3. Tick “Enable "
+            "firewall”, apply, and check from another device.",
         ),
         _firewall,
     ),
@@ -845,8 +865,11 @@ _BASE_SPECS = (
             en="QuickConnect off when not in use.",
         ),
         Text(
-            fr="Couper QuickConnect s'il ne sert pas, ou restreindre les services qu'il expose.",
-            en="Turn QuickConnect off if you don’t use it, or restrict the services it exposes.",
+            fr="S'il ne sert pas : Panneau de configuration, Accès externe, QuickConnect, décocher "
+            "« Activer QuickConnect ». S'il sert : dans les paramètres avancés, ne laisser que les "
+            "services utilisés.",
+            en="If unused: Control Panel, External Access, QuickConnect, untick “Enable "
+            "QuickConnect”. If used: in the advanced settings, keep only the services you use.",
         ),
         _quickconnect,
     ),
@@ -882,10 +905,12 @@ _BASE_SPECS = (
             "its schedule requires.",
         ),
         Text(
-            fr="Vérifier la tâche et sa destination dans Hyper Backup ; planifier les tâches "
-            "lancées à la main.",
-            en="Check the task and its destination in Hyper Backup; schedule the tasks run by "
-            "hand.",
+            fr="Ouvrir Hyper Backup : lire le journal de la tâche en cause, vérifier que sa "
+            "destination est joignable et a de la place, puis la relancer. Une tâche lancée à la "
+            "main se planifie dans ses paramètres.",
+            en="Open Hyper Backup: read the task's log, check that its destination is reachable "
+            "and has space, then run it again. A task run by hand gets a schedule in its "
+            "settings.",
         ),
         _recent_success,
         when_unsupported=_no_task,
@@ -955,9 +980,11 @@ _BASE_SPECS = (
             en="Healthy disks (normal state and SMART).",
         ),
         Text(
-            fr="Sauvegarder sans attendre, puis remplacer le disque en cause (Gestionnaire de "
-            "stockage).",
-            en="Back up right away, then replace the faulty disk (Storage Manager).",
+            fr="1. Sauvegarder sans attendre. 2. Gestionnaire de stockage, HDD/SSD : noter la baie "
+            "du disque en cause. 3. Le remplacer par un disque de même taille ou plus grand, puis "
+            "lancer la réparation du groupe de stockage.",
+            en="1. Back up right away. 2. Storage Manager, HDD/SSD: note the faulty disk's bay. "
+            "3. Replace it with a disk of the same size or larger, then repair the storage pool.",
         ),
         _disks,
     ),
@@ -973,9 +1000,11 @@ _BASE_SPECS = (
             en="Storage pools and volumes, none degraded (usage has its own check).",
         ),
         Text(
-            fr="Ouvrir le Gestionnaire de stockage et réparer l'élément dégradé, après une "
-            "sauvegarde.",
-            en="Open Storage Manager and repair the degraded item, after a backup.",
+            fr="1. Sauvegarder d'abord. 2. Gestionnaire de stockage, Stockage : ouvrir le groupe "
+            "ou le volume en cause et suivre « Réparer ». Un disque manquant ou en panne se "
+            "remplace avant.",
+            en="1. Back up first. 2. Storage Manager, Storage: open the pool or volume at fault "
+            "and follow “Repair”. A missing or failed disk is replaced first.",
         ),
         _pools,
     ),
@@ -1008,8 +1037,10 @@ _BASE_SPECS = (
             en=f"No critical issue, scan less than {t.advisor_max_age_days} days old.",
         ),
         Text(
-            fr="Ouvrir Security Advisor, corriger les points en rouge, puis relancer l'analyse.",
-            en="Open Security Advisor, fix the items in red, then run the scan again.",
+            fr="Ouvrir Security Advisor (menu principal de DSM), lire chaque point en rouge et "
+            "appliquer son conseil, puis relancer l'analyse.",
+            en="Open Security Advisor (DSM main menu), read each item in red and apply its "
+            "advice, then run the scan again.",
         ),
         _advisor,
     ),
@@ -1132,6 +1163,9 @@ def _unreadable(op_id: str, sub: SubResult | None, lang: Lang) -> str:
     )
 
 
+_SHOWN = ("failed", "warning")
+
+
 def _check(spec: _Spec, reads: _Reads) -> Check:
     source = spec.sources[0]
     sub = reads.subs.get(source)
@@ -1160,6 +1194,9 @@ def _check(spec: _Spec, reads: _Reads) -> Check:
         observed=verdict.observed,
         expected=spec.expected(reads.limits, lang),
         advice=None if verdict.status == "ok" else verdict.advice or spec.advice(lang),
+        # Pourquoi et attention (2026-12-21) : pour un contrôle en échec ou à surveiller.
+        why=WHY[spec.id](lang) if spec.id in WHY and verdict.status in _SHOWN else None,
+        caution=CAUTION[spec.id](lang) if spec.id in CAUTION and verdict.status in _SHOWN else None,
         items=list(verdict.items),
         sources=list(spec.sources),
     )

@@ -114,3 +114,17 @@ async def test_space_attention_that_is_not_about_filling_still_fails(audit, sett
     checks = await audit_of(audit, settings, responses_with(storage))
     assert checks["storage.pools"]["status"] == "failed"
     assert len(checks["storage.pools"]["items"]) == 2
+
+
+async def test_a_pool_being_scrubbed_is_not_degraded(audit, settings):
+    """Vu le 2026-12-21 sur un DS1821+ : un groupe en « background_scrubbing » (nettoyage des
+    données en cours, opération normale et planifiée) classé en échec grave. Un groupe en
+    réparation, lui, reste en échec."""
+    storage = copy.deepcopy(real("storage_load_info"))
+    storage["storagePools"][0]["status"] = "background_scrubbing"
+    checks = await audit_of(audit, settings, responses_with(storage))
+    assert checks["storage.pools"]["status"] == "ok"
+    assert checks["storage.pools"]["items"] == []
+    storage["storagePools"][0]["status"] = "repairing"
+    checks = await audit_of(audit, settings, responses_with(storage))
+    assert checks["storage.pools"]["status"] == "failed"

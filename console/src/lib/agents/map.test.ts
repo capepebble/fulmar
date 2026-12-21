@@ -136,6 +136,37 @@ describe("mapNas", () => {
     expect(nas.checks.filter((c) => c.status === "failed")).toHaveLength(4);
   });
 
+  it("reprend le pourquoi et l'attention d'un contrôle (2026-12-21)", () => {
+    const reads = allReads();
+    const audit = reads["audit.checks"];
+    if (!audit?.ok) throw new Error("audit.checks");
+    const checks = (audit.data.checks ?? []).map((c) =>
+      c.id === "accounts.admin_two_factor"
+        ? { ...c, why: "Pourquoi.", caution: "Attention." }
+        : c,
+    );
+    const mapped = mapNas(
+      AGENT,
+      {
+        ...reads,
+        "audit.checks": { ...audit, data: { ...audit.data, checks } },
+      },
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(
+      mapped.checks.find((c) => c.id === "accounts.admin_two_factor"),
+    ).toMatchObject({ why: "Pourquoi.", caution: "Attention." });
+    // Un agent d'avant ne les dit pas : rien d'inventé.
+    expect(
+      nas.checks.find((c) => c.id === "accounts.admin_two_factor"),
+    ).toMatchObject({
+      why: null,
+      caution: null,
+    });
+  });
+
   it("traduit le stockage, disque en mauvais état compris", () => {
     expect(nas.volumes).toEqual([
       {

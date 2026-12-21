@@ -228,6 +228,18 @@ def test_the_console_asks_a_nas_to_recheck_now(hub):
         assert listed["deposit"]["again_pending"] is False
 
 
+def test_a_restarted_hub_asks_every_nas_for_a_full_reading(hub):
+    """Retour d'essai du 2026-12-21 : après un redémarrage du hub, les lectures gardées en mémoire
+    seulement (comptes, connexions, fichiers) manquaient jusqu'au relevé suivant, dix minutes ou
+    plus. Le hub demande à chaque NAS un relevé complet dès son démarrage."""
+    project, _pin = hub
+    with client_of(build_runtime(project)) as c:
+        add(c, project)
+    with client_of(build_runtime(project)) as c:
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["again_pending"] is True
+
+
 def test_a_releveur_nas_gives_the_phones_its_state(hub):
     """Un téléphone s'appaire à un NAS du parc (sa boîte au relais) : l'état qu'il reçoit vient
     des relevés de la tâche, avec ses contrôles et « NAS joignable » au vert (vérifié le
@@ -290,15 +302,14 @@ def test_releveur_nas_come_back_after_a_restart(hub):
     with client_of(again) as c:
         r = c.get("/v1/fleet", headers=headers(project)).json()["nas"]
         assert [(n["id"], n["name"], n["running"]) for n in r] == [(member_id, "Bureau", True)]
-        # Le secret du NAS vaut toujours : le releveur n'a rien à recoller.
-        assert (
-            deposit(
-                again,
-                "vitals",
-                {"v": 1, "k": "vitals", "b": "5d0c3e0a-0001", "n": 1, "h": "ab" * 32, "s": []},
-            ).status_code
-            == 204
+        # Le secret du NAS vaut toujours : le releveur n'a rien à recoller. Le hub qui redémarre
+        # lui demande un relevé complet (« s ») dans sa réponse aux premières constantes.
+        answer = deposit(
+            again,
+            "vitals",
+            {"v": 1, "k": "vitals", "b": "5d0c3e0a-0001", "n": 1, "h": "ab" * 32, "s": []},
         )
+        assert (answer.status_code, answer.json()) == (200, {"o": [], "s": 1})
 
 
 def test_personal_reads_after_a_restart_say_they_come_back(hub):
@@ -674,7 +685,7 @@ def test_the_fleet_says_when_a_prepared_text_still_waits_for_its_nas(hub):
 
 
 def test_a_pasted_text_that_lost_its_last_line_break_is_still_this_version(hub):
-    """Monstera-001, 2026-12-16 : le texte collé dans DSM avait perdu son saut de ligne final ; le
+    """Vu le 2026-12-16 sur un NAS relié : le texte collé dans DSM avait perdu son saut de ligne final ; le
     NAS en donnait une autre empreinte, et le hub le disait « d'une version précédente » pour
     toujours. Le hub reconnaît le même texte avec ou sans ses sauts de ligne de fin."""
     import hashlib

@@ -94,10 +94,12 @@ def _wear(s, r: Reads) -> Verdict:
             advice=None
             if not failed
             else r.say(
-                fr="Sauvegarder tout de suite, puis remplacer le disque qui faiblit avant "
-                "qu'il ne lâche (Gestionnaire de stockage).",
-                en="Back up right away, then replace the weakening disk before it fails "
-                "(Storage Manager).",
+                fr="1. Sauvegarder tout de suite. 2. Gestionnaire de stockage, HDD/SSD : noter "
+                "la baie du disque. 3. Le remplacer sans attendre par un disque de même taille "
+                "ou plus grand, avant qu'il ne lâche, puis réparer le groupe de stockage.",
+                en="1. Back up right away. 2. Storage Manager, HDD/SSD: note the disk's bay. "
+                "3. Replace it now with a disk of the same size or larger, before it fails, then "
+                "repair the storage pool.",
             ),
         )
     hours = [d.power_on_hours for d in s.disks if d.power_on_hours]
@@ -271,10 +273,12 @@ SPECS = (
             "10 % life.",
         ),
         Text(
-            fr="Surveiller le disque, vérifier son câble ou son tiroir, et prévoir son "
-            "remplacement ; une sauvegarde à jour avant tout.",
-            en="Watch the disk, check its cable or tray, and plan its replacement; an up-to-date "
-            "backup first.",
+            fr="1. Une sauvegarde à jour avant tout. 2. Gestionnaire de stockage, HDD/SSD : noter "
+            "la baie du disque, vérifier son tiroir ou son câble. 3. Commander un disque de même "
+            "taille ou plus grand et le remplacer avant la panne.",
+            en="1. An up-to-date backup first. 2. Storage Manager, HDD/SSD: note the disk's bay, "
+            "check its tray or cable. 3. Order a disk of the same size or larger and replace it "
+            "before it fails.",
         ),
         _wear,
     ),

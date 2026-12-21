@@ -251,10 +251,11 @@ SPECS = (
             en=f"Processor below {t.cpu_warning_pct} % on average over 15 min.",
         ),
         Text(
-            fr="Chercher ce qui occupe le processeur (Moniteur de ressources, conteneurs, "
-            "indexation des photos) ; une charge durable ralentit tout le NAS.",
-            en="Find what keeps the processor busy (Resource Monitor, containers, photo "
-            "indexing); a lasting load slows the whole NAS.",
+            fr="Ouvrir le Moniteur de ressources (menu principal de DSM) pour voir ce qui occupe "
+            "le processeur : un conteneur, l'indexation des photos ou des médias, une sauvegarde. "
+            "L'arrêter, ou le replanifier la nuit.",
+            en="Open Resource Monitor (DSM main menu) to see what keeps the processor busy: a "
+            "container, photo or media indexing, a backup. Stop it, or reschedule it at night.",
         ),
         _load_check("cpu_pct", "cpu_warning_pct", Text(fr="Processeur", en="Processor")),
     ),

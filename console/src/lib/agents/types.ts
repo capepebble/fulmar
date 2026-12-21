@@ -421,6 +421,10 @@ export interface AuditChecks {
     observed: string;
     expected: string;
     advice: string | null;
+    /** Pourquoi le contrôle compte, et ce qui peut casser en suivant le conseil (agent 0.4.3 et
+     * plus, 2026-12-21) ; absents d'un agent d'avant. */
+    why?: string | null;
+    caution?: string | null;
     items: string[];
     sources: string[];
   }[];
