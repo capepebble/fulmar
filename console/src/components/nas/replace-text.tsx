@@ -7,11 +7,15 @@ import { replaceTextAction } from "@/app/actions";
 import { useGesture } from "@/components/auth/gesture";
 import { type Texts, tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
+import type { NasRights } from "@/lib/agents/actions-ready";
 import {
   WRITE_ACT_LABEL,
   WRITE_ACT_ORDER,
+  WRITE_ACT_SHORT,
   type WriteAct,
 } from "@/lib/agents/releveur";
+import { MISSING_TEXT } from "@/lib/agents/rights-words";
+import { RightsChip } from "../rights/rights-chip";
 import { AllowSwitches } from "../setup/allow-switches";
 import { Field } from "../ui/field";
 import { ReplaceProgress } from "./text-watch";
@@ -29,6 +33,7 @@ export function ReplaceText({
   reason,
   writers,
   licensed,
+  rights = null,
   current = [],
 }: {
   nasId: string;
@@ -41,6 +46,8 @@ export function ReplaceText({
   writers: number;
   /** Le hub a une licence des actions (Perso ou Pro). */
   licensed: boolean;
+  /** Ce que Fulmar peut sur ce NAS, et ce qui manque pour écrire ; null sans hub. */
+  rights?: NasRights | null;
   /** Ce que le texte en place permet. */
   current?: WriteAct[];
 }) {
@@ -122,9 +129,54 @@ export function ReplaceText({
       aria-labelledby={headingId}
     >
       <h2 id={headingId} className="group-label">
-        {t("Actions on this NAS", "Actions sur ce NAS")}
+        <span id="droits" className="scroll-mt-24" />
+        {t("Rights and actions on this NAS", "Droits et actions sur ce NAS")}
       </h2>
       <div className="card">
+        {rights ? (
+          <div className="srow plain flex-col items-stretch gap-2 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="srow-t">
+                {t("What Fulmar may do here", "Ce que Fulmar peut ici")}
+              </span>
+              <RightsChip mode={rights.mode} lang={lang} />
+            </div>
+            <p className="srow-d m-0">
+              {rights.mode === "write"
+                ? t(
+                    `Read, and on an order you sign that the NAS checks itself: ${WRITE_ACT_ORDER.filter(
+                      (a) => rights.allow.includes(a),
+                    )
+                      .map((a) => WRITE_ACT_SHORT[a].en)
+                      .join(", ")}.`,
+                    `Lire, et sur un ordre que vous signez et que le NAS vérifie lui-même : ${WRITE_ACT_ORDER.filter(
+                      (a) => rights.allow.includes(a),
+                    )
+                      .map((a) => WRITE_ACT_SHORT[a].fr)
+                      .join(", ")}.`,
+                  )
+                : rights.missing
+                  ? MISSING_TEXT[rights.missing][lang]
+                  : null}
+            </p>
+            {rights.missing === "plan" ? (
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href="/settings/actions"
+                  className="btn btn-primary h-8 px-3.5 text-[13px]"
+                >
+                  {t("Switch to Perso or Pro", "Passer à Perso ou Pro")}
+                </Link>
+              </div>
+            ) : rights.missing === "key" ? (
+              <div>
+                <Link href="/settings/security#cles" className="btn">
+                  {t("Create a passkey that signs", "Créer une clé qui signe")}
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {(open && !text ? [] : WRITE_ACT_ORDER).map((act) => (
           <div key={act} className="srow plain">
             <span className="srow-t flex-1">{WRITE_ACT_LABEL[act][lang]}</span>
@@ -306,7 +358,7 @@ export function ReplaceText({
           )}
         </div>
       </div>
-      {licensed ? null : (
+      {licensed || rights ? null : (
         <p className="group-note">
           {t(
             "Actions come with Perso or Pro; reading stays free. ",

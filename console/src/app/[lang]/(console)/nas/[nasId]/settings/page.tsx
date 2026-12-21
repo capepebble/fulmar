@@ -8,14 +8,15 @@ import { PhonesSection } from "@/components/nas/phones";
 import { ReplaceText } from "@/components/nas/replace-text";
 import { NoAgent, WithNas } from "@/components/with-nas";
 import { type Locale, tr } from "@/i18n";
+import { nasRights } from "@/lib/agents/actions-ready";
 import { loadAgents } from "@/lib/agents/config";
 import { proposedDeposit } from "@/lib/agents/deposit-memory";
 import { readPhones } from "@/lib/agents/phones-read";
 import { type DepositState, depositAddress } from "@/lib/agents/releveur";
-import { licenceStatus, releveurState } from "@/lib/agents/setup";
+import { hubReadiness } from "@/lib/agents/rights";
+import { releveurState } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
-import { authStore, consoleDataDir, passwordMode } from "@/lib/auth";
-import { writerKeys } from "@/lib/auth/writer-keys";
+import { consoleDataDir } from "@/lib/auth";
 import { tabMetadata } from "@/lib/fleet/page";
 import type { Nas } from "@/lib/fleet/types";
 
@@ -41,14 +42,18 @@ export default function NasSettingsPage({
 
 /** Un NAS fictif : sa tâche a déposé il y a une minute, au programme de cette version. */
 function demoDeposit(): DepositState {
+  const lastAt = new Date(Date.now() - 60_000).toISOString();
   return {
-    lastAt: new Date(Date.now() - 60_000).toISOString(),
+    lastAt,
+    surveyAt: lastAt,
     refused: null,
     textCurrent: true,
     restSince: null,
     allow: [],
     relay: false,
     textPendingSince: null,
+    againPending: false,
+    programN: null,
   };
 }
 
@@ -58,9 +63,9 @@ async function Settings({ nas, lang }: { nas: Nas; lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const agent = loadAgents().find((a) => a.id === nas.id);
   const member = Boolean(agent?.member) && nas.live;
-  const [deposit, licence, phones, host] = await Promise.all([
+  const [deposit, ready, phones, host] = await Promise.all([
     !nas.live ? demoDeposit() : agent?.releveur ? releveurState(nas.id) : null,
-    agent?.member ? licenceStatus() : null,
+    agent?.member ? hubReadiness() : null,
     readPhones(nas.id, nas.live, lang),
     headers().then((h) => h.get("host")),
   ]);
@@ -93,10 +98,9 @@ async function Settings({ nas, lang }: { nas: Nas; lang: Locale }) {
                 Number(process.env.NAS_CONSOLE_DEPOSIT_PORT ?? 0),
               ),
             )}
-            writers={
-              passwordMode() ? writerKeys(authStore().passkeys()).length : 0
-            }
-            licensed={licence?.active === true}
+            writers={ready?.key.count ?? 0}
+            licensed={ready?.plan.done === true}
+            rights={ready ? nasRights(ready, nas.id) : null}
             relay={deposit?.relay === true}
             current={deposit?.allow ?? []}
             reason={

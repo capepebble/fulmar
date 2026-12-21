@@ -32,6 +32,7 @@ const STATE_TITLE: Partial<Record<NasState, Texts>> = {
   denied: { en: "Access denied", fr: "Accès refusé" },
   agent_down: { en: "Agent unreachable", fr: "Agent injoignable" },
   unknown: { en: "Unknown state", fr: "État inconnu" },
+  pending: { en: "First reading under way", fr: "Premier relevé en cours" },
 };
 
 const STATE_TONE: Record<NasState, BriefTone> = {
@@ -41,6 +42,7 @@ const STATE_TONE: Record<NasState, BriefTone> = {
   agent_down: "warn",
   warning: "warn",
   unknown: "off",
+  pending: "off",
   ok: "ok",
 };
 
@@ -59,6 +61,18 @@ export function nasVerdict(
   const state = nasState(nas);
   const tone = STATE_TONE[state];
   const t = (en: string, fr: string) => tr(lang, { en, fr });
+
+  if (state === "pending")
+    return {
+      state,
+      tone,
+      title: (STATE_TITLE.pending as Texts)[lang],
+      sub: t(
+        "This NAS already answers: its first full reading arrives in about a minute. This page updates by itself.",
+        "Ce NAS répond déjà : son premier relevé complet arrive d'ici une minute environ. Cette page se met à jour d'elle-même.",
+      ),
+      ring: false,
+    };
 
   if (UNREACHABLE.includes(state)) {
     const reach = fleetIssues([nas], lang)[0];

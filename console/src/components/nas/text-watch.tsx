@@ -10,13 +10,15 @@ import { type DepositState, textWaiting } from "@/lib/agents/releveur";
 const POLL_MS = 5_000;
 
 /** Ce qui change l'encart du NAS : un texte qui attend ou non, à coller ou à exécuter, un texte
- * de cette version ou non, un premier relevé. */
+ * de cette version ou non, un premier dépôt, un premier relevé complet. */
 function signature(state: DepositState | null, now: Date): string {
   if (!state) return "?";
   return [
     textWaiting(state, now) ?? "-",
     state.textCurrent,
     state.lastAt === null ? "never" : "seen",
+    // L'heure du dernier relevé complet : un relevé demandé (« Revérifier ») rend la page à jour.
+    state.surveyAt ?? "no-survey",
     state.refused?.at ?? "-",
   ].join("|");
 }

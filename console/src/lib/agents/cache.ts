@@ -40,6 +40,13 @@ export class ReadCache<T> {
     });
   }
 
+  /** Une lecture qui va vite changer (premier relevé en route) : gardée `ms` seulement, si la clé
+   * la tient encore. */
+  expireIn(key: string, value: Promise<T>, ms: number, now = Date.now()): void {
+    const hit = this.entries.get(key);
+    if (hit?.value === value) hit.at = now - this.limits.ttlMs + ms;
+  }
+
   /** Oublie les lectures d'au moins `minForgetMs` ; les plus récentes restent. */
   forget(now = Date.now()): void {
     for (const [key, entry] of this.entries) {

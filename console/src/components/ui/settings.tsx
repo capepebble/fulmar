@@ -3,29 +3,13 @@ import Link from "next/link";
 import { cn } from "@/lib/format";
 
 // Les briques des réglages (refonte du 2026-12-16), à la manière de ceux d'un Mac ou d'un
-// iPhone : un titre de groupe au-dessus de la carte, des lignes à pastille d'icône, la note
-// d'explication sous la carte. L'explication longue se replie derrière « En savoir plus ».
+// iPhone : un titre de groupe au-dessus de la carte, des lignes à pastille d'icône (une seule,
+// sobre, sans couleur, depuis le 2026-12-17), la note d'explication sous la carte. L'explication longue se replie derrière « En savoir plus ».
 
-export type GlyphTone =
-  | "accent"
-  | "blue"
-  | "green"
-  | "indigo"
-  | "purple"
-  | "red"
-  | "teal"
-  | "gray";
-
-/** La pastille d'icône d'une ligne, comme dans les Réglages. */
-export function Glyph({
-  icon: Icon,
-  tone = "gray",
-}: {
-  icon: LucideIcon;
-  tone?: GlyphTone;
-}) {
+/** La pastille d'icône d'une ligne : une seule, sobre, la même partout (2026-12-17). */
+export function Glyph({ icon: Icon }: { icon: LucideIcon }) {
   return (
-    <span className={`glyph g-${tone}`} aria-hidden="true">
+    <span className="glyph" aria-hidden="true">
       <Icon className="icon" />
     </span>
   );
@@ -68,7 +52,6 @@ export function Group({
  * `href`, toute la ligne mène quelque part, et le chevron le dit. */
 export function Row({
   icon,
-  tone,
   title,
   detail,
   value,
@@ -76,7 +59,6 @@ export function Row({
   children,
 }: {
   icon?: LucideIcon;
-  tone?: GlyphTone;
   title: React.ReactNode;
   detail?: React.ReactNode;
   /** La valeur du moment, à droite, en gris. */
@@ -87,7 +69,7 @@ export function Row({
 }) {
   const body = (
     <>
-      {icon ? <Glyph icon={icon} tone={tone} /> : null}
+      {icon ? <Glyph icon={icon} /> : null}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="srow-t">{title}</span>
         {detail ? <span className="srow-d">{detail}</span> : null}

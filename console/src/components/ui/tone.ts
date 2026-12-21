@@ -14,5 +14,7 @@ export const STATE_TONE: Record<NasState | Status, Tone> = {
   agent_down: "warn",
   warning: "warn",
   unknown: "off",
+  // Premier relevé en route : gris, comme ce qu'on ne sait pas encore ; jamais une alarme.
+  pending: "off",
   ok: "ok",
 };

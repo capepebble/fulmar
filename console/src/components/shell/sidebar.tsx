@@ -2,13 +2,10 @@
 
 import {
   CircleAlert,
-  DatabaseBackup,
-  FileText,
   LayoutGrid,
   LogOut,
   Monitor,
   Moon,
-  PackageCheck,
   Plus,
   Search,
   Settings,
@@ -30,6 +27,7 @@ import {
   useFleet,
   useIssues,
 } from "../console-provider";
+import { PlanCard, type PlanSummary } from "../rights/plan";
 import { Dot } from "../ui/dot";
 import { LegalLine } from "./legal-line";
 import { Logo } from "./logo";
@@ -38,9 +36,6 @@ import { FLEET_PAGES, nasHref, SETTINGS_LABEL, settingsHref } from "./nav";
 const ICONS = {
   "/": LayoutGrid,
   "/issues": CircleAlert,
-  "/backups": DatabaseBackup,
-  "/updates": PackageCheck,
-  "/reports": FileText,
 } as const;
 
 function current(pathname: string, href: string): "page" | undefined {
@@ -53,7 +48,14 @@ function current(pathname: string, href: string): "page" | undefined {
 /** Barre latérale, à la manière d'un Mac de 2026 : un panneau de verre qui flotte, le parc, les
  * NAS dans l'ordre de la liste (la pastille dit l'urgence, l'ordre reste stable pour la mémoire
  * des gestes), « + » pour en relier un, et un seul « Réglages » en bas. */
-export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
+export function Sidebar({
+  canSignOut = false,
+  plan = null,
+}: {
+  canSignOut?: boolean;
+  /** L'abonnement du hub ; null sans hub. */
+  plan?: PlanSummary | null;
+}) {
   const fleet = useFleet();
   const issues = useIssues();
   const pathname = usePathname();
@@ -157,6 +159,7 @@ export function Sidebar({ canSignOut = false }: { canSignOut?: boolean }) {
         ))}
       </nav>
       <div className="mt-auto flex flex-col gap-2.5">
+        {plan ? <PlanCard plan={plan} /> : null}
         <div className="flex items-center gap-1 pr-1">
           <Link
             href={settingsHref()}

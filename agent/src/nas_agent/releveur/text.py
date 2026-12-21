@@ -48,16 +48,16 @@ _RELEASE_ID = re.compile(r"^P[0-9]$")
 # 2026-12-13-mise-a-jour-signee, section 4). Jamais de signe pour cent dans le texte : DSM refuse
 # une tâche qui en porte (erreur 117, sonde du 2026-12-13) ; d'où le bourrage base64 en trop,
 # ignoré au décodage, et le message signé écrit par concaténation.
-_LOADER = """# Fulmar : lance le programme d'empreinte R, ou une version plus récente signée par Cape Pebble et acceptée sur ce NAS.
+_LOADER = """# Fulmar: runs the program of fingerprint R, or a newer version signed by Cape Pebble and accepted on this NAS.
 import base64,hashlib,http.client,json,os,re,ssl,sys
 C=dict(re.findall(r"^([HPMBR])='([^']*)'$",open("/run/fulmar/task.sh").read(),re.M))
 KEEP="/root/.fulmar/"
 F=KEEP+"program"
-# Les clés de publication de Cape Pebble (Ed25519) : P1 en service, P2 en réserve.
+# Cape Pebble's release keys (Ed25519): P1 in service, P2 in reserve.
 PUB=@KEYS@
 def want():
-    # La mise à jour acceptée sous ce texte (son R, b) et par son hub (sa clé M, h), signée d'une
-    # clé de publication ; sinon R.
+    # The update accepted under this text (its R, b) and by its hub (its key M, h), signed with a
+    # release key; otherwise R.
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as E
         u=json.load(open(KEEP+"update"))
@@ -78,7 +78,7 @@ except OSError:
     b=b""
 if not good(b):
     h,_,p=C["H"].rpartition(":")
-    # P : le certificat du hub, épinglé. Vide (par le relais) : vérifié par les autorités de DSM.
+    # P: the hub's certificate, pinned. Empty (through the relay): checked by DSM's authorities.
     if C["P"]:
         x=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         x.check_hostname=False
@@ -90,7 +90,7 @@ if not good(b):
     s.connect()
     if C["P"] and hashlib.sha256(s.sock.getpeercert(True)).hexdigest() not in C["P"].split(","):
         sys.exit(1)
-    # La boîte du relais (B) : le relais ne sert le programme des actions qu'à un abonné.
+    # The relay box (B): the relay serves the actions program to subscribers only.
     s.request("GET","/v1/program/"+W,headers={"Fulmar-Box":C.get("B","")})
     b=s.getresponse().read(1<<21)
     if not good(b):
@@ -111,13 +111,15 @@ def loader(keys: Mapping[str, str]) -> str:
 
 LOADER = loader(RELEASE_KEYS)
 
-# Les gestes du texte, en clair : tout ce que root exécute hors du programme. La copie du texte
+# Les gestes du texte, en clair : tout ce que root exécute hors du programme. Commentaires en
+# anglais, comme le code (retour d'essai du 2026-12-21 : un texte à coller dans DSM n'a pas à
+# parler français) ; le chargeur aussi. La copie du texte
 # que DSM laisse lisible par tous les comptes du NAS (elle porte le jeton) est effacée dès qu'elle
 # est recopiée, et à toute sortie, même sur une erreur.
 _TEMPLATE = """#!/bin/sh
-# Fulmar, releveur {version} : lit ce NAS et dépose au hub, sans mot de passe. Lance le programme d'empreinte R, ou une version plus récente signée par Cape Pebble et acceptée par vous (clé du hub M, ou une clé de K).
-# Vérifier ce texte avant de le coller : https://fulmar.watch/verifier
-# Écritures : seulement les actions de A, signées par une clé de K ; A vide, lecture seule. Retirer : supprimer cette tâche (arrêt en trois minutes au plus).
+# Fulmar releveur {version}: reads this NAS and deposits to the hub, with no password. Runs the program of fingerprint R, or a newer version signed by Cape Pebble and accepted by you (hub key M, or a key in K).
+# Check this text before pasting it: https://fulmar.watch/en/verify
+# Writes: only the actions in A, signed by a key in K; A empty means read only. To remove: delete this task (stops within three minutes).
 H='{hub}'
 P='{pins}'
 T='{token}'

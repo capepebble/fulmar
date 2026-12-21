@@ -26,8 +26,20 @@ describe("état d'un NAS", () => {
       "agent_down",
       "warning",
       "unknown",
+      "pending",
       "ok",
     ]));
+
+  test("un NAS en premier relevé n'est pas hors ligne, et le dit d'un mot", () => {
+    const nas = makeNas({ agent: { kind: "pending" }, checks: [] });
+    expect(nasState(nas)).toBe("pending");
+    expect(NAS_STATE_LABEL.pending.fr).toBe("Premier relevé en cours");
+    expect(STATE_TONE.pending).toBe("off");
+    expect(sidebarMark("pending", 0, false)).toEqual({
+      kind: "word",
+      word: "waiting",
+    });
+  });
 
   // « agent_down » n'est plus produit : sans autre source que l'agent, un agent muet donne
   // « Hors ligne ».
@@ -38,12 +50,15 @@ describe("état d'un NAS", () => {
       "offline",
       "denied",
       "failed",
+      "pending",
       "unknown",
     ];
     const make = (s: NasState) => {
       switch (s) {
         case "offline":
           return makeNas({ id: s, agent: agentDown });
+        case "pending":
+          return makeNas({ id: s, agent: { kind: "pending" } });
         case "denied":
           return makeNas({
             id: s,

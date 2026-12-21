@@ -18,7 +18,7 @@ export function Dot({
   return (
     <span
       // Hors ligne : un anneau vide, pas une pastille pleine. Rien n'est lu.
-      className={`dot d-${STATE_TONE[state]}${state === "offline" ? " d-ring" : ""}`}
+      className={`dot d-${STATE_TONE[state]}${state === "offline" ? " d-ring" : ""}${state === "pending" ? " animate-pulse motion-reduce:animate-none" : ""}`}
       role="img"
       aria-label={text}
       title={text}

@@ -10,6 +10,7 @@ import { memory } from "@/lib/store/memory";
 import { composeFleet } from "./compose";
 import { DEMO_FLEET, demoFleetAt, demoName } from "./demo";
 import { applyFollow } from "./follow";
+import { applySnooze } from "./snooze";
 import type { Nas } from "./types";
 
 export { categoryLabel, specs } from "./specs";
@@ -50,11 +51,13 @@ async function readFleet(agents: AgentConfig[], lang: Locale): Promise<Nas[]> {
   });
 }
 
-/** Le suivi choisi, appliqué dès la lecture : toutes les vues en tiennent compte. */
-/** Le suivi choisi, puis le groupe de chaque NAS, tels que la mémoire de la console les garde. */
+/** Le suivi choisi et les pauses (« Plus tard »), appliqués dès la lecture : toutes les vues en
+ * tiennent compte ; puis le groupe de chaque NAS, tels que la mémoire de la console les garde. */
 function followed(list: Nas[]): Nas[] {
   const m = memory();
   const rules = m.unfollowed();
+  const snoozes = m.snoozes();
+  const now = new Date();
   const folders = new Map(
     m
       .folders()
@@ -62,7 +65,7 @@ function followed(list: Nas[]): Nas[] {
   );
   const placed = m.nasFolders();
   return list.map((nas) => ({
-    ...applyFollow(nas, rules),
+    ...applySnooze(applyFollow(nas, rules), snoozes, now),
     folder: folders.get(placed[nas.id] ?? "") ?? null,
   }));
 }

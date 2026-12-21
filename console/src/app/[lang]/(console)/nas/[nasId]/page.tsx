@@ -1,31 +1,18 @@
-import { cookies } from "next/headers";
-import Link from "next/link";
-import { TaskStrip } from "@/components/backup/task-strip";
 import { TimeChart } from "@/components/chart/time-chart";
-import { ActivityJournal } from "@/components/nas/activity";
-import { Brief } from "@/components/nas/brief";
 import { MetricCard } from "@/components/nas/metric-card";
-import { DiskLine, VolumeLine } from "@/components/nas/storage";
-import { Synthesis } from "@/components/nas/synthesis";
 import { VitalsDetail } from "@/components/nas/vitals-detail";
 import { nasHref } from "@/components/shell/nav";
 import { OverviewSkeleton } from "@/components/skeleton";
-import { Card, CardHeader } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { PeriodPicker } from "@/components/ui/period";
 import { WithNas } from "@/components/with-nas";
 import { type Locale, tr } from "@/i18n";
 import { bytes, consoleTimeZone } from "@/lib/agents/time";
-import {
-  type NasCurves,
-  readCurves,
-  vitalsDetail,
-  volumeForecast,
-} from "@/lib/fleet/curves";
+import { type NasCurves, readCurves, vitalsDetail } from "@/lib/fleet/curves";
 import { noCurvesReason, seriesSummary } from "@/lib/fleet/present";
 import { PERIODS, type Period, type Point } from "@/lib/fleet/series";
 import type { Nas } from "@/lib/fleet/types";
-import { formatPct, formatRate, formatTemp, plural } from "@/lib/format";
-import { VIEW_COOKIE, viewOf } from "@/lib/view";
+import { formatPct, formatRate, formatTemp } from "@/lib/format";
 
 function periodOf(value: string | string[] | undefined): Period {
   return typeof value === "string" && value in PERIODS
@@ -42,27 +29,35 @@ export default function NasOverview({
 }) {
   return (
     <WithNas params={params} fallback={<OverviewSkeleton />}>
-      {(nas, lang) => <Overview nas={nas} lang={lang} search={searchParams} />}
+      {(nas, lang) => (
+        <Vitals
+          nas={nas}
+          lang={lang}
+          search={searchParams}
+          now={new Date()}
+          tz={consoleTimeZone()}
+        />
+      )}
     </WithNas>
   );
 }
 
-async function Overview({
+/** L'onglet d'arrivée sur un NAS, comme Beszel (2026-12-21) : ses constantes, la valeur du
+ * moment, les courbes, le détail. */
+async function Vitals({
   nas,
   lang,
   search,
+  now,
+  tz,
 }: {
   nas: Nas;
   lang: Locale;
   search: Promise<Record<string, string | string[] | undefined>>;
+  now: Date;
+  tz: string;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
-  const now = new Date();
-  const tz = consoleTimeZone();
-  // En bref par défaut ; en détail si on l'a choisi (cookie). En bref ne lit pas les courbes.
-  const view = viewOf((await cookies()).get(VIEW_COOKIE)?.value);
-  if (view === "brief")
-    return <Brief nas={nas} view={view} now={now} tz={tz} lang={lang} />;
   const period = periodOf((await search).period);
   const [day, chosen, detail] = await Promise.all([
     readCurves([nas], "24h", now),
@@ -72,22 +67,16 @@ async function Overview({
   const c24 = day.curves.get(nas.id) ?? null;
   const shown = period === "24h" || !chosen ? day : chosen;
   const cp = shown.curves.get(nas.id) ?? null;
-  const fullest = [...nas.volumes].sort((a, b) => b.pct - a.pct)[0];
-  const forecast = fullest
-    ? await volumeForecast(nas, fullest, now)
-    : undefined;
   const reason = noCurvesReason(nas, lang, shown.failure);
-
   return (
     <>
-      <Synthesis nas={nas} view={view} now={now} tz={tz} lang={lang} />
       <MetricCards nas={nas} curves={c24} now={now} tz={tz} lang={lang} />
       <Card labelledBy="charge">
         <div className="card-h">
           <div className="flex flex-wrap items-center gap-[18px]">
-            <h2 className="h2" id="charge">
+            <h3 className="h2" id="charge">
               {t("Processor and memory", "Processeur et mémoire")}
-            </h2>
+            </h3>
             <Legend color="c1" label={t("Processor", "Processeur")} />
             <Legend color="c2" label={t("Memory", "Mémoire")} />
           </div>
@@ -118,112 +107,6 @@ async function Overview({
         )}
       </Card>
       <VitalsDetail lang={lang} detail={detail} now={now} tz={tz} />
-
-      <div className="grid items-start gap-4 md:grid-cols-[repeat(auto-fit,minmax(340px,1fr))]">
-        <div className="flex flex-col gap-4">
-          <Card labelledBy="stockage">
-            <CardHeader
-              id="stockage"
-              title={t("Storage", "Stockage")}
-              action={
-                <Link
-                  href={nasHref(nas.id, "storage")}
-                  className="font-medium text-[13px]"
-                >
-                  {t("Details", "Détails")}
-                </Link>
-              }
-            />
-            <div className="flex flex-col gap-4 px-[18px] py-4">
-              {fullest ? (
-                <VolumeLine
-                  lang={lang}
-                  nas={nas}
-                  volume={fullest}
-                  forecast={forecast}
-                  now={now}
-                  tz={tz}
-                />
-              ) : null}
-              {nas.disks.map((d, i) => (
-                <div
-                  key={d.device ?? d.bay}
-                  className={
-                    fullest || i ? "border-border border-t pt-3.5" : ""
-                  }
-                >
-                  <DiskLine disk={d} lang={lang} />
-                </div>
-              ))}
-              {!fullest && !nas.disks.length ? (
-                <p className="m-0 text-fg-2">
-                  {t("Storage not read.", "Stockage non lu.")}
-                </p>
-              ) : null}
-            </div>
-          </Card>
-          {nas.agent.kind === "ok" && nas.tasks.length ? (
-            <Card labelledBy="sauvegardes">
-              <CardHeader
-                id="sauvegardes"
-                title={t("Backups", "Sauvegardes")}
-                meta={t("Last 30 days", "30 derniers jours")}
-              />
-              {nas.tasks.map((task) => (
-                <TaskStrip
-                  key={task.name}
-                  nas={nas}
-                  task={task}
-                  now={now}
-                  tz={tz}
-                  lang={lang}
-                />
-              ))}
-            </Card>
-          ) : null}
-        </div>
-      </div>
-
-      {nas.agent.kind === "ok" && nas.activity.length ? (
-        <Card labelledBy="activite">
-          <CardHeader
-            id="activite"
-            title={t("Recent activity", "Activité récente")}
-            meta={
-              nas.connected.length
-                ? lang === "en"
-                  ? plural(
-                      nas.connected.length,
-                      "person signed in",
-                      "people signed in",
-                      lang,
-                    )
-                  : plural(
-                      nas.connected.length,
-                      "personne connectée",
-                      "personnes connectées",
-                      lang,
-                    )
-                : t("nobody signed in", "personne de connecté")
-            }
-            action={
-              <Link
-                href={nasHref(nas.id, "activity")}
-                className="font-medium text-[13px]"
-              >
-                {t("See all", "Tout voir")}
-              </Link>
-            }
-          />
-          <div className="p-3">
-            <ActivityJournal
-              events={nas.activity}
-              fileLogs={nas.fileLogs}
-              limit={6}
-            />
-          </div>
-        </Card>
-      ) : null}
     </>
   );
 }

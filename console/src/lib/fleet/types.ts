@@ -35,6 +35,9 @@ export interface Check {
   /** Faux quand on ne suit plus ce contrôle (suivi choisi, mémoire de la console) : sa lecture
    * reste, mais il ne colore plus rien. Absent : suivi. */
   followed?: boolean;
+  /** « Plus tard » (2026-12-21) : mis en pause jusqu'à `until`, avec une note ; alors aussi
+   * `followed: false`, pour ne plus rien colorer. Absent : pas de pause en cours. */
+  snoozed?: { until: string; note: string };
 }
 
 export interface AuditSummary {
@@ -195,6 +198,9 @@ export interface ActivityEvent {
 export type AgentLink =
   | { kind: "ok"; readAt: string }
   | { kind: "none" }
+  /** Relié à l'instant : le hub reçoit ses constantes, son premier relevé complet arrive
+   * (une minute environ). Pas hors ligne (vu le 2026-12-17). */
+  | { kind: "pending" }
   | { kind: "down" | "denied"; reason: string; lastReadAt: string | null };
 
 export type BackupOutcome = "success" | "failure" | "partial";

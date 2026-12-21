@@ -36,8 +36,8 @@ def _task(st, r: Reads) -> Verdict:
     return Verdict(
         "warning",
         r.say(
-            fr="La tâche fait tourner un autre programme que celui de cette version du moteur.",
-            en="The task runs another program than this engine version's.",
+            fr="Le texte de la tâche vient d'une version précédente de Fulmar.",
+            en="The task's text comes from an earlier version of Fulmar.",
         ),
     )
 
@@ -54,12 +54,14 @@ SPECS = (
             en="The NAS's “Fulmar” task runs this version's program.",
         ),
         Text(
-            fr="Dans la console, retirer ce NAS du parc puis l'ajouter de nouveau, et coller le "
-            "nouveau texte à la place de l'ancien dans la tâche « Fulmar » (Panneau de "
-            "configuration, Planificateur de tâches).",
-            en="In the console, remove this NAS from the fleet then add it again, and paste the "
-            "new text in place of the old one in the “Fulmar” task (Control Panel, Task "
-            "Scheduler).",
+            fr="Remplacer le texte de la tâche, une seule fois : dans les Réglages de ce NAS, "
+            "« Remplacer le texte… » ; puis dans DSM (Panneau de configuration, Planificateur de "
+            "tâches), le coller à la place de l'ancien dans la tâche « Fulmar », OK, et exécuter "
+            "la tâche. L'ancien texte vaut jusque-là ; le NAS reste dans le parc.",
+            en="Replace the task's text, once: in this NAS's Settings, “Replace the text…”; then "
+            "in DSM (Control Panel, Task Scheduler), paste it in place of the old one in the "
+            "“Fulmar” task, OK, and Run the task. The old text keeps working until then; the NAS "
+            "stays in the fleet.",
         ),
         _task,
     ),

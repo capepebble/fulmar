@@ -7,6 +7,7 @@ describe("la vue du parc", () => {
     expect(stateGroup("failed")).toBe("failed");
     expect(stateGroup("warning")).toBe("watch");
     expect(stateGroup("unknown")).toBe("watch");
+    expect(stateGroup("pending")).toBe("watch");
     expect(stateGroup("offline")).toBe("unreachable");
     expect(stateGroup("agent_down")).toBe("unreachable");
     expect(stateGroup("denied")).toBe("unreachable");

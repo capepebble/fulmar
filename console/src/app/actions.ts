@@ -40,13 +40,14 @@ import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
 import type { AssertionInput } from "@/lib/auth/webauthn";
 import { rawKey, writerKeys } from "@/lib/auth/writer-keys";
-import { listNasIds } from "@/lib/fleet";
+import { getFleet, listNasIds } from "@/lib/fleet";
 import {
   cleanFolderName,
   FOLDER_ID,
   FOLDER_KINDS,
   type FolderKind,
 } from "@/lib/fleet/folders";
+import { cleanNote, situationKey, untilFrom } from "@/lib/fleet/snooze";
 import { memory } from "@/lib/store/memory";
 
 // Toute action passe par le contrôle d'accès de src/proxy.ts, comme les pages, et vérifie en plus
@@ -120,6 +121,86 @@ export async function forgetPhone(
 
 /** Suivre ou ne plus suivre un contrôle, sur un NAS ou sur tout le parc (« * ») : une
  * préférence de la console, jamais une action sur le NAS. */
+/** « Plus tard » (2026-12-21) : met en pause un contrôle d'un NAS jusqu'à l'échéance choisie,
+ * pour la situation lue maintenant (relue ici, jamais prise du navigateur). Une préférence de la
+ * console, jamais une action sur le NAS. */
+export async function snoozeCheck(
+  nasId: string,
+  checkId: string,
+  choice: string,
+  note: string,
+  locale?: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  const invalid = {
+    ok: false,
+    reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
+  };
+  if (
+    typeof nasId !== "string" ||
+    typeof checkId !== "string" ||
+    typeof choice !== "string" ||
+    typeof note !== "string" ||
+    !/^[a-z_]+\.[a-z_]+$/.test(checkId) ||
+    !listNasIds().includes(nasId)
+  )
+    return invalid;
+  const until = untilFrom(choice, new Date());
+  if (!until)
+    return {
+      ok: false,
+      reason: tr(lang, {
+        en: "Choose a date after today, within a year.",
+        fr: "Choisissez une date après aujourd'hui, dans l'année.",
+      }),
+    };
+  if (!memory().persistent)
+    return {
+      ok: false,
+      reason: tr(lang, {
+        en: "The console has no memory (NAS_CONSOLE_MEMORY_FILE): the choice cannot be kept.",
+        fr: "La console n'a pas de mémoire (NAS_CONSOLE_MEMORY_FILE) : le choix ne peut pas être retenu.",
+      }),
+    };
+  const nas = (await getFleet(lang)).find((n) => n.id === nasId);
+  const check = nas?.checks.find((c) => c.id === checkId);
+  if (!check || (check.status !== "failed" && check.status !== "warning"))
+    return {
+      ok: false,
+      reason: tr(lang, {
+        en: "Nothing to postpone: this check is no longer failed or to watch.",
+        fr: "Rien à mettre en pause : ce contrôle n'est plus en échec ni à surveiller.",
+      }),
+    };
+  memory().setSnooze({
+    nasId,
+    checkId,
+    until,
+    note: cleanNote(note),
+    key: situationKey(check),
+  });
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/** Lève une pause : la ligne revient dans « À faire ». */
+export async function wakeCheck(
+  nasId: string,
+  checkId: string,
+): Promise<{ ok: boolean }> {
+  await requireSession();
+  if (
+    typeof nasId !== "string" ||
+    typeof checkId !== "string" ||
+    !/^[a-z_]+\.[a-z_]+$/.test(checkId)
+  )
+    return { ok: false };
+  memory().clearSnooze(nasId, checkId);
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
 export async function setFollow(
   scope: string,
   checkId: string,

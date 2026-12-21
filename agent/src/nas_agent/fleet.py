@@ -310,6 +310,8 @@ class Fleet:
             text=lambda: store.text_of(member_id),
             resting=lambda: store.rest_since(member_id),
             transient=store.transient,
+            refused=lambda: store.last_refusal(member_id),
+            known=lambda fp: fp in self.text_fingerprints(),
         )
 
     def history_for(self, member_id: str) -> HistoryStore | None:
@@ -543,6 +545,25 @@ class Fleet:
                 "The deposit address has no certificate yet: is the console running?",
             )
 
+    def ask_again(self, member_id: str, principal: Principal, ip: str) -> None:
+        """« Revérifier maintenant » (2026-12-21) : un relevé complet demandé à un NAS relié par
+        le releveur, joint à la réponse à ses prochaines constantes (30 secondes au plus). Une
+        lecture de plus, jamais une action sur le NAS ; une demande toutes les cinq minutes."""
+        member = self.members.get(member_id) if _ID.match(member_id) else None
+        if member is None or self.deposits is None:
+            raise OpError("not_found", 404, "This hub does not follow this NAS.")
+        wait = self.deposits.ask_again(member.id)
+        if wait:
+            raise OpError("too_soon", 429, f"A full reading was just asked; ask again in {wait} s.")
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.again",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id},
+        )
+
     async def replace_text(
         self, member_id: str, body: TextBody, principal: Principal, ip: str
     ) -> tuple[Member, str, datetime]:
@@ -619,12 +640,16 @@ class Fleet:
         if store is None:
             return None
         seen = store.seen(member.id)
+        survey = store.latest_survey(member.id)
         refused = store.last_refusal(member.id)
         text = store.text_of(member.id)
         rest = store.rest_since(member.id)
         pending = store.pending_since(member.id)
         return {
             "last_at": datetime.fromtimestamp(seen, UTC).isoformat() if seen else None,
+            # Le dernier relevé complet ; None avant le premier, qui suit de peu les premières
+            # constantes (vu le 2026-12-17).
+            "survey_at": datetime.fromtimestamp(survey[0], UTC).isoformat() if survey else None,
             "refused": {
                 "kind": refused[0],
                 "code": refused[1],
@@ -647,6 +672,10 @@ class Fleet:
             "allow": sorted(writer[0]) if (writer := store.writer(member.id)) else [],
             # Relié par le relais (conception 2026-12-13-depot-par-le-relais) : aucune adresse.
             "relay": store.box_of(member.id) is not None,
+            # « Revérifier maintenant » (2026-12-21) : une demande attend les prochaines
+            # constantes ; et la version du programme qui tourne (0.4.3 et plus le savent).
+            "again_pending": store.again_pending(member.id),
+            "program_n": (store.program_state(member.id)["running"] or {}).get("n"),
         }
 
     async def remove(self, member_id: str, principal: Principal, ip: str) -> None:
@@ -877,6 +906,12 @@ def add_fleet_routes(
             "characters": len(text),
             "expires_at": expires.isoformat(timespec="seconds"),
         }
+
+    @app.post("/v1/fleet/{member_id}/again", status_code=202, include_in_schema=False)
+    async def ask_again(request: Request, member_id: str) -> Response:
+        principal, ip = manager(request, "agent.fleet.again")
+        fleet.ask_again(member_id, principal, ip)
+        return Response(status_code=202)
 
     @app.delete("/v1/fleet/{member_id}", status_code=204, include_in_schema=False)
     async def remove(request: Request, member_id: str) -> Response:

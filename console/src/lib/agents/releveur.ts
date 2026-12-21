@@ -145,6 +145,9 @@ export function addedReleveur(
 export interface DepositState {
   /** Heure du dernier dépôt accepté ; `null` avant le premier. */
   lastAt: string | null;
+  /** Heure du dernier relevé complet ; `null` avant le premier, qui suit d'une minute environ les
+   * premières constantes (vu le 2026-12-17). */
+  surveyAt: string | null;
   /** Le dernier dépôt refusé pour sa forme ou sa taille, tant qu'aucun n'est passé depuis. */
   refused: { kind: string; code: number; at: string } | null;
   /** Le texte qui tourne sur le NAS est-il celui de la version de ce hub ? `null` : pas encore
@@ -160,6 +163,10 @@ export interface DepositState {
   /** Depuis quand un texte préparé attend que ce NAS se présente avec lui (collé mais tâche pas
    * exécutée, ou pas encore collé) ; `null` si rien n'attend. */
   textPendingSince: string | null;
+  /** « Revérifier maintenant » demandé, en attente des prochaines constantes (2026-12-21). */
+  againPending: boolean;
+  /** La version (entière) du programme qui tourne sur le NAS ; `null` : pas encore dite. */
+  programN: number | null;
 }
 
 /** Où en est un NAS relié par le releveur, lu dans `GET /v1/fleet`. */
@@ -181,8 +188,16 @@ export function depositState(
     typeof r.at === "string"
       ? { kind: r.kind, code: r.code, at: r.at }
       : null;
+  const lastAt = typeof d.last_at === "string" ? d.last_at : null;
   return {
-    lastAt: typeof d.last_at === "string" ? d.last_at : null,
+    lastAt,
+    // Un hub d'avant ne dit pas son dernier relevé complet : le dernier dépôt en tient lieu.
+    surveyAt:
+      typeof d.survey_at === "string"
+        ? d.survey_at
+        : "survey_at" in d
+          ? null
+          : lastAt,
     refused,
     textCurrent: typeof d.text_current === "boolean" ? d.text_current : null,
     relay: d.relay === true,
@@ -192,7 +207,34 @@ export function depositState(
       : [],
     textPendingSince:
       typeof d.text_pending_since === "string" ? d.text_pending_since : null,
+    againPending: d.again_pending === true,
+    programN: typeof d.program_n === "number" ? d.program_n : null,
   };
+}
+
+// Le NAS envoie son relevé complet toutes les dix minutes ; disques au repos, il attend leur
+// réveil, six heures au plus (conception du 2026-12-09).
+const SURVEY_EVERY_MS = 10 * 60_000;
+const REST_AT_MOST_MS = 6 * 3_600_000;
+/** Le premier programme qui sait relire sur demande du hub (« Revérifier maintenant »). */
+const RECHECK_FROM = 4003;
+
+/** Quand arrive le prochain relevé complet : à l'heure (« due »), ou au réveil des disques au plus
+ * tard (« rest ») ; `null` avant le premier. */
+export function nextReading(
+  state: DepositState | null,
+  _now: Date,
+): { kind: "due" | "rest"; at: string } | null {
+  if (!state?.surveyAt) return null;
+  const last = Date.parse(state.surveyAt);
+  return state.restSince
+    ? { kind: "rest", at: new Date(last + REST_AT_MOST_MS).toISOString() }
+    : { kind: "due", at: new Date(last + SURVEY_EVERY_MS).toISOString() };
+}
+
+/** « Revérifier maintenant » : seulement sur un NAS dont le programme sait le faire. */
+export function canRecheck(state: DepositState | null): boolean {
+  return (state?.programN ?? 0) >= RECHECK_FROM;
 }
 
 // L'ancien programme voit sa tâche changer et s'arrête en trois minutes au plus ; il dépose ses

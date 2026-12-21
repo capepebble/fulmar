@@ -1,10 +1,15 @@
 import { Check } from "lucide-react";
 import Link from "next/link";
 import { PlanStep } from "@/components/auth/actions-licence";
+import { RightsChip } from "@/components/rights/rights-chip";
 import { nasSettingsHref, settingsHref } from "@/components/shell/nav";
 import { ToneBadge } from "@/components/ui/badge";
 import { type Locale, tr } from "@/i18n";
-import type { ActionsReadiness, ActionsStep } from "@/lib/agents/actions-ready";
+import {
+  type ActionsReadiness,
+  type ActionsStep,
+  nasRights,
+} from "@/lib/agents/actions-ready";
 import type { LicenceState } from "@/lib/agents/licence";
 import { WRITE_ACT_ORDER, WRITE_ACT_SHORT } from "@/lib/agents/releveur";
 
@@ -173,23 +178,18 @@ export function ActionsSteps({
                 <span className="min-w-[120px] flex-1 truncate font-medium text-[14px]">
                   {nas.name}
                 </span>
-                <span className="flex flex-wrap items-center gap-1.5">
-                  {nas.state === "read-only" ? (
-                    <span className="b b-off">
-                      {t("Read only", "Lecture seule")}
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <RightsChip
+                    mode={nasRights(ready, nas.id).mode}
+                    lang={lang}
+                  />
+                  {nas.allow.length ? (
+                    <span className="srow-d">
+                      {WRITE_ACT_ORDER.filter((a) => nas.allow.includes(a))
+                        .map((a) => WRITE_ACT_SHORT[a][lang])
+                        .join(" · ")}
                     </span>
-                  ) : (
-                    WRITE_ACT_ORDER.filter((a) => nas.allow.includes(a)).map(
-                      (a) => (
-                        <span
-                          key={a}
-                          className={`b ${nas.state === "ready" ? "b-ok" : "b-warn"}`}
-                        >
-                          {WRITE_ACT_SHORT[a][lang]}
-                        </span>
-                      ),
-                    )
-                  )}
+                  ) : null}
                   {nas.state === "waiting" ? (
                     <span className="srow-d">
                       {t("waits for a place", "attend une place")}

@@ -186,7 +186,7 @@ def test_text_carries_the_hub_key_and_the_release_keys():
     assert text_values(t)["M"] == HUB_KEY
     for key in signing.RELEASE_KEYS.values():
         assert key in t
-    assert "signée par Cape Pebble" in t.splitlines()[1]
+    assert "signed by Cape Pebble" in t.splitlines()[1]
 
 
 def test_program_carries_the_read_list_and_stays_python_38():
@@ -199,6 +199,27 @@ def test_program_carries_the_read_list_and_stays_python_38():
     assert len(listed) == 1
     assert ast.literal_eval(listed[0]) == encode(read_list(build_catalog()))
     assert program().decode().startswith("# Fulmar")
+
+
+# Ce qui trahirait un commentaire en français dans le texte (retour d'essai du 2026-12-21 : le
+# texte se colle dans DSM et se relit sur la page de vérification ; il est en anglais, comme le
+# code, la ligne de commande et les journaux de l'agent).
+FRENCH = re.compile(
+    r"\b(le|la|les|du|des|une|ce|cette|et|ou|sur|par|avec|au|aux|est|dans|qui|que|plus)\b", re.I
+)
+
+
+def test_the_text_is_ascii_and_its_comments_are_english():
+    t = text()
+    assert t.isascii()
+    comments = [
+        line.strip()
+        for line in t.splitlines()
+        if line.lstrip().startswith("#") and not line.startswith("#!")
+    ]
+    assert len(comments) >= 6
+    assert [line for line in comments if FRENCH.search(line)] == []
+    assert "https://fulmar.watch/en/verify" in t
 
 
 def test_loader_is_python_38_syntax_and_standard_library():

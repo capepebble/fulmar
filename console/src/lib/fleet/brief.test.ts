@@ -56,6 +56,17 @@ describe("verdict d'un NAS", () => {
     expect(nasVerdict(one, NOW, TZ, "fr").title).toBe("1 point à surveiller");
   });
 
+  it("dit qu'un NAS qu'on vient de relier attend son premier relevé, sans alarme", () => {
+    const first: Nas = {
+      ...nas("entrepot", "fr"),
+      agent: { kind: "pending" },
+    };
+    const v = nasVerdict(first, NOW, TZ, "fr");
+    expect(v).toMatchObject({ tone: "off", ring: false, state: "pending" });
+    expect(v.title).toBe("Premier relevé en cours");
+    expect(v.sub).toMatch(/une minute/);
+  });
+
   it("dit d'abord qu'un NAS ne répond plus, sans anneau", () => {
     const v = nasVerdict(nas("entrepot"), NOW, TZ, "en");
     expect(v).toMatchObject({ tone: "crit", ring: false, state: "offline" });

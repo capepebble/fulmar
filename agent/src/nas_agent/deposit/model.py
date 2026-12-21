@@ -172,6 +172,17 @@ def _epoch(raw: dict) -> int | None:
     return e
 
 
+# Ce que les programmes des actions 0.4.0 à 0.4.2 envoient à la place de leur empreinte : leur
+# table des actions, qui portait le même nom (`RUN`) et l'écrasait (retour d'essai du
+# 2026-12-21). Cette valeur exacte se lit comme un programme inconnu, pour que ces NAS déposent
+# encore et puissent recevoir le programme corrigé ; toute autre reste refusée.
+_FIRST_ACTIONS_TABLE = {
+    "access.close": "run_close",
+    "packages.update": "run_packages",
+    "dsm.update": "run_dsm",
+}
+
+
 def _program(raw: dict) -> tuple[int, str] | None:
     """`p` : la version (entière) et l'empreinte du programme en marche ; vide avant la 0.4.0."""
     if "p" not in raw:
@@ -180,6 +191,8 @@ def _program(raw: dict) -> tuple[int, str] | None:
     _require(isinstance(p, list) and len(p) == 2, "program")
     number, sha = p
     _require(type(number) is int and 0 <= number < 2**31, "program version")
+    if sha == _FIRST_ACTIONS_TABLE:
+        return None
     _require(isinstance(sha, str) and (sha == "" or bool(_HEX64.match(sha))), "program fingerprint")
     return (number, sha) if sha else None
 

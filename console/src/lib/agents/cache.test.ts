@@ -22,6 +22,20 @@ describe("ReadCache", () => {
     expect(cache.get("recent", 10_002)).toBeDefined();
   });
 
+  it("ne garde que peu de temps une lecture qui va vite changer (premier relevé en route)", () => {
+    const cache = new ReadCache<string>({ ttlMs: 30_000, minForgetMs: 5_000 });
+    const value = Promise.resolve("en route");
+    cache.set("essai", value, 0);
+    cache.expireIn("essai", value, 3_000, 1_000);
+    expect(cache.get("essai", 3_999)).toBeDefined();
+    expect(cache.get("essai", 4_000)).toBeUndefined();
+    // Une lecture plus récente sous la même clé n'est pas touchée.
+    const newer = Promise.resolve("lu");
+    cache.set("essai", newer, 5_000);
+    cache.expireIn("essai", value, 0, 5_000);
+    expect(cache.get("essai", 6_000)).toBe(newer);
+  });
+
   it("oublie une lecture ratée", async () => {
     const cache = new ReadCache<string>({ ttlMs: 30_000, minForgetMs: 5_000 });
     const failing = Promise.reject(new Error("panne"));

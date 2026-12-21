@@ -157,6 +157,29 @@ export async function revokeKey(raw: string): Promise<boolean> {
   return !("failure" in reply) && reply.status === 204;
 }
 
+/** « Revérifier maintenant » (2026-12-21) : le hub demande au NAS un relevé complet, joint à la
+ * réponse à ses prochaines constantes ; une demande toutes les cinq minutes. */
+export async function askAgain(
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: Texts }> {
+  const reply = await call(
+    `/fleet/${encodeURIComponent(id)}/again`,
+    {},
+    10_000,
+  );
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status === 202) return { ok: true };
+  if (reply.status === 429)
+    return {
+      ok: false,
+      error: {
+        en: "Asked a moment ago: you can ask again in a few minutes.",
+        fr: "Demandé il y a un instant : vous pourrez redemander dans quelques minutes.",
+      },
+    };
+  return { ok: false, error: refusal(reply) };
+}
+
 export async function releveurState(id: string): Promise<DepositState | null> {
   const reply = await call("/fleet");
   if ("failure" in reply || reply.status !== 200) return null;

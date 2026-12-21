@@ -177,6 +177,57 @@ def test_a_deposit_feeds_its_nas(hub):
         assert listed["deposit"]["refused"] is None
 
 
+def test_a_nas_on_its_first_reading_says_so_until_its_survey_comes(hub):
+    """Vu le 2026-12-17 : entre les premières constantes et le premier relevé complet, le NAS
+    n'est pas hors ligne. Ses lectures le disent (« first_reading »), et le parc dit si un
+    relevé complet est arrivé."""
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["survey_at"] is None
+        vitals = {"v": 1, "k": "vitals", "b": "5d0c3e0a-0000", "n": 1, "h": "ab" * 32, "s": []}
+        assert deposit(runtime, "vitals", vitals, token=token).status_code == 204
+        h = member_headers(project, member_id)
+        r = c.get(f"/nas/{member_id}/v1/system/info", headers=h)
+        assert (r.status_code, r.json()["code"]) == (503, "first_reading")
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["last_at"] is not None
+        assert listed["deposit"]["survey_at"] is None
+        assert deposit(runtime, "survey", survey_body()).status_code == 204
+        assert c.get(f"/nas/{member_id}/v1/system/info", headers=h).status_code == 200
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["survey_at"] is not None
+
+
+def test_the_console_asks_a_nas_to_recheck_now(hub):
+    """« Revérifier maintenant » (2026-12-21) : la console le demande au hub, qui le joint à la
+    réponse aux prochaines constantes du NAS ; une demande toutes les cinq minutes ; le parc dit
+    qu'une demande attend et quel programme tourne sur le NAS."""
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        member_id = got["nas"]["id"]
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        url = f"/v1/fleet/{member_id}/again"
+        assert c.post(url, headers=headers(project)).status_code == 202
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["again_pending"] is True
+        assert "program_n" in listed["deposit"]
+        r = c.post(url, headers=headers(project))
+        assert (r.status_code, r.json()["code"]) == (429, "too_soon")
+        assert c.post("/v1/fleet/ffff0000/again", headers=headers(project)).status_code == 404
+        vitals = {"v": 1, "k": "vitals", "b": "5d0c3e0a-0000", "n": 1, "h": "ab" * 32, "s": []}
+        answer = deposit(runtime, "vitals", vitals, token=token)
+        assert (answer.status_code, answer.json().get("s")) == (200, 1)
+        listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]
+        assert listed["deposit"]["again_pending"] is False
+
+
 def test_a_releveur_nas_gives_the_phones_its_state(hub):
     """Un téléphone s'appaire à un NAS du parc (sa boîte au relais) : l'état qu'il reçoit vient
     des relevés de la tâche, avec ses contrôles et « NAS joignable » au vert (vérifié le
@@ -476,7 +527,7 @@ def test_a_task_running_this_version_is_ok(hub):
 def test_a_task_running_another_program_is_to_watch(hub):
     check = _releveur_check(hub, "ab" * 32)
     assert check["status"] == "warning"
-    assert "autre" in check["observed"] or "another" in check["observed"]
+    assert "précédente" in check["observed"] or "earlier" in check["observed"]
     assert "Fulmar" in check["advice"]
 
 
@@ -691,6 +742,13 @@ def test_a_text_that_pins_a_program_the_hub_still_serves_needs_no_new_paste(hub)
             )
             state = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]["deposit"]
             assert state["text_current"] is True, sha
+            # Le contrôle « Tâche Fulmar » du NAS dit la même chose que le parc (vu le
+            # 2026-12-21 : un texte à actions y était toujours « un autre programme »).
+            member_id = got["nas"]["id"]
+            r = c.get(
+                f"/nas/{member_id}/v1/agent/releveur", headers=member_headers(project, member_id)
+            )
+            assert r.json()["data"]["current"] is True, sha
 
 
 def test_replace_text_route_needs_fleet_manage(hub):

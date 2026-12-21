@@ -77,6 +77,8 @@ log = logging.getLogger("nas_agent.deposit")
 # Un jeton d'ajout vaut un jour : le texte se colle dans la foulée. Un jeton qui traîne (texte
 # affiché et jamais collé, copie restée dans un courriel) ne permet pas, des semaines plus tard,
 # de prendre la place d'un NAS (relecture de sécurité du 2026-12-07).
+# « Revérifier maintenant » : une demande par NAS toutes les cinq minutes au plus.
+AGAIN_EVERY_S = 300
 TOKEN_TTL_S = 24 * 3600
 
 # Plus fréquent que cela, un dépôt est refusé (429) : le releveur envoie toutes les 30 secondes
@@ -144,6 +146,10 @@ class DepositStore:
         path.chmod(0o600)
         self._lock = threading.Lock()
         self._clock = clock
+        # « Revérifier maintenant » (2026-12-21) : en mémoire seulement, la demande ne vit que le
+        # temps d'un envoi de constantes (30 secondes) ; un redémarrage du hub la perd.
+        self._again: dict[str, float] = {}
+        self._again_asked: dict[str, float] = {}
         self._cache: dict[str, tuple[float, Survey]] = {}
 
     @property
@@ -536,6 +542,26 @@ class DepositStore:
                 "UPDATE member SET upd = ?, upd_refused = NULL, upd_at = ? WHERE id = ?",
                 (json.dumps(offer, separators=(",", ":")), self._clock(), member_id),
             )
+
+    def ask_again(self, member_id: str) -> int:
+        """Demande un relevé complet à ce NAS, joint à la réponse à ses prochaines constantes.
+        0 : demandé ; sinon les secondes à attendre (une demande toutes les cinq minutes)."""
+        now = self._clock()
+        wait = AGAIN_EVERY_S - (now - self._again_asked.get(member_id, -AGAIN_EVERY_S))
+        if wait > 0:
+            return int(wait + 0.999)
+        with self._lock:
+            self._again_asked[member_id] = now
+            self._again[member_id] = now
+        return 0
+
+    def again_pending(self, member_id: str) -> bool:
+        return member_id in self._again
+
+    def take_again(self, member_id: str) -> bool:
+        """La demande en attente, retirée : vrai s'il y en avait une."""
+        with self._lock:
+            return self._again.pop(member_id, None) is not None
 
     def update_for(self, member_id: str) -> dict | None:
         """L'offre à joindre à la réponse d'un dépôt : tant que le NAS ne tourne pas ce programme

@@ -36,6 +36,8 @@ export function LinkGroup({
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const silence = depositSilence(state, now);
   const linked = state?.lastAt != null && silence === null;
+  // Relié à l'instant : les constantes arrivent, le premier relevé complet suit.
+  const first = linked && state?.surveyAt === null;
   return (
     <Group
       id="liaison"
@@ -64,7 +66,6 @@ export function LinkGroup({
     >
       <Row
         icon={Cable}
-        tone={linked ? "green" : "gray"}
         title={
           linked
             ? t("Linked", "Relié")
@@ -76,15 +77,22 @@ export function LinkGroup({
               : t("Silent", "Muet")
         }
         detail={
-          state?.lastAt
+          first
             ? t(
-                `Last reading ${formatDateTime(state.lastAt, now, tz, lang)}`,
-                `Dernier relevé ${formatDateTime(state.lastAt, now, tz, lang)}`,
+                "Its first full reading is on its way: about a minute",
+                "Son premier relevé complet arrive : une minute environ",
               )
-            : t("No reading yet", "Aucun relevé encore")
+            : state?.lastAt
+              ? t(
+                  `Last reading ${formatDateTime(state.lastAt, now, tz, lang)}`,
+                  `Dernier relevé ${formatDateTime(state.lastAt, now, tz, lang)}`,
+                )
+              : t("No reading yet", "Aucun relevé encore")
         }
         value={
-          linked ? (
+          first ? (
+            <span className="b b-off">{t("on its way", "en route")}</span>
+          ) : linked ? (
             <span className="b b-ok">
               <span className="b-dot" />
               {t("OK", "OK")}
@@ -100,7 +108,6 @@ export function LinkGroup({
       />
       <Row
         icon={Cpu}
-        tone="blue"
         title={t(
           "Fulmar's program on the NAS",
           "Programme de Fulmar sur le NAS",
@@ -128,7 +135,6 @@ export function LinkGroup({
       />
       <Row
         icon={Route}
-        tone="teal"
         title={t("Path to the hub", "Chemin vers le hub")}
         detail={
           state?.relay
@@ -145,7 +151,6 @@ export function LinkGroup({
       {state?.restSince ? (
         <Row
           icon={Moon}
-          tone="indigo"
           title={t("Disks at rest", "Disques au repos")}
           detail={t(
             `Since ${formatDateTime(state.restSince, now, tz, lang)}: the full reading waits for the disks to wake up, every six hours at most, so as not to wake them. The vitals keep coming.`,
@@ -156,7 +161,6 @@ export function LinkGroup({
       {state?.refused ? (
         <Row
           icon={TriangleAlert}
-          tone="red"
           title={t("Refused reading", "Relevé refusé")}
           detail={t(
             `${formatDateTime(state.refused.at, now, tz, lang)}: the hub refused a ${state.refused.kind} (code ${state.refused.code}), too large or malformed. The NAS stays shown as unreachable until a reading is accepted.`,
@@ -189,7 +193,6 @@ export function TransparencyGroup({
     >
       <Row
         icon={Eye}
-        tone="indigo"
         title={t(
           "What Fulmar reads, and who reaches this NAS",
           "Ce que Fulmar lit, et qui accède à ce NAS",
@@ -202,7 +205,6 @@ export function TransparencyGroup({
       />
       <Row
         icon={Sparkles}
-        tone="purple"
         title={t("Your AI and your tools", "Votre IA et vos outils")}
         detail={t(
           "This NAS's MCP and API, read only, with a token",
@@ -245,7 +247,7 @@ export function StopGroup({
   return (
     <Group id="arreter" label={t("Pause or remove", "Suspendre ou retirer")}>
       <div className="srow items-start">
-        <Glyph icon={PauseCircle} tone="gray" />
+        <Glyph icon={PauseCircle} />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="srow-t">
             {t(

@@ -620,6 +620,40 @@ describe("mapNas et l'historique de l'agent", () => {
   });
 });
 
+describe("premier relevé en route", () => {
+  const failing = (code: string, status = 503) =>
+    Object.fromEntries(
+      (Object.keys(READ_PATHS) as ReadKey[]).map((k) => [
+        k,
+        { ok: false, status, code, reason: { en: code, fr: code } },
+      ]),
+    ) as AgentReads;
+
+  it("un NAS qu'on vient de relier n'est pas hors ligne : son premier relevé arrive", () => {
+    const nas = mapNas(
+      AGENT,
+      failing("first_reading"),
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(nas.agent).toEqual({ kind: "pending" });
+    expect(nas.reachable).toBe(false);
+    expect(nas.checks.every((c) => c.status === "unknown")).toBe(true);
+  });
+
+  it("un NAS qui ne répond pas reste hors ligne", () => {
+    const nas = mapNas(
+      AGENT,
+      failing("dsm_unreachable"),
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(nas.agent.kind).toBe("down");
+  });
+});
+
 describe("offlineNas", () => {
   it("rend un NAS injoignable sans valeur inventée", () => {
     const nas = offlineNas(AGENT, "délai dépassé", "down", "fr");

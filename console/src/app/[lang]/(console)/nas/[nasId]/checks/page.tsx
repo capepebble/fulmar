@@ -1,16 +1,18 @@
 import type { ReactNode } from "react";
 import { CheckList } from "@/components/nas/check-list";
 import { OrderButton } from "@/components/nas/order-button";
-import { OrderOutcomes } from "@/components/nas/order-outcomes";
 import { NoAgent, WithNas } from "@/components/with-nas";
 import type { Locale } from "@/i18n";
 import { loadAgents } from "@/lib/agents/config";
-import { ordersOf, releveurState } from "@/lib/agents/setup";
+import { releveurState } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { tabMetadata } from "@/lib/fleet/page";
 import type { Nas } from "@/lib/fleet/types";
 
-export const generateMetadata = tabMetadata({ en: "Checks", fr: "Points" });
+export const generateMetadata = tabMetadata({
+  en: "All checks",
+  fr: "Tous les contrôles",
+});
 
 /** Les gestes des points qu'un ordre signé peut régler, pour un NAS relié à ce hub. */
 async function Checks({ nas, lang }: { nas: Nas; lang: Locale }) {
@@ -18,10 +20,8 @@ async function Checks({ nas, lang }: { nas: Nas; lang: Locale }) {
   const agent = loadAgents().find((a) => a.id === nas.id);
   if (!nas.live || !agent?.member || !agent.releveur)
     return <CheckList nas={nas} now={new Date()} tz={tz} lang={lang} />;
-  const [state, rows] = await Promise.all([
-    releveurState(nas.id),
-    ordersOf(nas.id),
-  ]);
+  // Les résultats des ordres envoyés vivent dans l'onglet « À faire » (2026-12-21).
+  const state = await releveurState(nas.id);
   const allow = state?.allow ?? [];
   const actions: Record<string, ReactNode> = {
     "updates.dsm": (
@@ -60,16 +60,13 @@ async function Checks({ nas, lang }: { nas: Nas; lang: Locale }) {
     ),
   };
   return (
-    <>
-      <OrderOutcomes nas={nas.id} rows={rows} lang={lang} tz={tz} />
-      <CheckList
-        nas={nas}
-        now={new Date()}
-        tz={tz}
-        lang={lang}
-        actions={actions}
-      />
-    </>
+    <CheckList
+      nas={nas}
+      now={new Date()}
+      tz={tz}
+      lang={lang}
+      actions={actions}
+    />
   );
 }
 

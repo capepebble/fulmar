@@ -8,11 +8,9 @@ import {
 import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
-import { actionsReadiness } from "@/lib/agents/actions-ready";
-import { fleetMembers, isHub } from "@/lib/agents/config";
+import { isHub } from "@/lib/agents/config";
+import { hubReadiness } from "@/lib/agents/rights";
 import { fleetAllow, licenceStatus, programUpdates } from "@/lib/agents/setup";
-import { authStore, passwordMode } from "@/lib/auth";
-import { writerKeys } from "@/lib/auth/writer-keys";
 import { getFleet } from "@/lib/fleet";
 
 export async function generateMetadata({
@@ -156,18 +154,7 @@ async function Updates({ lang }: { lang: Locale }) {
         fleet={updatable}
         unread={unread.map((n) => ({ id: n.id, name: n.name }))}
         allow={allow}
-        actionsLeft={
-          isHub()
-            ? actionsReadiness({
-                licence,
-                writers: passwordMode()
-                  ? writerKeys(authStore().passkeys()).length
-                  : 0,
-                nas: fleetMembers().map((m) => ({ id: m.id, name: m.name })),
-                allow,
-              }).left
-            : null
-        }
+        ready={await hubReadiness()}
       />
       {program ? (
         <ProgramCard

@@ -201,7 +201,7 @@ export function TimeChart({
                 aria-hidden="true"
               />
               <div
-                className="pointer-events-none absolute top-1 z-10 rounded-[8px] border border-border bg-surface px-2.5 py-1.5 text-[12.5px] shadow-pop"
+                className="pointer-events-none absolute top-1 z-10 rounded-[10px] border-[0.5px] border-[var(--glass-edge)] bg-[var(--glass-strong)] px-2.5 py-1.5 text-[12.5px] shadow-pop backdrop-blur-xl backdrop-saturate-150"
                 style={
                   x > 60
                     ? { right: `${100 - x}%`, marginRight: 8 }

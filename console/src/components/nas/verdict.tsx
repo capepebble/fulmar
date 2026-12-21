@@ -1,5 +1,6 @@
 import {
   CircleHelp,
+  Hourglass,
   Lock,
   type LucideIcon,
   Unplug,
@@ -32,6 +33,7 @@ export const TONE_DISC: Record<BriefTone | "neutral", string> = {
 
 const STATE_ICON: Partial<Record<NasState, LucideIcon>> = {
   offline: WifiOff,
+  pending: Hourglass,
   denied: Lock,
   agent_down: Unplug,
 };

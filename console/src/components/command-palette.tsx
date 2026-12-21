@@ -4,12 +4,10 @@ import { Command } from "cmdk";
 import {
   ArrowRight,
   CircleAlert,
-  DatabaseBackup,
   FileText,
   LayoutGrid,
   Monitor,
   Moon,
-  PackageCheck,
   Plus,
   RefreshCw,
   Settings,
@@ -21,6 +19,7 @@ import type { ReactNode } from "react";
 import { tr } from "@/i18n";
 import { useLocale, usePathname } from "@/i18n/client";
 import { issueLevelLabel } from "@/lib/fleet/present";
+import { sectionHref } from "@/lib/fleet/sections";
 import { NAS_STATE_LABEL } from "@/lib/fleet/state";
 import { cn } from "@/lib/format";
 import { useConsole, useFleet, useIssues } from "./console-provider";
@@ -80,7 +79,7 @@ export function CommandPalette() {
         "Aller à un NAS, une page ou un point",
       )}
       overlayClassName="fixed inset-0 z-50 bg-black/25 dark:bg-black/55"
-      contentClassName="fixed inset-x-3 top-[12vh] z-50 mx-auto max-w-[620px] overflow-hidden rounded-[12px] border border-border-2 bg-surface shadow-pop"
+      contentClassName="fixed inset-x-3 top-[12vh] z-50 mx-auto max-w-[620px] overflow-hidden rounded-[18px] border-[0.5px] border-[var(--glass-edge)] bg-[var(--glass-strong)] shadow-pop backdrop-blur-2xl backdrop-saturate-150"
     >
       <div className="flex items-center gap-2 border-border border-b px-4">
         <Command.Input
@@ -106,31 +105,19 @@ export function CommandPalette() {
             hint="0"
             onSelect={() => go("/")}
           >
-            {t("Overview", "Vue d'ensemble")}
+            {t("Fleet", "Parc")}
           </Item>
           <Item
             icon={<CircleAlert className="icon text-fg-3" />}
             onSelect={() => go("/issues")}
           >
-            {t("To handle", "À traiter")}
-          </Item>
-          <Item
-            icon={<DatabaseBackup className="icon text-fg-3" />}
-            onSelect={() => go("/backups")}
-          >
-            {t("Backups", "Sauvegardes")}
-          </Item>
-          <Item
-            icon={<PackageCheck className="icon text-fg-3" />}
-            onSelect={() => go("/updates")}
-          >
-            {t("Updates", "Mises à jour")}
+            {t("To do", "À faire")}
           </Item>
           <Item
             icon={<FileText className="icon text-fg-3" />}
             onSelect={() => go("/reports")}
           >
-            {t("Reports", "Bilans")}
+            {t("Monthly report", "Bilan du mois")}
           </Item>
           <Item
             icon={<Plus className="icon text-fg-3" />}
@@ -181,7 +168,7 @@ export function CommandPalette() {
               <Command.Item
                 key={s.slug}
                 value={`${current.name} ${s.label[lang]}`}
-                onSelect={() => go(nasHref(current.id, s.slug))}
+                onSelect={() => go(sectionHref(current.id, s.slug))}
                 className={ITEM}
               >
                 <span className="flex-1">{s.label[lang]}</span>
@@ -203,10 +190,7 @@ export function CommandPalette() {
         ) : null}
 
         {issues.length ? (
-          <Command.Group
-            heading={t("To handle", "À traiter")}
-            className={GROUP}
-          >
+          <Command.Group heading={t("To do", "À faire")} className={GROUP}>
             {issues.map((issue) => (
               <Command.Item
                 key={`${issue.nasId}-${issue.checkId ?? issue.level}`}

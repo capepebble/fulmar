@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { TextWatch } from "@/components/nas/text-watch";
+import { RightsChip } from "@/components/rights/rights-chip";
 import {
   NAS_SECTIONS,
-  nasHref,
   nasSettingsHref,
   SETTINGS_LABEL,
 } from "@/components/shell/nav";
@@ -13,11 +13,13 @@ import { StateBadge, ToneBadge } from "@/components/ui/badge";
 import { type TabItem, Tabs } from "@/components/ui/tabs";
 import { type Locale, tr } from "@/i18n";
 import { INTL_TAG, pageLocale } from "@/i18n/locales";
+import { nasRights } from "@/lib/agents/actions-ready";
 import { textWaiting } from "@/lib/agents/releveur";
+import { hubReadiness } from "@/lib/agents/rights";
 import { releveurState } from "@/lib/agents/setup";
 import { listNasIds, nasName } from "@/lib/fleet";
-import { hasHyperBackup } from "@/lib/fleet/applies";
 import { nasFromParams } from "@/lib/fleet/page";
+import { nasSections, sectionHref } from "@/lib/fleet/sections";
 import { checkCounts, nasState } from "@/lib/fleet/state";
 import type { Nas } from "@/lib/fleet/types";
 
@@ -49,31 +51,27 @@ export default function NasLayout({
   );
 }
 
+/** Les onglets du NAS (2026-12-21) : les constantes d'abord, puis ce qu'il y a à faire, avec ce
+ * qui attend en pastille ; ses réglages à part, à droite. */
 function tabsFor(nas: Nas, lang: Locale): TabItem[] {
   const { failed, warning } = checkCounts(nas);
   const failedTasks = nas.tasks.filter(
     (t) => t.result.status === "failed",
   ).length;
-  const sections = (
-    nas.agent.kind === "none"
-      ? NAS_SECTIONS.filter((s) => ["", "storage", "system"].includes(s.slug))
-      : NAS_SECTIONS
-  ).filter((s) => s.slug !== "backups" || hasHyperBackup(nas));
-  const read: TabItem[] = sections.map((s) => ({
-    href: nasHref(nas.id, s.slug),
-    label: s.label[lang],
-    exact: s.slug === "",
-    ...(s.slug === "checks" && failed + warning
+  const read: TabItem[] = nasSections(nas).map((section) => ({
+    href: sectionHref(nas.id, section),
+    label: NAS_SECTIONS.find((s) => s.slug === section)?.label[lang] ?? section,
+    exact: section === "vitals",
+    ...(section === "todo" && failed + warning
       ? {
           count: failed + warning,
           tone: failed ? ("crit" as const) : ("warn" as const),
         }
       : {}),
-    ...(s.slug === "backups" && failedTasks
+    ...(section === "backups" && failedTasks
       ? { count: failedTasks, tone: "crit" as const }
       : {}),
   }));
-  // Ce qui règle le NAS (liaison, actions, téléphones, retrait) : un seul onglet, à part.
   return nas.agent.kind === "none"
     ? read
     : [
@@ -93,16 +91,48 @@ async function TaskNotice({
   nasId,
   name,
   lang,
+  pending,
 }: {
   nasId: string;
   name: string;
   lang: Locale;
+  /** Relié à l'instant : le premier relevé complet arrive. */
+  pending: boolean;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const state = await releveurState(nasId);
   if (!state) return null;
   const now = new Date();
   const waiting = textWaiting(state, now);
+  // Relié à l'instant : rien à faire, sinon patienter. Un encart calme, qui s'en va de lui-même
+  // (vu le 2026-12-17 : « Hors ligne » pendant une minute faisait croire à une panne).
+  if (!waiting && (pending || (state.lastAt && !state.surveyAt)))
+    return (
+      <div
+        role="status"
+        className="flex items-center gap-3 rounded-[12px] border border-border bg-surface-2 px-4 py-3"
+      >
+        <TextWatch nasId={nasId} />
+        <span
+          aria-hidden="true"
+          className="size-2.5 flex-none animate-pulse rounded-full bg-ok motion-reduce:animate-none"
+        />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <p className="m-0 font-semibold text-[14px]">
+            {t(
+              `${name} answers: its first full reading is on its way`,
+              `${name} répond : son premier relevé complet arrive`,
+            )}
+          </p>
+          <p className="m-0 text-[13.5px] text-fg-2">
+            {t(
+              "About a minute. Nothing to do: this page fills in by itself.",
+              "Une minute environ. Rien à faire : cette page se remplit d'elle-même.",
+            )}
+          </p>
+        </div>
+      </div>
+    );
   const silent = state.lastAt === null && state.refused === null;
   const older = state.textCurrent === false;
   if (!waiting && !silent && !older) return null;
@@ -201,6 +231,9 @@ async function NasHeader({ params }: { params: NasParams }) {
     .filter((x) => x && x !== "–")
     .join(" · ");
   const readAt = nas.agent.kind === "ok" ? nas.agent.readAt : null;
+  // Ce que Fulmar peut sur ce NAS, en vue sur chaque onglet (2026-12-17).
+  const ready = nas.live ? await hubReadiness() : null;
+  const rights = ready ? nasRights(ready, nas.id) : null;
   return (
     <div className="flex flex-col gap-3.5">
       <nav
@@ -237,6 +270,13 @@ async function NasHeader({ params }: { params: NasParams }) {
             ) : (
               <StateBadge state={state} />
             )}
+            {rights ? (
+              <RightsChip
+                mode={rights.mode}
+                lang={lang}
+                href={`${nasSettingsHref(nas.id)}#droits`}
+              />
+            ) : null}
           </>
         }
         readAt={readAt}
@@ -260,7 +300,12 @@ async function NasHeader({ params }: { params: NasParams }) {
         ) : null}
       </PageHeader>
       {nas.live ? (
-        <TaskNotice nasId={nas.id} name={nas.name} lang={lang} />
+        <TaskNotice
+          nasId={nas.id}
+          name={nas.name}
+          lang={lang}
+          pending={nas.agent.kind === "pending"}
+        />
       ) : null}
       <Tabs
         items={tabsFor(nas, lang)}

@@ -32,6 +32,10 @@ PUB=globals().get("PUB",{})
 EPOCH=0
 # Le corps d'une réponse du hub, lu jusqu'à 64 Ko.
 MAX_ANSWER=65536
+# Un relevé complet demandé tout de suite : par le hub (« Revérifier maintenant », « s » dans sa
+# réponse à un dépôt), ou après un ordre exécuté (programme des actions). Il part au tour suivant,
+# au plus un toutes les deux minutes (2026-12-21).
+AGAIN=[0]
 def load(x):
     # Les valeurs de tête du texte collé (texte 0.4.0 : H, P, T, I, A, K, M, B, R), et son
     # empreinte sans les huit valeurs propres au NAS ou au hub : la même sur tous les NAS d'une
@@ -662,6 +666,27 @@ def settled(told):
     pass
 
 
+def asked(data):
+    # La réponse du hub demande-t-elle un relevé complet tout de suite ? Seulement « "s": 1 ».
+    try:
+        d=json.loads(data)
+        return isinstance(d,dict) and type(d.get("s")) is int and d["s"]==1
+    except Exception:
+        return False
+
+
+def force(st,now):
+    # Un relevé complet demandé part au tour suivant, au plus un toutes les deux minutes, même si
+    # un hub le redemande sans cesse ; jamais pendant un relevé en cours.
+    if AGAIN[0] and not st["run"] and now-st["forced"]>=120:
+        AGAIN[0]=0
+        st["forced"]=now
+        st["last"]=-1e9
+        st["ext"]=1
+        return True
+    return False
+
+
 #@actions
 
 
@@ -674,7 +699,7 @@ def main():
     sec=secret()
     EPOCH=epoch()
     on_start()
-    st={"e":1,"info":{},"run":0,"last":-1e9,"slow":-1e9,"no":None,"ext":1,"own":0,"done":-1e9,"z":0,"a":0,"p":0,"go":0,"up":None,"told":None}
+    st={"e":1,"info":{},"run":0,"last":-1e9,"slow":-1e9,"no":None,"ext":1,"own":0,"done":-1e9,"z":0,"a":0,"p":0,"go":0,"up":None,"told":None,"forced":-1e9}
     rot=spinning()
 
     def answer(code):
@@ -698,6 +723,8 @@ def main():
         if code==200 and data:
             if not st["go"] and take_update(data,fetch,refused):
                 st["go"]=1
+            if asked(data):
+                AGAIN[0]=1
             on_answer(data)
         return code
 
@@ -751,6 +778,8 @@ def main():
                     st["no"]=now
                     deposit("vitals",{"s":[]},1)
             else:
+                # « Revérifier maintenant », ou un ordre exécuté : le relevé part à ce tour.
+                force(st,now)
                 # Au repos (z), un réveil venu d'ailleurs fait partir le relevé au tour suivant,
                 # disque encore tournant, au lieu de le tenir éveillé jusqu'au créneau (essai du
                 # 2026-12-09).

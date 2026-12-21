@@ -64,10 +64,16 @@ def _releveur(ctx: OpContext, _responses) -> ReleveurState:
     sources = ctx.access
     link = sources.link if sources is not None else "none"
     reader = sources.releveur_text if sources is not None else None
+    known = sources.releveur_known if sources is not None else None
     text = reader() if reader is not None else None
-    return ReleveurState(
-        link=link, text=text, current=None if text is None else text == current_text_fingerprint()
-    )
+    if text is None:
+        current = None
+    elif known is not None:
+        # Comme le parc : texte libre, à actions, ou qui épingle un programme encore servi.
+        current = known(text)
+    else:
+        current = text == current_text_fingerprint()
+    return ReleveurState(link=link, text=text, current=current)
 
 
 def _info(ctx: OpContext, _responses) -> AgentInfo:

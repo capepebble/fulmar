@@ -32,6 +32,28 @@ describe("mémoire de la console", () => {
     ]);
   });
 
+  test("« Plus tard » : une pause par contrôle et par NAS, remplacée, levée, oubliée avec son NAS", () => {
+    expect(m.snoozes()).toEqual([]);
+    const rule = {
+      nasId: "essai",
+      checkId: "disks.health",
+      until: "2027-03-01T00:00:00.000Z",
+      note: "pas de budget avant mars",
+      key: "warning|Disk 2",
+    };
+    m.setSnooze(rule);
+    m.setSnooze({ ...rule, note: "en mars" });
+    expect(m.snoozes()).toEqual([{ ...rule, note: "en mars" }]);
+    m.clearSnooze("essai", "disks.health");
+    expect(m.snoozes()).toEqual([]);
+    m.setSnooze(rule);
+    m.setSnooze({ ...rule, nasId: "ancien" });
+    m.prune(["essai"]);
+    expect(m.snoozes()).toEqual([rule]);
+    // Gardée d'une ouverture à l'autre.
+    expect(openMemory(file).snoozes()).toEqual([rule]);
+  });
+
   test("le suivi d'un NAS retiré est oublié, celui du parc reste", () => {
     m.setFollow("ancien", "ups.configured", false);
     m.setFollow("*", "ups.configured", false);
@@ -145,12 +167,15 @@ describe("mémoire de la console", () => {
       .map((r) => r.name);
     // « unfollow » ne garde qu'une préférence : quel contrôle on ne suit plus, et où ; les
     // groupes, que des noms tapés dans la console. Un seul texte vient d'un NAS : son nom dans DSM.
+    // « snooze » : une échéance, une note tapée dans la console, et l'empreinte de la situation,
+    // jamais ses éléments.
     expect(tables).toEqual([
       "agent_read",
       "check_state",
       "folders",
       "nas_folder",
       "nas_name",
+      "snooze",
       "unfollow",
     ]);
     const columns = (t: string) =>
@@ -169,6 +194,13 @@ describe("mémoire de la console", () => {
     expect(columns("folders")).toEqual(["id", "name", "kind", "position"]);
     expect(columns("nas_folder")).toEqual(["nas_id", "folder_id"]);
     expect(columns("nas_name")).toEqual(["nas_id", "name"]);
+    expect(columns("snooze")).toEqual([
+      "nas_id",
+      "check_id",
+      "until",
+      "note",
+      "situation",
+    ]);
     db.close();
   });
 });

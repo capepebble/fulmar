@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { FolderKind } from "@/lib/fleet/folders";
+import type { SnoozeRule } from "@/lib/fleet/snooze";
 import type { Status } from "@/lib/fleet/types";
 
 // Mémoire de la console : depuis quand chaque contrôle a son état, la dernière lecture réussie
@@ -36,6 +37,12 @@ export interface Memory {
   unfollowed(): FollowRule[];
   /** Suivre ou ne plus suivre un contrôle, sur un NAS ou sur tout le parc. */
   setFollow(scope: string, checkId: string, follow: boolean): void;
+  /** « Plus tard » : les pauses, une par contrôle et par NAS (`lib/fleet/snooze.ts`). */
+  snoozes(): SnoozeRule[];
+  /** Met en pause, ou remplace la pause de ce contrôle sur ce NAS. */
+  setSnooze(rule: SnoozeRule): void;
+  /** Lève la pause : la ligne revient dans « À faire ». */
+  clearSnooze(nasId: string, checkId: string): void;
   /** Oublie les NAS qui ne sont plus dans la configuration. */
   prune(keep: string[]): void;
   /** Oublie tout d'un NAS retiré du parc : ses états, sa dernière lecture, son suivi, son
@@ -84,6 +91,9 @@ const NONE: Memory = {
   name: (nasId) => loose.get(nasId) ?? null,
   unfollowed: () => [],
   setFollow() {},
+  snoozes: () => [],
+  setSnooze() {},
+  clearSnooze() {},
   prune() {},
   forget(nasId) {
     loose.delete(nasId);
@@ -119,6 +129,14 @@ CREATE TABLE IF NOT EXISTS unfollow (
   scope TEXT NOT NULL,
   check_id TEXT NOT NULL,
   PRIMARY KEY (scope, check_id)
+);
+CREATE TABLE IF NOT EXISTS snooze (
+  nas_id TEXT NOT NULL,
+  check_id TEXT NOT NULL,
+  until TEXT NOT NULL,
+  note TEXT NOT NULL,
+  situation TEXT NOT NULL,
+  PRIMARY KEY (nas_id, check_id)
 );
 CREATE TABLE IF NOT EXISTS folders (
   id TEXT PRIMARY KEY,
@@ -165,6 +183,16 @@ export function openMemory(file: string | null): Memory {
   );
   const unfollowDel = db.prepare(
     "DELETE FROM unfollow WHERE scope = ? AND check_id = ?",
+  );
+  const snoozeAll = db.prepare(
+    "SELECT nas_id, check_id, until, note, situation FROM snooze ORDER BY until, nas_id, check_id",
+  );
+  const snoozeSet = db.prepare(`
+    INSERT INTO snooze (nas_id, check_id, until, note, situation) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (nas_id, check_id) DO UPDATE
+      SET until = excluded.until, note = excluded.note, situation = excluded.situation`);
+  const snoozeDel = db.prepare(
+    "DELETE FROM snooze WHERE nas_id = ? AND check_id = ?",
   );
   const folderList = db.prepare(
     "SELECT id, name, kind, position FROM folders ORDER BY position, name",
@@ -229,9 +257,32 @@ export function openMemory(file: string | null): Memory {
       if (follow) unfollowDel.run(scope, checkId);
       else unfollowAdd.run(scope, checkId);
     },
+    snoozes() {
+      return (
+        snoozeAll.all() as {
+          nas_id: string;
+          check_id: string;
+          until: string;
+          note: string;
+          situation: string;
+        }[]
+      ).map((r) => ({
+        nasId: r.nas_id,
+        checkId: r.check_id,
+        until: r.until,
+        note: r.note,
+        key: r.situation,
+      }));
+    },
+    setSnooze(rule) {
+      snoozeSet.run(rule.nasId, rule.checkId, rule.until, rule.note, rule.key);
+    },
+    clearSnooze(nasId, checkId) {
+      snoozeDel.run(nasId, checkId);
+    },
     prune(keep) {
       const list = JSON.stringify(keep);
-      for (const table of ["check_state", "agent_read", "nas_name"]) {
+      for (const table of ["check_state", "agent_read", "nas_name", "snooze"]) {
         db.prepare(
           `DELETE FROM ${table} WHERE nas_id NOT IN (SELECT value FROM json_each(?))`,
         ).run(list);
@@ -250,6 +301,7 @@ export function openMemory(file: string | null): Memory {
         "agent_read",
         "nas_name",
         "nas_folder",
+        "snooze",
       ])
         db.prepare(`DELETE FROM ${table} WHERE nas_id = ?`).run(nasId);
       db.prepare("DELETE FROM unfollow WHERE scope = ?").run(nasId);

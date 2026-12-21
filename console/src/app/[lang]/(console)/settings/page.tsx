@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   BookOpen,
   Code2,
   Globe,
@@ -9,10 +10,14 @@ import {
   SunMoon,
 } from "lucide-react";
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { Suspense } from "react";
 import { LanguageChoice, ThemeChoice } from "@/components/shell/sidebar";
 import { Glyph, Group, Row } from "@/components/ui/settings";
-import { tr } from "@/i18n";
+import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { hubReadiness } from "@/lib/agents/rights";
+import { hubLine, TIER_LABEL } from "@/lib/agents/rights-words";
 import { PRODUCT_NAME, PRODUCT_VERSION, SOURCE_URL } from "@/lib/product";
 
 type Props = { params: Promise<{ lang: string }> };
@@ -39,7 +44,7 @@ function Out({
 }) {
   return (
     <a href={href} target="_blank" rel="noreferrer" className="srow text-fg">
-      <Glyph icon={icon} tone="gray" />
+      <Glyph icon={icon} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="srow-t">{title}</span>
         <span className="srow-d">{detail}</span>
@@ -48,6 +53,29 @@ function Out({
         ↗
       </span>
     </a>
+  );
+}
+
+/** L'abonnement de ce hub, en tête des réglages : gratuit, Perso ou Pro, et ce qu'il permet. */
+async function PlanGroup({ lang }: { lang: Locale }) {
+  await connection();
+  const ready = await hubReadiness();
+  if (!ready) return null;
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  return (
+    <Group id="abonnement" label={t("Plan", "Abonnement")}>
+      <Row
+        icon={BadgeCheck}
+        title={`${PRODUCT_NAME} ${TIER_LABEL[ready.tier][lang]}`}
+        detail={hubLine(ready)[lang]}
+        value={
+          ready.tier === "free"
+            ? t("Switch to Perso or Pro", "Passer à Perso ou Pro")
+            : null
+        }
+        href="/settings/actions"
+      />
+    </Group>
   );
 }
 
@@ -70,10 +98,12 @@ export default async function GeneralSettings({ params }: Props) {
   ];
   return (
     <>
+      <Suspense fallback={null}>
+        <PlanGroup lang={lang} />
+      </Suspense>
       <Group id="apparence" label={t("Appearance", "Apparence")}>
         <Row
           icon={SunMoon}
-          tone="indigo"
           title={t("Theme", "Thème")}
           detail={t(
             "Light, dark, or like your system",
@@ -84,7 +114,6 @@ export default async function GeneralSettings({ params }: Props) {
         </Row>
         <Row
           icon={Globe}
-          tone="blue"
           title={t("Language", "Langue")}
           detail={t(
             "Of this console, on this browser",
@@ -100,7 +129,7 @@ export default async function GeneralSettings({ params }: Props) {
         label={t("Keyboard shortcuts", "Raccourcis clavier")}
       >
         <div className="srow">
-          <Glyph icon={Keyboard} tone="gray" />
+          <Glyph icon={Keyboard} />
           <dl className="m-0 grid flex-1 grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 py-1">
             {keys.map(([key, what]) => (
               <div key={key} className="contents">
@@ -124,7 +153,6 @@ export default async function GeneralSettings({ params }: Props) {
       >
         <Row
           icon={Info}
-          tone="accent"
           title={PRODUCT_NAME}
           detail={t("This hub and its console", "Ce hub et sa console")}
           value={<span className="tabular-nums">{PRODUCT_VERSION}</span>}

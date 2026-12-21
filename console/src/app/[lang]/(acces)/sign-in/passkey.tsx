@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import type { SignInOptions } from "@/lib/auth/gesture";
+import { NO_PASSKEY_ANSWER } from "@/lib/auth/passkey-words";
 import { passkeyGesture, passkeysPossible } from "@/lib/auth/webauthn-browser";
 import { passkeySignIn, passkeySignInOptions } from "../actions";
 
@@ -48,7 +49,7 @@ export function PasskeySignIn() {
       );
       // Connecté : la page est redirigée, rien ne revient ici.
       if (result?.error) setError(result.error[lang]);
-    }
+    } else setError(NO_PASSKEY_ANSWER[lang]);
     // Annulé ou refusé : le défi a servi ou va expirer, un autre est prêt pour le clic suivant.
     await prepare();
     setBusy(false);

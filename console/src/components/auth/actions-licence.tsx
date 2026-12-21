@@ -34,10 +34,6 @@ export function PlanStep({
   const [code, setCode] = useState("");
   const [label, setLabel] = useState("");
 
-  const prices =
-    lang === "fr"
-      ? "https://fulmar.watch/fr#prix"
-      : "https://fulmar.watch/en#prices";
   const active = licence?.active === true;
   const until = licence?.until
     ? new Date(licence.until).toLocaleDateString(
@@ -151,17 +147,16 @@ export function PlanStep({
         )}
       </p>
       {step === "idle" ? (
+        // Les offres se voient d'un bouton en tête de la page (PlanHero) : ici, le seul geste de
+        // qui a déjà un abonnement.
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            className="btn btn-primary h-8 px-3.5 text-[13px]"
+            className="btn"
             onClick={() => setStep("email")}
           >
             {t("I have a plan", "J'ai un abonnement")}
           </button>
-          <a className="btn" href={prices} target="_blank" rel="noreferrer">
-            {t("See Perso and Pro", "Voir Perso et Pro")}
-          </a>
         </div>
       ) : null}
       {step === "email" ? (

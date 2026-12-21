@@ -88,7 +88,7 @@ export function AccountSettings({
         <SignInCard strict={strict} keyHere={keys.some((k) => k.here)} />
         <LockCard locked={locked} />
         <form action={signOut} className="srow">
-          <Glyph icon={LogOut} tone="gray" />
+          <Glyph icon={LogOut} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="srow-t">{t("Sign out", "Se déconnecter")}</span>
             <span className="srow-d">
@@ -137,7 +137,7 @@ function LockCard({ locked }: { locked: boolean }) {
 
   return (
     <div className="srow flex-wrap" id="verrou">
-      <Glyph icon={Icon} tone={locked ? "indigo" : "gray"} />
+      <Glyph icon={Icon} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="srow-t">
           {t("Lock on sensitive actions", "Verrou des gestes sensibles")}
@@ -211,7 +211,7 @@ function SignInCard({
 
   return (
     <div className="srow flex-wrap">
-      <Glyph icon={ShieldCheck} tone={strict ? "green" : "gray"} />
+      <Glyph icon={ShieldCheck} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="srow-t">
           {t(
@@ -372,7 +372,7 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
     >
       {keys.map((key) => (
         <div key={key.id} className="srow flex-wrap">
-          <Glyph icon={KeyRound} tone={key.signs ? "green" : "gray"} />
+          <Glyph icon={KeyRound} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="srow-t truncate">{key.name}</span>
             <span className="srow-d truncate">
@@ -411,7 +411,7 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
       ))}
       {canAdd ? (
         <div className={`srow flex-wrap ${keys.length ? "" : "plain"}`}>
-          <Glyph icon={Fingerprint} tone="accent" />
+          <Glyph icon={Fingerprint} />
           <label htmlFor={nameId} className="sr-only">
             {t("Name of this device", "Nom de cet appareil")}
           </label>
@@ -439,7 +439,7 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
         </div>
       ) : keys.length ? null : (
         <div className="srow">
-          <Glyph icon={Fingerprint} tone="gray" />
+          <Glyph icon={Fingerprint} />
           <span className="srow-d">
             {t("No passkey yet", "Aucune clé d'accès pour l'instant")}
           </span>

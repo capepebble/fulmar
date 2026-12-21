@@ -1,28 +1,40 @@
-// Navigation de la console : pages du parc, onglets d'un NAS, réglages (refonte du 2026-12-16 :
-// ce qu'on lit d'un côté, ce qu'on règle de l'autre, chaque chose à un seul endroit).
+// Navigation de la console : le parc, « À faire », les onglets d'un NAS, les réglages (conception
+// 2026-12-21-console-un-endroit : un endroit par question ; avant, chaque sujet en double, au parc
+// et au NAS). Les anciennes pages du parc (Sauvegardes, Mises à jour) répondent encore à leur
+// adresse, sans lien qui y mène.
 
 import type { Texts } from "@/i18n";
 
 export const FLEET_PAGES: readonly {
-  href: "/" | "/issues" | "/backups" | "/updates" | "/reports";
+  href: "/" | "/issues";
   label: Texts;
 }[] = [
-  { href: "/", label: { en: "Overview", fr: "Vue d'ensemble" } },
-  { href: "/issues", label: { en: "To handle", fr: "À traiter" } },
-  { href: "/backups", label: { en: "Backups", fr: "Sauvegardes" } },
-  { href: "/updates", label: { en: "Updates", fr: "Mises à jour" } },
-  { href: "/reports", label: { en: "Reports", fr: "Bilans" } },
+  { href: "/", label: { en: "Fleet", fr: "Parc" } },
+  { href: "/issues", label: { en: "To do", fr: "À faire" } },
 ];
 
-/** Les onglets d'un NAS : ce qu'on y lit. Ce qui le règle vit dans ses réglages. */
-export const NAS_SECTIONS: readonly { slug: string; label: Texts }[] = [
-  { slug: "", label: { en: "Overview", fr: "Synthèse" } },
-  { slug: "checks", label: { en: "Checks", fr: "Points" } },
+/** Les onglets d'un NAS, les constantes d'abord (comme Beszel), puis ce qu'il y a à faire
+ * (`lib/fleet/sections.ts` donne leur adresse). Ce qui règle le NAS vit dans ses réglages. */
+export const NAS_SECTIONS: readonly {
+  slug:
+    | "vitals"
+    | "todo"
+    | "storage"
+    | "backups"
+    | "security"
+    | "system"
+    | "activity"
+    | "checks";
+  label: Texts;
+}[] = [
+  { slug: "vitals", label: { en: "Vitals", fr: "Constantes" } },
+  { slug: "todo", label: { en: "To do", fr: "À faire" } },
   { slug: "storage", label: { en: "Storage", fr: "Stockage" } },
   { slug: "backups", label: { en: "Backups", fr: "Sauvegardes" } },
   { slug: "security", label: { en: "Security", fr: "Sécurité" } },
-  { slug: "activity", label: { en: "Activity", fr: "Activité" } },
   { slug: "system", label: { en: "System", fr: "Système" } },
+  { slug: "activity", label: { en: "Activity", fr: "Activité" } },
+  { slug: "checks", label: { en: "All checks", fr: "Tous les contrôles" } },
 ];
 
 export const SETTINGS_LABEL: Texts = { en: "Settings", fr: "Réglages" };
@@ -81,7 +93,7 @@ export function nasSettingsHref(id: string, sub: "" | "access" = ""): string {
   return `${nasHref(id, "settings")}${sub ? `/${sub}` : ""}`;
 }
 
-/** Où mène un point : le contrôle sur la page du NAS, ou le NAS lui-même. */
+/** Où mène un point : le contrôle dans l'onglet « Tous les contrôles », ou le NAS lui-même. */
 export function issueHref(nasId: string, checkId: string | null): string {
   return checkId ? `${nasHref(nasId, "checks")}#${checkId}` : nasHref(nasId);
 }

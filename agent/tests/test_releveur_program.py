@@ -1302,3 +1302,32 @@ def test_removing_the_task_also_erases_the_run_number(tmp_path, monkeypatch):
     monkeypatch.setattr(rv.subprocess, "run", lambda *a, **kw: None)
     rv.stop(1)
     assert not (k / "epoch").exists()
+
+
+# « Revérifier maintenant » (2026-12-21) : le hub demande un relevé complet par sa réponse à un
+# dépôt (« s »), ou le programme se le demande après un ordre exécuté ; le relevé part au tour
+# suivant, au plus un toutes les deux minutes, même si un hub insiste.
+
+
+def test_a_survey_is_asked_only_by_s_equal_one():
+    assert rv.asked(b'{"o": [], "s": 1}') is True
+    for data in (b'{"o": []}', b'{"s": true}', b'{"s": "1"}', b"not json", b"[1]"):
+        assert rv.asked(data) is False
+
+
+def test_an_asked_survey_starts_at_once_but_at_most_every_two_minutes(monkeypatch):
+    monkeypatch.setattr(rv, "AGAIN", [0])
+    st = {"run": 0, "last": 500.0, "ext": 0, "forced": -1e9}
+    assert rv.force(st, 1000.0) is False
+    rv.AGAIN[0] = 1
+    assert rv.force(st, 1000.0) is True
+    assert st["ext"] == 1 and st["last"] < 0 and rv.AGAIN[0] == 0
+    # Redemandé une minute plus tard : gardé, parti à deux minutes.
+    rv.AGAIN[0] = 1
+    st.update(last=1000.0, ext=0)
+    assert rv.force(st, 1060.0) is False and rv.AGAIN[0] == 1
+    assert rv.force(st, 1121.0) is True
+    # Pas pendant un relevé en cours.
+    rv.AGAIN[0] = 1
+    st["run"] = 1
+    assert rv.force(st, 1500.0) is False

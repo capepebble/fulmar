@@ -30,6 +30,11 @@ class DsmUnreachable(DsmGatewayError):
     pass
 
 
+class DsmFirstReading(DsmUnreachable):
+    """Un NAS relié par le releveur qui dépose déjà ses constantes, son premier relevé complet
+    encore en route (une minute environ) : il n'est pas hors ligne (vu le 2026-12-17)."""
+
+
 class DsmNoAnswer(DsmUnreachable):
     """Une lecture restée sans réponse sur le NAS : un paquet qui s'éveille, pas forcément DSM
     muet."""

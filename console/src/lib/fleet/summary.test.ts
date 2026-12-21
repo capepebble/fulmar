@@ -17,6 +17,8 @@ function nasIn(state: NasState, i = 0): Nas {
         id,
         agent: { kind: "denied", reason: "401", lastReadAt: null },
       });
+    case "pending":
+      return makeNas({ id, agent: { kind: "pending" }, checks: [] });
     case "ok":
       return makeNas({ id, checks: [makeCheck()] });
     default:
@@ -42,6 +44,11 @@ describe("phrase du parc", () => {
       "3 NAS sur 4 demandent votre attention · 2 hors ligne, 1 accès refusé · 1 à l'état inconnu",
     ],
     [["ok", "unknown"], "Aucun point à traiter · 1 NAS à l'état inconnu"],
+    [["ok", "pending"], "Aucun point à traiter · 1 NAS en premier relevé"],
+    [
+      ["failed", "pending", "ok"],
+      "1 NAS sur 3 demande votre attention · 1 en échec · 1 en premier relevé",
+    ],
     [[], "Aucun NAS"],
   ] as [NasState[], string][])("phrase du parc %j", (states, sentence) =>
     expect(

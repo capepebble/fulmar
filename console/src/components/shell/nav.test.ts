@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   FLEET_PAGES,
+  issueHref,
   movedTo,
   NAS_SECTIONS,
   nasHref,
@@ -10,25 +11,26 @@ import {
 } from "./nav";
 
 describe("navigation de la console", () => {
-  test("le parc : cinq pages, la vue d'ensemble en tête", () =>
-    expect(FLEET_PAGES.map((p) => p.href)).toEqual([
-      "/",
-      "/issues",
-      "/backups",
-      "/updates",
-      "/reports",
-    ]));
+  test("le parc : deux endroits, le parc et « À faire »", () =>
+    expect(FLEET_PAGES.map((p) => p.href)).toEqual(["/", "/issues"]));
 
-  test("un NAS : sept onglets de lecture, rien qui gère", () =>
+  test("un NAS : ses onglets, les constantes d'abord", () => {
     expect(NAS_SECTIONS.map((s) => s.slug)).toEqual([
-      "",
-      "checks",
+      "vitals",
+      "todo",
       "storage",
       "backups",
       "security",
-      "activity",
       "system",
-    ]));
+      "activity",
+      "checks",
+    ]);
+  });
+
+  test("un point mène à son contrôle, dans l'onglet des contrôles", () => {
+    expect(issueHref("abc", "updates.dsm")).toBe("/nas/abc/checks#updates.dsm");
+    expect(issueHref("abc", null)).toBe("/nas/abc");
+  });
 
   test("les réglages : général, sécurité, actions, groupes", () => {
     expect(SETTINGS_PAGES.map((p) => p.slug)).toEqual([

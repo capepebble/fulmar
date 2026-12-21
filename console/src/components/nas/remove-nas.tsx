@@ -40,7 +40,7 @@ export function RemoveNas({ nasId, name }: { nasId: string; name: string }) {
 
   return (
     <div className="srow flex-wrap">
-      <Glyph icon={Trash2} tone="red" />
+      <Glyph icon={Trash2} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="srow-t" id={headingId}>
           {t("Remove from the fleet", "Retirer du parc")}

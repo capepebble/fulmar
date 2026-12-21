@@ -14,6 +14,8 @@ const FRENCH: Record<string, string> = {
   // Lecture que le hub ne garde qu'en mémoire, pas encore revenue (2026-12-11).
   not_kept: "pas encore relu depuis le redémarrage du hub",
   dsm_unreachable: "DSM ne répond pas",
+  // Un NAS qu'on vient de relier : ses constantes arrivent, son premier relevé suit (2026-12-17).
+  first_reading: "premier relevé en route",
   dsm_certificate: "le certificat de DSM a changé",
   dsm_error: "refus de DSM",
   internal: "erreur interne de l'agent",

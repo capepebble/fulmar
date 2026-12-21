@@ -747,6 +747,18 @@ function upsLine(
   });
 }
 
+/** Un NAS qu'on vient de relier, son premier relevé complet en route : rien d'inventé, tout est
+ * « inconnu » le temps qu'il arrive. */
+export function pendingNas(agent: AgentConfig, why: string, lang: Locale): Nas {
+  return {
+    ...base(agent, lang),
+    agent: { kind: "pending" },
+    reachable: false,
+    problem: why,
+    checks: unknownChecks(why, lang),
+  };
+}
+
 /** Un NAS dont l'agent ne répond pas (ou refuse la console) : rien d'inventé, tout est
  * « inconnu ». */
 export function offlineNas(
@@ -904,6 +916,12 @@ export function mapNas(
     const denied = failed.find(
       (r) => r && !r.ok && (r.status === 401 || r.status === 403),
     );
+    // Le hub le dit : relié à l'instant, son premier relevé arrive. Pas hors ligne.
+    const arriving = failed.find(
+      (r) => r && !r.ok && r.code === "first_reading",
+    );
+    if (!denied && arriving && !arriving.ok)
+      return pendingNas(agent, arriving.reason[lang], lang);
     const first = denied ?? failed[0];
     return offlineNas(
       agent,

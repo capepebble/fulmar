@@ -20,6 +20,7 @@ from nas_agent.deposit.server import TooLarge, deposit_app, gunzip
 from nas_agent.deposit.store import TOKEN_TTL_S, DepositStore
 from nas_agent.dsm.gateway import (
     DsmError,
+    DsmFirstReading,
     DsmNoAnswer,
     DsmNotKept,
     DsmUnreachable,
@@ -536,6 +537,20 @@ def test_a_refused_deposit_leaves_a_trace(client, store, clock, caplog):
     assert store.last_refusal("nas00001") is None
 
 
+def test_an_unreadable_deposit_says_which_check_failed(client, store, clock, caplog):
+    """Retour d'essai du 2026-12-21 : un NAS refusé en 400 à chaque dépôt, et rien pour dire quel
+    contrôle avait échoué. Le journal nomme le contrôle (une étiquette du hub), jamais une valeur
+    envoyée par le NAS."""
+    c, _ = client
+    store.authenticate(SECRET, store.issue("nas00001"))
+    body = vitals_body()
+    body["u"] = [1, "a" * 64, "Not-A-Reason:with:colons"]
+    with caplog.at_level("WARNING", logger="nas_agent.deposit"):
+        assert post(c, "vitals", body) == 400
+    assert "reason=update reason" in caplog.text
+    assert "Not-A-Reason" not in caplog.text
+
+
 async def test_a_read_too_large_for_a_deposit_is_an_error_of_that_read(store, clock):
     store.authenticate(SECRET, store.issue("nas00001"))
     reads = [["Core.Share.Snapshot", "list", 1, {}, 0, -2]]
@@ -765,6 +780,75 @@ async def test_a_silent_releveur_is_an_unreachable_nas(store, clock):
     # Des constantes arrivent : il répond de nouveau, sur le même relevé.
     store.accept("nas00001", parse_vitals(vitals_body(seq=1)))
     assert await caller.call("SYNO.Core.System", "info", max_version=3) == {}
+
+
+def _first_caller(store, clock):
+    return DepositCaller(
+        lambda: store.latest_survey("nas00001"),
+        clock=clock,
+        seen=lambda: store.seen("nas00001"),
+        mute_s=300,
+        refused=lambda: store.last_refusal("nas00001"),
+    )
+
+
+async def test_a_nas_heard_from_but_not_yet_surveyed_is_on_its_first_reading(store, clock):
+    """Vu le 2026-12-17 : un NAS qu'on vient de relier dépose ses constantes, puis son premier
+    relevé complet une minute plus tard. Entre les deux, il n'est pas injoignable : son premier
+    relevé est en route."""
+    store.authenticate(SECRET, store.issue("nas00001"))
+    caller = _first_caller(store, clock)
+    with pytest.raises(DsmUnreachable) as nothing:
+        await caller.call("SYNO.Core.System", "info", max_version=3)
+    assert not isinstance(nothing.value, DsmFirstReading)
+    store.accept("nas00001", parse_vitals(vitals_body(seq=1)))
+    with pytest.raises(DsmFirstReading):
+        await caller.call("SYNO.Core.System", "info", max_version=3)
+    # Plus rien depuis cinq minutes, toujours sans relevé : il ne vient plus, injoignable.
+    clock.t += 310
+    with pytest.raises(DsmUnreachable) as silent:
+        await caller.call("SYNO.Core.System", "info", max_version=3)
+    assert not isinstance(silent.value, DsmFirstReading)
+    # Le relevé arrive : il se lit.
+    store.accept(
+        "nas00001", parse_survey(survey_body(reads=[["Core.System", "info", 3, {}, 1, {}]]))
+    )
+    assert await caller.call("SYNO.Core.System", "info", max_version=3) == {}
+
+
+async def test_a_refused_first_survey_is_not_on_its_way(store, clock):
+    """Un relevé refusé (trop gros, mal formé) n'arrivera pas : le NAS n'est pas « en route »."""
+    store.authenticate(SECRET, store.issue("nas00001"))
+    store.accept("nas00001", parse_vitals(vitals_body(seq=1)))
+    store.refuse("nas00001", "survey", 413)
+    with pytest.raises(DsmUnreachable) as got:
+        await _first_caller(store, clock).call("SYNO.Core.System", "info", max_version=3)
+    assert not isinstance(got.value, DsmFirstReading)
+    # Un refus de constantes ne dit rien du relevé : il reste en route.
+    store.refuse("nas00001", "vitals", 400)
+    with pytest.raises(DsmFirstReading):
+        await _first_caller(store, clock).call("SYNO.Core.System", "info", max_version=3)
+
+
+async def test_the_engine_says_the_first_reading_is_on_its_way(store, clock, audit, settings):
+    store.authenticate(SECRET, store.issue("nas00001"))
+    store.accept("nas00001", parse_vitals(vitals_body(seq=1)))
+    engine = Engine(build_catalog(), _first_caller(store, clock), audit, settings)
+    for op, scope in (("system.info", "system:read"), ("audit.checks", "audit:checks")):
+        with pytest.raises(OpError) as err:
+            await run_op(engine, op, scope)
+        assert (err.value.code, err.value.status) == ("first_reading", 503)
+
+
+async def test_a_nas_read_from_its_survey_is_not_throttled_like_dsm(audit, settings, monkeypatch):
+    """Retour d'essai du 2026-12-21 : « 429: rate limited » sur tous les contrôles,
+    l'onglet changé vite. La limite de 60 appels par minute protégeait DSM ; un NAS relié par le
+    releveur se lit dans la mémoire du hub : 1 200 par minute, garde-fou contre l'abus seulement."""
+    survey, _ = nas_survey(monkeypatch)
+    now = READ_AT + timedelta(minutes=1)
+    engine = engine_at(deposited(survey, READ_AT, now), audit, settings, now)
+    for _ in range(200):
+        await run_op(engine, "system.info", "system:read")
 
 
 # --- Veille des disques (conception du 2026-12-09) : « au repos », sans alerte ---
@@ -1094,3 +1178,60 @@ def test_unanswered_order_expires(store, clock):
     store.deliver("nas00001", TEXT)
     clock.t += 600 + 901
     assert store.recent_orders()[0]["targets"][0]["state"] == "expired"
+
+
+# La table des actions des programmes des actions 0.4.0 à 0.4.2, envoyée à la place de leur
+# empreinte (retour d'essai du 2026-12-21).
+FIRST_ACTIONS_TABLE = {
+    "access.close": "run_close",
+    "packages.update": "run_packages",
+    "dsm.update": "run_dsm",
+}
+
+
+def test_the_first_actions_programs_deposit_with_an_unknown_program():
+    """Un NAS qui tourne un programme des actions publié avant le correctif dépose `p=[N, table]` :
+    lu comme un programme inconnu, pour qu'il continue de déposer et puisse recevoir le programme
+    corrigé. Toute autre valeur que cette table exacte reste refusée."""
+    body = vitals_body() | {"z": 0, "p": [4002, dict(FIRST_ACTIONS_TABLE)]}
+    assert parse_vitals(body).program is None
+    for other in (
+        {"access.close": "run_close"},
+        FIRST_ACTIONS_TABLE | {"x": "y"},
+        ["run_close"],
+        4002,
+    ):
+        with pytest.raises(Invalid):
+            parse_vitals(body | {"p": [4002, other]})
+
+
+def _answer(c, kind, body):
+    headers = {"Authorization": f"Fulmar {SECRET}", "Content-Encoding": "gzip"}
+    reply = c.post(f"/v1/{kind}", content=gzip.compress(json.dumps(body).encode()), headers=headers)
+    return reply.status_code, (reply.json() if reply.status_code == 200 else None)
+
+
+def test_a_recheck_rides_once_on_the_next_vitals_answer(client, store, clock):
+    """« Revérifier maintenant » (2026-12-21) : gardé en mémoire, joint une fois (« s ») à la
+    réponse aux constantes suivantes ; un relevé complet arrivé entre-temps l'efface."""
+    c, _ = client
+    store.authenticate(SECRET, store.issue("nas00001"))
+    assert store.ask_again("nas00001") == 0
+    assert store.again_pending("nas00001") is True
+    assert _answer(c, "vitals", vitals_body(seq=1)) == (200, {"o": [], "s": 1})
+    assert store.again_pending("nas00001") is False
+    clock.t += 30
+    assert _answer(c, "vitals", vitals_body(seq=2)) == (204, None)
+    # Un relevé complet arrivé avant la demande servie : la demande n'a plus d'objet.
+    clock.t += 400
+    assert store.ask_again("nas00001") == 0
+    assert post(c, "survey", survey_body(seq=3)) == 204
+    assert store.again_pending("nas00001") is False
+
+
+def test_a_recheck_waits_five_minutes_between_two_asks(store, clock):
+    assert store.ask_again("nas00001") == 0
+    clock.t += 60
+    assert store.ask_again("nas00001") == 240
+    clock.t += 240
+    assert store.ask_again("nas00001") == 0

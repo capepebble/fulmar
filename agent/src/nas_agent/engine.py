@@ -30,6 +30,7 @@ from nas_agent.config import Settings
 from nas_agent.dsm.gateway import (
     DsmCaller,
     DsmError,
+    DsmFirstReading,
     DsmNoAnswer,
     DsmNotKept,
     DsmUnreachable,
@@ -56,6 +57,8 @@ _FAILURE_TTL = 5.0
 # lecture sans réponse ne coûte alors qu'elle-même dans une opération composée.
 _ALIVE_WINDOW = 90.0
 # Les refus pour débit excessif ne sont journalisés qu'une fois par fenêtre et par jeton.
+# Un NAS lu dans la mémoire du hub : garde-fou contre l'abus, pas protection de DSM.
+MEMORY_CALLS_PER_MINUTE = 1200
 _THROTTLE_LOG_S = 60.0
 _UNSAFE = re.compile(r"[^a-z0-9._-]")
 # Valeur venue de DSM et renvoyée à DSM en paramètre d'un appel répété (`Each`).
@@ -122,7 +125,13 @@ class Engine:
         self._clock = clock
         self._wall = wall_clock
         self._history = history
-        self._limiter = RateLimiter(settings.limits.calls_per_minute, 60.0, clock)
+        # La limite d'appels protégeait DSM. Un NAS relié par le releveur se lit dans la mémoire
+        # du hub (DepositCaller) : la console qui change vite d'onglet n'y touche pas (vu le
+        # 2026-12-21, « 429: rate limited » sur tous les contrôles) ; reste un garde-fou.
+        limit = settings.limits.calls_per_minute
+        if getattr(dsm, "reads_from_memory", False):
+            limit = max(limit, MEMORY_CALLS_PER_MINUTE)
+        self._limiter = RateLimiter(limit, 60.0, clock)
         self._cache: OrderedDict[str, _Cached] = OrderedDict()
         # Un échec gardé, avec le relevé servi à ce moment-là (un relevé neuf l'efface).
         self._failures: dict[str, tuple[float, Exception, Any]] = {}
@@ -240,6 +249,13 @@ class Engine:
         except DsmUnsupported:
             raise deny(
                 "unsupported", 501, f"{op.id} is not supported by this NAS.", outcome="error"
+            ) from None
+        except DsmFirstReading:
+            raise deny(
+                "first_reading",
+                503,
+                "This NAS was just linked: its first full reading is on its way (about a minute).",
+                outcome="error",
             ) from None
         except (DsmUnreachable, TimeoutError):
             raise deny("dsm_unreachable", 503, "DSM does not answer.", outcome="error") from None

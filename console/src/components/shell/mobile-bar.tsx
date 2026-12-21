@@ -18,12 +18,13 @@ import { NAS_STATE_LABEL } from "@/lib/fleet/state";
 import { cn } from "@/lib/format";
 import { PRODUCT_NAME } from "@/lib/product";
 import { useConsole, useFleet, useIssues } from "../console-provider";
+import { PlanChip, type PlanSummary } from "../rights/plan";
 import { Dot } from "../ui/dot";
 import { Logo } from "./logo";
 import { nasHref, SETTINGS_LABEL, settingsHref } from "./nav";
 
 /** Téléphone : en-tête collant (nom, Relire) et barre d'onglets sous le pouce. */
-export function MobileBars() {
+export function MobileBars({ plan = null }: { plan?: PlanSummary | null }) {
   const fleet = useFleet();
   const issues = useIssues();
   const pathname = usePathname();
@@ -49,7 +50,8 @@ export function MobileBars() {
         >
           <Logo className="h-[22px] w-auto" />
         </Link>
-        <span className="flex items-center">
+        <span className="flex items-center gap-1">
+          {plan ? <PlanChip plan={plan} /> : null}
           <Link
             href={settingsHref()}
             aria-label={SETTINGS_LABEL[lang]}
@@ -85,7 +87,7 @@ export function MobileBars() {
             onClick={() => setListOpen(false)}
           />
           <section
-            className="absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[22px] bg-surface pb-[calc(env(safe-area-inset-bottom)+92px)] shadow-[var(--shadow-pop)]"
+            className="absolute inset-x-0 bottom-0 max-h-[75dvh] overflow-y-auto rounded-t-[22px] border-[0.5px] border-[var(--glass-edge)] bg-[var(--glass-strong)] pb-[calc(env(safe-area-inset-bottom)+92px)] shadow-[var(--shadow-pop)] backdrop-blur-2xl backdrop-saturate-150"
             aria-labelledby="mobile-nas"
           >
             <div className="flex items-center justify-between px-4 pt-4 pb-2">
@@ -150,7 +152,7 @@ export function MobileBars() {
               </span>
             ) : null}
           </span>
-          {tr(lang, { en: "To handle", fr: "À traiter" })}
+          {tr(lang, { en: "To do", fr: "À faire" })}
         </Link>
         <button
           type="button"

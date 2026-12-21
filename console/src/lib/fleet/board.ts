@@ -28,6 +28,7 @@ export function stateGroup(state: NasState): StateGroup {
       return "failed";
     case "warning":
     case "unknown":
+    case "pending":
       return "watch";
     case "offline":
     case "agent_down":

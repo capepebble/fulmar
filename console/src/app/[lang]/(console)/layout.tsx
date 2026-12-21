@@ -8,10 +8,13 @@ import {
   type IssueEntry,
   Shortcuts,
 } from "@/components/console-provider";
+import type { PlanSummary } from "@/components/rights/plan";
 import { MobileBars, MobileBarsSkeleton } from "@/components/shell/mobile-bar";
 import { Sidebar, SidebarSkeleton } from "@/components/shell/sidebar";
 import type { Locale } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { hubReadiness } from "@/lib/agents/rights";
+import { hubLine } from "@/lib/agents/rights-words";
 import { passwordMode } from "@/lib/auth";
 import { getFleet, type Nas } from "@/lib/fleet";
 import { fleetIssues } from "@/lib/fleet/issues";
@@ -24,12 +27,18 @@ import { nasState } from "@/lib/fleet/state";
 // l'environnement du projet.
 async function SidebarSlot() {
   await connection();
-  return <Sidebar canSignOut={passwordMode()} />;
+  return <Sidebar canSignOut={passwordMode()} plan={await planSummary()} />;
 }
 
 async function MobileSlot() {
   await connection();
-  return <MobileBars />;
+  return <MobileBars plan={await planSummary()} />;
+}
+
+/** L'abonnement du hub et ce qu'il veut dire pour les NAS, toujours en vue ; rien sans hub. */
+async function planSummary(): Promise<PlanSummary | null> {
+  const ready = await hubReadiness();
+  return ready ? { tier: ready.tier, line: hubLine(ready) } : null;
 }
 
 /** Le parc pour la barre latérale et la palette : lu sans bloquer la coque de la page. */
@@ -52,6 +61,7 @@ async function fleetEntries(
     issues: issues.filter((i) => i.nas.id === nas.id).length,
     waiting:
       nas.agent.kind === "none" ||
+      nas.agent.kind === "pending" ||
       (nas.agent.kind === "down" && nas.agent.lastReadAt === null),
   }));
 }

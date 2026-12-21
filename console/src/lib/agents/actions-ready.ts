@@ -17,7 +17,13 @@ export interface NasActions {
   state: "ready" | "waiting" | "read-only";
 }
 
+/** L'abonnement de ce hub, dit d'un mot partout : voir est gratuit, agir vient avec Perso ou Pro. */
+export type Tier = "free" | "perso" | "pro";
+
 export interface ActionsReadiness {
+  tier: Tier;
+  /** Les NAS sur lesquels un ordre signé peut partir maintenant. */
+  writable: number;
   plan: {
     done: boolean;
     name: "Perso" | "Pro" | null;
@@ -66,7 +72,15 @@ export function actionsReadiness(input: {
   };
   const order: ActionsStep[] = ["plan", "key", "nas"];
   const todo = order.filter((step) => !done[step]);
+  const tier: Tier = !planDone
+    ? "free"
+    : licence?.plan === "perso"
+      ? "perso"
+      : "pro";
   return {
+    tier,
+    writable:
+      planDone && done.key ? nas.filter((n) => n.state === "ready").length : 0,
     plan: {
       done: planDone,
       name: !planDone ? null : licence?.plan === "perso" ? "Perso" : "Pro",
@@ -78,5 +92,36 @@ export function actionsReadiness(input: {
     ready: todo.length === 0,
     next: todo[0] ?? null,
     left: todo.length,
+  };
+}
+
+/** Ce que Fulmar peut sur un NAS, le même mot partout (retour d'essai du 2026-12-17 : « bien écrire
+ * partout si on a des droits en écriture ou en lecture »). */
+export interface NasRights {
+  /** `read` : lecture seule ; `write` : un ordre signé peut partir ; `held` : son texte permet
+   * des actions, mais il manque quelque chose sur ce hub. */
+  mode: "read" | "write" | "held";
+  allow: WriteAct[];
+  /** Ce qui manque pour écrire, le premier dans l'ordre : l'abonnement, une clé qui signe, un
+   * texte qui permet une action, une place dans l'abonnement ; `null` quand rien ne manque. */
+  missing: "plan" | "key" | "text" | "place" | null;
+}
+
+export function nasRights(ready: ActionsReadiness, id: string): NasRights {
+  const nas = ready.nas.find((n) => n.id === id);
+  const allow = nas?.allow ?? [];
+  const missing: NasRights["missing"] = !ready.plan.done
+    ? "plan"
+    : !allow.length
+      ? "text"
+      : !ready.key.done
+        ? "key"
+        : nas?.state === "waiting"
+          ? "place"
+          : null;
+  return {
+    mode: !allow.length ? "read" : missing ? "held" : "write",
+    allow,
+    missing,
   };
 }

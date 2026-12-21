@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import type { Texts } from "@/i18n";
 import { rememberDeposit } from "@/lib/agents/deposit-memory";
 import {
   type AddReleveurResult,
@@ -10,7 +11,7 @@ import {
   plainLabel,
   validDeposit,
 } from "@/lib/agents/releveur";
-import { addReleveur, releveurState } from "@/lib/agents/setup";
+import { addReleveur, askAgain, releveurState } from "@/lib/agents/setup";
 import { authStore, consoleDataDir } from "@/lib/auth";
 import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
@@ -77,6 +78,20 @@ export async function addReleveurAction(
     revalidatePath("/", "layout");
   }
   return result;
+}
+
+/** « Revérifier maintenant » (2026-12-21) : une lecture de plus demandée au NAS, jamais une
+ * action sur lui. */
+export async function recheckAction(
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: Texts }> {
+  await requireSession();
+  if (typeof id !== "string" || !/^[0-9a-f]{8}$/.test(id))
+    return {
+      ok: false,
+      error: { en: "Invalid request.", fr: "Requête invalide." },
+    };
+  return askAgain(id);
 }
 
 export async function releveurStateAction(

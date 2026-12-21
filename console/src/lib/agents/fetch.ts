@@ -40,6 +40,7 @@ export async function readPath(
       return {
         ok: false,
         status: response.status,
+        code,
         reason: agentProblem(response.status, code),
       };
     }

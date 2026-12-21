@@ -11,6 +11,7 @@ from typing import Any
 from nas_agent.deposit.model import Read, Survey
 from nas_agent.dsm.gateway import (
     DsmError,
+    DsmFirstReading,
     DsmNoAnswer,
     DsmNotKept,
     DsmUnreachable,
@@ -45,6 +46,10 @@ class DepositCaller:
     aucun relevé, ou un relevé trop ancien : NAS injoignable.
     """
 
+    # Lu dans la mémoire du hub, jamais à DSM : la limite d'appels du moteur ne protège plus
+    # DSM ; elle devient un garde-fou contre l'abus (engine, 2026-12-21).
+    reads_from_memory = True
+
     # Le moteur passe les fenêtres de temps telles que le catalogue les déclare (`since`) : la
     # date qu'a calculée le NAS n'est pas celle que calcule le hub.
     relative_windows = True
@@ -60,8 +65,13 @@ class DepositCaller:
         text: Callable[[], str | None] | None = None,
         resting: Callable[[], float | None] | None = None,
         transient: frozenset[str] = frozenset(),
+        refused: Callable[[], tuple[str, int, float] | None] | None = None,
+        known: Callable[[str], bool] | None = None,
     ):
         self._latest = latest
+        # Le hub reconnaît-il ce texte pour sa version (libre, à actions, ou épinglant un programme
+        # qu'il sert encore) : la règle du parc, pour le contrôle « Tâche Fulmar » (2026-12-21).
+        self.known = known
         # Les appels que le hub ne garde qu'en mémoire (`DepositStore.transient`) : absents d'un
         # relevé relu sur le disque après un redémarrage, ils ne sont pas « non pris en charge ».
         self._transient = transient
@@ -76,15 +86,33 @@ class DepositCaller:
         # décision 4 ; les constantes arrivent toutes les 30 secondes).
         self._seen = seen
         self._mute_s = mute_s
+        # Le dernier dépôt refusé (sorte, code, heure), tant qu'aucun de cette sorte n'est passé.
+        self._refused = refused
         self._indexed: tuple[Survey, dict[str, list[Read]]] | None = None
 
     def generation(self) -> tuple[str, int, bool] | None:
         """Le relevé servi en ce moment : le cache du moteur ne garde rien d'un relevé précédent.
         Le repos des disques en fait partie : son début ou sa fin rend caduc un échec retenu (un
-        relevé trop ancien hors repos est servi au repos, et inversement)."""
+        relevé trop ancien hors repos est servi au repos, et inversement). Avant le premier
+        relevé, ses premières constantes aussi : l'échec « rien reçu » ne vaut plus quand le
+        premier relevé est en route."""
         got = self._latest()
+        if got is None:
+            return ("first", 0, False) if self._first_reading() else None
         resting = self._resting is not None and self._resting() is not None
-        return (got[1].boot, got[1].seq, resting) if got else None
+        return (got[1].boot, got[1].seq, resting)
+
+    def _first_reading(self) -> bool:
+        """Aucun relevé encore, mais des constantes récentes : le releveur lance son premier relevé
+        dès qu'il démarre, et il arrive une minute environ après les premières constantes. Un
+        relevé refusé n'arrivera pas ; un NAS muet non plus."""
+        if self._seen is None or self._mute_s is None:
+            return False
+        last = self._seen()
+        if last is None or self._clock() - last > self._mute_s:
+            return False
+        refused = self._refused() if self._refused is not None else None
+        return refused is None or refused[0] != "survey"
 
     def _index(self, survey: Survey) -> dict[str, list[Read]]:
         if self._indexed is None or self._indexed[0] is not survey:
@@ -106,6 +134,8 @@ class DepositCaller:
     ) -> dict[str, Any]:
         got = self._latest()
         if got is None:
+            if self._first_reading():
+                raise DsmFirstReading("The first full reading of this NAS is on its way")
             raise DsmUnreachable("No deposit from this NAS yet")
         received_at, survey = got
         age = self._clock() - received_at

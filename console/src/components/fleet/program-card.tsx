@@ -14,6 +14,7 @@ import {
   programSentence,
   versionOf,
 } from "@/lib/agents/program";
+import { NO_SIGNATURE } from "@/lib/auth/passkey-words";
 import { passkeyGesture, passkeysPossible } from "@/lib/auth/webauthn-browser";
 
 // Le releveur de Fulmar sur chaque NAS (conception 2026-12-13-mise-a-jour-signee) : quelle
@@ -133,8 +134,7 @@ export function ProgramCard({
           rpId: window.location.hostname,
           keys: prepared.keys,
         });
-        if (!assertion)
-          return setError(t("Signature cancelled.", "Signature annulée."));
+        if (!assertion) return setError(NO_SIGNATURE[lang]);
         const done = await approveProgramUpdateAction(
           p.keys,
           p.order,

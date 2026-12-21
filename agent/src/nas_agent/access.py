@@ -22,3 +22,6 @@ class AccessSources:
     link: Literal["releveur", "fixtures", "none"] = "none"
     # L'empreinte du texte qui tourne sur le NAS (releveur) ; None : pas encore de dépôt.
     releveur_text: Callable[[], str | None] | None = None
+    # Le hub reconnaît-il ce texte pour cette version (texte libre, à actions, ou épinglant un
+    # programme qu'il sert encore) ? La même règle que le parc (2026-12-21).
+    releveur_known: Callable[[str], bool] | None = None

@@ -499,7 +499,7 @@ export type ReadKey = keyof Payloads;
 
 export type Read<T> =
   | { ok: true; fetchedAt: string; data: T }
-  | { ok: false; reason: Texts; status?: number };
+  | { ok: false; reason: Texts; status?: number; code?: string };
 
 export type AgentReads = { [K in ReadKey]?: Read<Payloads[K]> };
 

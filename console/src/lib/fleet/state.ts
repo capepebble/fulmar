@@ -11,6 +11,7 @@ export type NasState =
   | "agent_down"
   | "warning"
   | "unknown"
+  | "pending"
   | "ok";
 
 /** Du pire au meilleur. */
@@ -21,6 +22,7 @@ export const NAS_STATE_ORDER: NasState[] = [
   "agent_down",
   "warning",
   "unknown",
+  "pending",
   "ok",
 ];
 
@@ -31,6 +33,7 @@ export const NAS_STATE_LABEL: Record<NasState, Texts> = {
   agent_down: { en: "Agent unreachable", fr: "Agent injoignable" },
   warning: { en: "Warning", fr: "À surveiller" },
   unknown: { en: "Unknown", fr: "Inconnu" },
+  pending: { en: "First reading under way", fr: "Premier relevé en cours" },
   ok: { en: "OK", fr: "OK" },
 };
 
@@ -67,6 +70,8 @@ export function nasState(nas: Nas): NasState {
       return "offline";
     case "denied":
       return "denied";
+    case "pending":
+      return "pending";
     case "ok":
       return checksStatus(nas);
   }
@@ -119,6 +124,7 @@ export function sidebarMark(
   | { kind: "count"; n: number }
   | { kind: "word"; word: "offline" | "waiting" }
   | null {
+  if (status === "pending") return { kind: "word", word: "waiting" };
   if (status === "offline")
     return { kind: "word", word: waiting ? "waiting" : "offline" };
   return issues ? { kind: "count", n: issues } : null;

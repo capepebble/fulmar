@@ -525,7 +525,9 @@ function useDeposit(
   const router = useRouter();
   const [current, setCurrent] = useState<DepositState | null>(null);
   const [expired, setExpired] = useState(false);
-  const linked = Boolean(current?.lastAt);
+  // Relié pour de bon au premier relevé complet, une minute environ après les premières
+  // constantes (vu le 2026-12-17 : « Voir » ouvrait une page vide entre les deux).
+  const linked = Boolean(current?.surveyAt);
   // Au premier relevé, le parc et la barre latérale se relisent : le NAS y a ses voyants.
   useEffect(() => {
     if (linked) router.refresh();
@@ -562,6 +564,27 @@ function Waiting({
   name: string;
   t: (en: string, fr: string) => string;
 }) {
+  if (current?.lastAt && !current.surveyAt)
+    return (
+      <output aria-live="polite" className="flex flex-col gap-1.5">
+        <span className="flex items-center gap-2 font-medium text-[15px]">
+          <span
+            aria-hidden="true"
+            className="size-2 animate-pulse rounded-full bg-ok motion-reduce:animate-none"
+          />
+          {t(
+            `${name} answers. Its first full reading is on its way…`,
+            `${name} répond. Son premier relevé complet arrive…`,
+          )}
+        </span>
+        <span className="text-[14px] text-fg-2">
+          {t(
+            "About a minute: the NAS reads itself once, in full. Nothing else to do, this line changes by itself.",
+            "Une minute environ : le NAS se lit une fois en entier. Plus rien à faire, cette ligne change d'elle-même.",
+          )}
+        </span>
+      </output>
+    );
   if (current?.lastAt)
     return (
       <output className="flex flex-col gap-3">

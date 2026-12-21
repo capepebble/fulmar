@@ -41,9 +41,25 @@ export function fleetSentence(fleet: Nas[], lang: Locale): string {
     (sum, s) => sum + count(s),
     0,
   );
-  // Un NAS à l'état inconnu n'a pas de point à traiter : il se dit à part.
+  // Un NAS à l'état inconnu, ou dont le premier relevé arrive, n'a pas de point à traiter : il
+  // se dit à part.
   const unknown = count("unknown");
-  if (attention === 0 && unknown === 0)
+  const pending = count("pending");
+  const asides = [
+    unknown
+      ? tr(lang, {
+          en: `${unknown} in an unknown state`,
+          fr: `${unknown} à l'état inconnu`,
+        })
+      : null,
+    pending
+      ? tr(lang, {
+          en: `${pending} on ${pending === 1 ? "its" : "their"} first reading`,
+          fr: `${pending} en premier relevé`,
+        })
+      : null,
+  ].filter((x): x is string => x !== null);
+  if (attention === 0 && asides.length === 0)
     return total === 1
       ? tr(lang, { en: "The NAS is fine", fr: "Le NAS va bien" })
       : tr(lang, {
@@ -52,18 +68,13 @@ export function fleetSentence(fleet: Nas[], lang: Locale): string {
         });
   if (attention === 0)
     return tr(lang, {
-      en: `Nothing to handle · ${unknown} NAS in an unknown state`,
-      fr: `Aucun point à traiter · ${unknown} NAS à l'état inconnu`,
+      en: `Nothing to handle · ${asides.map((a) => a.replace(/^(\d+) /, "$1 NAS ")).join(" · ")}`,
+      fr: `Aucun point à traiter · ${asides.map((a) => a.replace(/^(\d+) /, "$1 NAS ")).join(" · ")}`,
     });
-  const unknownPart = unknown
-    ? tr(lang, {
-        en: ` · ${unknown} in an unknown state`,
-        fr: ` · ${unknown} à l'état inconnu`,
-      })
-    : "";
+  const asidePart = asides.map((a) => ` · ${a}`).join("");
   return tr(lang, {
-    en: `${attention} of ${total} NAS ${attention === 1 ? "needs" : "need"} your attention · ${parts.join(", ")}${unknownPart}`,
-    fr: `${attention} NAS sur ${total} ${attention > 1 ? "demandent" : "demande"} votre attention · ${parts.join(", ")}${unknownPart}`,
+    en: `${attention} of ${total} NAS ${attention === 1 ? "needs" : "need"} your attention · ${parts.join(", ")}${asidePart}`,
+    fr: `${attention} NAS sur ${total} ${attention > 1 ? "demandent" : "demande"} votre attention · ${parts.join(", ")}${asidePart}`,
   });
 }
 

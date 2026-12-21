@@ -1,4 +1,4 @@
-import { Plus, Server } from "lucide-react";
+import { FileText, Plus, Server } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { FleetBoard } from "@/components/fleet/fleet-board";
@@ -9,6 +9,7 @@ import { pageLocale } from "@/i18n/locales";
 import { localSetupStatus } from "@/lib/agents/setup";
 import { getFleet, type Nas } from "@/lib/fleet";
 import { boardItem } from "@/lib/fleet/board";
+import { fleetIssues } from "@/lib/fleet/issues";
 import { greenSentence } from "@/lib/fleet/lights";
 import { byState, nasState } from "@/lib/fleet/state";
 import { fleetSentence } from "@/lib/fleet/summary";
@@ -65,6 +66,7 @@ async function Fleet({ lang }: { lang: Locale }) {
   // L'anneau du parc : la part de vert sur tout ce qu'on suit, NAS par NAS additionnés.
   const ok = items.reduce((n, i) => n + i.green.ok, 0);
   const total = items.reduce((n, i) => n + i.green.total, 0);
+  const todo = fleetIssues(fleet, lang).length;
 
   return (
     <>
@@ -76,13 +78,29 @@ async function Fleet({ lang }: { lang: Locale }) {
         readAt={latestRead(fleet)}
         now={now}
         actions={
-          // Dans le moteur, ce NAS sert de hub : on lui ajoute les autres.
-          setup.kind === "enrolled" ? (
-            <Link href="/nas/add" className="btn">
-              <Plus className="size-4" aria-hidden="true" />
-              {tr(lang, { en: "Add a NAS", fr: "Ajouter un NAS" })}
+          <span className="flex flex-wrap gap-2">
+            {/* Ce qu'il y a à faire, d'un geste (2026-12-21) ; le bilan du mois, qui n'est plus
+                dans la barre latérale. */}
+            {todo ? (
+              <Link href="/issues" className="btn btn-primary">
+                {tr(lang, {
+                  en: `See what to do (${todo})`,
+                  fr: `Voir ce qu'il y a à faire (${todo})`,
+                })}
+              </Link>
+            ) : null}
+            <Link href="/reports" className="btn">
+              <FileText className="size-4" aria-hidden="true" />
+              {tr(lang, { en: "Monthly report", fr: "Bilan du mois" })}
             </Link>
-          ) : undefined
+            {/* Dans le moteur, ce NAS sert de hub : on lui ajoute les autres. */}
+            {setup.kind === "enrolled" ? (
+              <Link href="/nas/add" className="btn">
+                <Plus className="size-4" aria-hidden="true" />
+                {tr(lang, { en: "Add a NAS", fr: "Ajouter un NAS" })}
+              </Link>
+            ) : null}
+          </span>
         }
       >
         <span className="flex items-center gap-2.5">

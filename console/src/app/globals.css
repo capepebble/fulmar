@@ -50,6 +50,12 @@
   --shadow-glass:
     0 0 0 0.5px rgb(0 0 0 / 0.08), 0 10px 30px rgb(0 0 0 / 0.07),
     0 1px 3px rgb(0 0 0 / 0.04);
+  /* Verre des contrôles qui flottent (2026-12-17) : léger pour les contrôles segmentés, plus dense
+     pour les boutons et les panneaux où l'on lit. */
+  --glass: rgb(255 255 255 / 0.55);
+  --glass-strong: rgb(255 255 255 / 0.8);
+  --ambient-a: rgb(255 122 40 / 0.07);
+  --ambient-b: rgb(90 200 250 / 0.07);
   --spring: linear(
     0,
     0.0604,
@@ -119,6 +125,10 @@
   --glass-edge: rgb(255 255 255 / 0.1);
   --shadow-glass:
     0 0 0 0.5px rgb(255 255 255 / 0.1), 0 10px 30px rgb(0 0 0 / 0.5);
+  --glass: rgb(72 72 74 / 0.42);
+  --glass-strong: rgb(44 44 46 / 0.82);
+  --ambient-a: rgb(255 138 80 / 0.06);
+  --ambient-b: rgb(100 210 255 / 0.05);
   color-scheme: dark;
 }
 
@@ -166,7 +176,15 @@
     text-size-adjust: 100%;
   }
   body {
-    background: var(--bg);
+    background:
+      radial-gradient(1100px 640px at 0% 0%, var(--ambient-a), transparent 62%),
+      radial-gradient(
+        1000px 700px at 100% 100%,
+        var(--ambient-b),
+        transparent 62%
+      ),
+      var(--bg);
+    /* Pas « fixed » : une capture pleine page (site) coupait la lumière à la hauteur de l'écran. */
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.45;
@@ -295,6 +313,54 @@
     background: var(--off-bg);
     color: var(--off-text);
   }
+  /* Écriture permise : l'orange de Fulmar, le seul endroit où il dit un droit (2026-12-17). */
+  .b-accent {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+
+  /* L'abonnement du hub, au bas de la barre latérale : une plaque de verre dans le verre. */
+  .plan-card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 9px 11px 10px;
+    border-radius: 14px;
+    border: 0.5px solid var(--glass-edge);
+    background: color-mix(in srgb, var(--surface) 58%, transparent);
+    color: var(--fg);
+    transition: background-color 120ms ease;
+  }
+  .plan-card:hover {
+    background: color-mix(in srgb, var(--surface) 85%, transparent);
+    text-decoration: none;
+  }
+  .plan-tier {
+    font-size: 13.5px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .plan-card:not([data-tier="free"]) .plan-tier {
+    color: var(--accent);
+  }
+  .plan-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: var(--off-bg);
+    color: var(--off-text);
+  }
+  .plan-chip:not([data-tier="free"]) {
+    background: var(--accent-bg);
+    color: var(--accent);
+  }
+  .plan-chip:hover {
+    text-decoration: none;
+  }
 
   .dot {
     width: 8px;
@@ -342,8 +408,12 @@
     padding: 0 14px;
     border-radius: 999px;
     border: 0;
-    background: var(--surface);
-    box-shadow: var(--control);
+    background: var(--glass-strong);
+    box-shadow:
+      inset 0 0.5px 0 var(--glass-edge),
+      var(--control);
+    backdrop-filter: blur(16px) saturate(170%);
+    -webkit-backdrop-filter: blur(16px) saturate(170%);
     color: var(--text);
     font: inherit;
     font-size: 13px;
@@ -557,7 +627,12 @@
     gap: 2px;
     padding: 3px;
     border-radius: 999px;
-    background: var(--segmented);
+    background: var(--glass);
+    box-shadow:
+      inset 0 0 0 0.5px var(--glass-edge),
+      0 0 0 0.5px var(--segmented);
+    backdrop-filter: blur(20px) saturate(170%);
+    -webkit-backdrop-filter: blur(20px) saturate(170%);
     overflow-x: auto;
   }
   /* Bord qui s'efface (« scroll edge effect ») du côté où des onglets sont cachés. */
@@ -618,7 +693,12 @@
     display: inline-flex;
     border-radius: 999px;
     padding: 2px;
-    background: var(--segmented);
+    background: var(--glass);
+    box-shadow:
+      inset 0 0 0 0.5px var(--glass-edge),
+      0 0 0 0.5px var(--segmented);
+    backdrop-filter: blur(20px) saturate(170%);
+    -webkit-backdrop-filter: blur(20px) saturate(170%);
     gap: 2px;
   }
   .seg-b {
@@ -673,7 +753,12 @@
     height: 34px;
     padding: 0 14px;
     border-radius: 999px;
-    background: var(--surface);
+    background: var(--glass-strong);
+    box-shadow:
+      inset 0 0.5px 0 var(--glass-edge),
+      var(--control);
+    backdrop-filter: blur(16px) saturate(170%);
+    -webkit-backdrop-filter: blur(16px) saturate(170%);
     color: var(--text);
     font-size: 15px;
     font-weight: 500;
@@ -742,6 +827,9 @@
     color: var(--text-3);
     max-width: 78ch;
   }
+  /* Pastille d'icône des réglages : une seule, sobre, en verre gris, l'icône en encre secondaire
+     (retour d'essai du 2026-12-17 : « pas d'icônes colorées en mode patchwork […] un truc sobre,
+     unique »). La couleur reste aux états. */
   .glyph {
     display: flex;
     align-items: center;
@@ -750,37 +838,14 @@
     height: 28px;
     border-radius: 8px;
     flex: none;
-    color: #fff;
-    background: var(--glyph, #8e8e93);
+    color: var(--text-2);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    box-shadow: inset 0 0 0 0.5px var(--glass-edge);
   }
   .glyph > .icon {
     width: 16px;
     height: 16px;
     stroke-width: 2;
-  }
-  .g-accent {
-    --glyph: var(--brand);
-  }
-  .g-blue {
-    --glyph: #007aff;
-  }
-  .g-green {
-    --glyph: #34c759;
-  }
-  .g-indigo {
-    --glyph: #5856d6;
-  }
-  .g-purple {
-    --glyph: #af52de;
-  }
-  .g-red {
-    --glyph: #ff3b30;
-  }
-  .g-teal {
-    --glyph: #30b0c7;
-  }
-  .g-gray {
-    --glyph: #8e8e93;
   }
   /* Ligne de réglage : pastille, titre et précision, valeur ou geste à droite ; le filet part
      du texte, pas de la pastille. */
@@ -995,10 +1060,18 @@
   :root {
     --blur: var(--bg);
     --sidebar: #ffffff;
+    --glass: var(--surface);
+    --glass-strong: var(--surface);
+    --ambient-a: transparent;
+    --ambient-b: transparent;
   }
   .dark {
     --blur: var(--bg);
     --sidebar: #2c2c2e;
+    --glass: var(--surface);
+    --glass-strong: var(--surface);
+    --ambient-a: transparent;
+    --ambient-b: transparent;
   }
   *,
   *::before,

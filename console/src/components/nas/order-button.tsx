@@ -7,6 +7,7 @@ import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import type { OrderAct, Prepared } from "@/lib/agents/orders";
 import { reasonText } from "@/lib/agents/orders";
+import { NO_SIGNATURE } from "@/lib/auth/passkey-words";
 import { passkeyGesture, passkeysPossible } from "@/lib/auth/webauthn-browser";
 
 // Un ordre signé depuis un point (conception 2026-12-11-ecritures-ordre-signe, section 9) : le hub
@@ -99,8 +100,7 @@ export function OrderButton({
         rpId: window.location.hostname,
         keys: p.keys,
       });
-      if (!assertion)
-        return setError(t("Signature cancelled.", "Signature annulée."));
+      if (!assertion) return setError(NO_SIGNATURE[lang]);
       const result = await submitOrderAction(p.prepared.order ?? "", assertion);
       if (!result.ok) return setError(result.error[lang]);
       setPhase({
@@ -168,8 +168,8 @@ export function OrderButton({
         <span role="status" className="text-[13.5px]">
           {phase.queued
             ? t(
-                "Sent. The NAS checks it and runs it at its next deposit, within 30 seconds; the outcome shows below the checks.",
-                "Envoyé. Le NAS le vérifie et l'exécute à son prochain dépôt, dans les 30 secondes ; l'issue s'affiche au-dessus des points.",
+                "Sent. The NAS checks it and runs it within 30 seconds; the outcome shows in its To do tab. The line clears at the next full reading: a minute after the action from Fulmar 0.4.3 on, ten minutes before.",
+                "Envoyé. Le NAS le vérifie et l'exécute dans les 30 secondes ; l'issue s'affiche dans son onglet À faire. La ligne s'efface au relevé complet suivant : une minute après l'action à partir de Fulmar 0.4.3, dix minutes avant.",
               )
             : phase.refused.map((r) => reasonText(r.reason, lang)).join(" ; ")}
         </span>

@@ -23,6 +23,7 @@ import {
 
 // 30 s de vie ; « Relire » n'oublie que les lectures d'au moins 5 s.
 const cache = new ReadCache<Nas>({ ttlMs: 30_000, minForgetMs: 5_000 });
+const PENDING_KEEP_MS = 3_000;
 
 async function readAgent(agent: AgentConfig, lang: Locale): Promise<Nas> {
   const token = agentToken(agent);
@@ -89,6 +90,13 @@ export function loadNas(agent: AgentConfig, lang: Locale): Promise<Nas> {
   if (hit) return hit;
   const nas = readAgent(agent, lang);
   cache.set(key, nas);
+  // Premier relevé en route : il arrive dans la minute, la page doit le montrer sans attendre
+  // les 30 secondes de la mémoire.
+  nas
+    .then((n) => {
+      if (n.agent.kind === "pending") cache.expireIn(key, nas, PENDING_KEEP_MS);
+    })
+    .catch(() => undefined);
   return nas;
 }
 

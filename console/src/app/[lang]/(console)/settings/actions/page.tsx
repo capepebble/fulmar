@@ -1,16 +1,15 @@
-import { PackageCheck, ShieldCheck } from "lucide-react";
+import { PackageCheck } from "lucide-react";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { ActionsSteps } from "@/components/settings/actions-steps";
+import { PlanHero } from "@/components/settings/plan-hero";
 import { Group, Row } from "@/components/ui/settings";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
-import { actionsReadiness } from "@/lib/agents/actions-ready";
-import { fleetMembers, isHub } from "@/lib/agents/config";
-import { fleetAllow, licenceStatus } from "@/lib/agents/setup";
-import { authStore, passwordMode } from "@/lib/auth";
-import { writerKeys } from "@/lib/auth/writer-keys";
+import { isHub } from "@/lib/agents/config";
+import { hubReadiness } from "@/lib/agents/rights";
+import { licenceStatus } from "@/lib/agents/setup";
 
 type Props = { params: Promise<{ lang: string }> };
 
@@ -44,34 +43,11 @@ async function Actions({ lang }: { lang: Locale }) {
         )}
       </p>
     );
-  const [licence, allow] = await Promise.all([licenceStatus(), fleetAllow()]);
-  const ready = actionsReadiness({
-    licence,
-    writers: passwordMode() ? writerKeys(authStore().passkeys()).length : 0,
-    nas: fleetMembers().map((m) => ({ id: m.id, name: m.name })),
-    allow,
-  });
+  const [licence, ready] = await Promise.all([licenceStatus(), hubReadiness()]);
+  if (!ready) return null;
   return (
     <>
-      <div className="flex flex-col gap-1.5 px-1.5">
-        <p className="m-0 font-semibold text-[19px] leading-[1.25] tracking-[-0.02em]">
-          {ready.ready
-            ? t(
-                "Ready: you can act on your NAS from here",
-                "Prêt : vous pouvez agir sur vos NAS d'ici",
-              )
-            : t(
-                `${ready.left} ${ready.left === 1 ? "step" : "steps"} left to act on your NAS from here`,
-                `Encore ${ready.left} étape${ready.left > 1 ? "s" : ""} pour agir sur vos NAS d'ici`,
-              )}
-        </p>
-        <p className="m-0 max-w-[64ch] text-[14px] text-fg-2 leading-[1.45]">
-          {t(
-            "Update DSM and its packages, close SSH or Telnet: three actions, each on an order you sign, that the NAS checks itself. Never a DSM password, never a free command.",
-            "Mettre à jour DSM et ses paquets, fermer SSH ou Telnet : trois actions, chacune sur un ordre que vous signez, que le NAS vérifie lui-même. Jamais de mot de passe de DSM, jamais de commande libre.",
-          )}
-        </p>
-      </div>
+      <PlanHero ready={ready} lang={lang} />
 
       <ActionsSteps ready={ready} licence={licence} lang={lang} />
 
@@ -79,21 +55,10 @@ async function Actions({ lang }: { lang: Locale }) {
         <Group label={t("Where to act", "Où agir")}>
           <Row
             icon={PackageCheck}
-            tone="accent"
-            title={t("Updates", "Mises à jour")}
+            title={t("To do", "À faire")}
             detail={t(
-              "DSM and packages, NAS by NAS or all at once",
-              "DSM et les paquets, NAS par NAS ou d'un coup",
-            )}
-            href="/updates"
-          />
-          <Row
-            icon={ShieldCheck}
-            tone="green"
-            title={t("To handle", "À traiter")}
-            detail={t(
-              "SSH or Telnet left open: the check of the NAS carries the button that closes it",
-              "SSH ou Telnet resté ouvert : le point du NAS porte le bouton qui le ferme",
+              "Updates and open accesses: each line carries the button that settles it",
+              "Mises à jour et accès ouverts : chaque ligne porte le bouton qui la règle",
             )}
             href="/issues"
           />

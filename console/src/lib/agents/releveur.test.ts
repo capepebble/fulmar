@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   addedReleveur,
   allowFrom,
+  canRecheck,
   depositAddress,
   depositSilence,
   depositState,
   NO_WRITER_KEY,
+  nextReading,
   textWaiting,
   validDeposit,
   viaTailscale,
@@ -106,13 +108,65 @@ describe("où en est un NAS relié", () => {
   it("lit le dernier dépôt, le dernier refus et si le texte est celui de la version", () => {
     expect(depositState(fleet, "3f9a2c10")).toEqual({
       lastAt: "2026-12-08T10:01:00+00:00",
+      // Un hub qui ne dit pas son dernier relevé complet : le dernier dépôt en tient lieu.
+      surveyAt: "2026-12-08T10:01:00+00:00",
       refused: null,
       textCurrent: true,
       restSince: null,
       allow: [],
       relay: false,
       textPendingSince: null,
+      againPending: false,
+      programN: null,
     });
+  });
+
+  it("dit si une revérification attend, et la version du programme qui tourne", () => {
+    const asked = {
+      nas: [
+        {
+          id: "3f9a2c10",
+          deposit: {
+            last_at: "2026-12-21T10:00:00+00:00",
+            again_pending: true,
+            program_n: 4003,
+          },
+        },
+      ],
+    };
+    expect(depositState(asked, "3f9a2c10")).toMatchObject({
+      againPending: true,
+      programN: 4003,
+    });
+  });
+
+  it("dit qu'un NAS qu'on vient de relier attend son premier relevé complet", () => {
+    const first = {
+      nas: [
+        {
+          id: "3f9a2c10",
+          deposit: {
+            last_at: "2026-12-17T09:40:00+00:00",
+            survey_at: null,
+          },
+        },
+      ],
+    };
+    expect(depositState(first, "3f9a2c10")?.surveyAt).toBeNull();
+    const done = {
+      nas: [
+        {
+          id: "3f9a2c10",
+          deposit: {
+            last_at: "2026-12-17T09:41:30+00:00",
+            survey_at: "2026-12-17T09:41:00+00:00",
+          },
+        },
+      ],
+    };
+    expect(depositState(done, "3f9a2c10")?.surveyAt).toBe(
+      "2026-12-17T09:41:00+00:00",
+    );
   });
 
   it("dit qu'un NAS passe par le relais", () => {
@@ -143,12 +197,15 @@ describe("où en est un NAS relié", () => {
     };
     expect(depositState(refused, "3f9a2c10")).toEqual({
       lastAt: null,
+      surveyAt: null,
       refused: { kind: "survey", code: 413, at: "2026-12-08T10:02:00Z" },
       textCurrent: null,
       restSince: null,
       allow: [],
       relay: false,
       textPendingSince: null,
+      againPending: false,
+      programN: null,
     });
   });
 
@@ -183,12 +240,15 @@ describe("un NAS qui ne dépose pas", () => {
   const now = new Date("2026-12-11T21:00:00Z");
   const state = (lastAt: string | null) => ({
     lastAt,
+    surveyAt: lastAt,
     refused: null,
     textCurrent: null,
     restSince: null,
     allow: [],
     relay: false,
     textPendingSince: null,
+    againPending: false,
+    programN: null,
   });
 
   it("n'a encore rien déposé", () => {
@@ -274,12 +334,15 @@ describe("viaTailscale", () => {
 describe("un texte préparé qui attend son NAS", () => {
   const base = {
     lastAt: "2026-12-16T09:18:07+00:00",
+    surveyAt: "2026-12-16T09:18:07+00:00",
     refused: null,
     textCurrent: false,
     restSince: null,
     allow: [],
     relay: false,
     textPendingSince: "2026-12-16T09:15:22+00:00",
+    againPending: false,
+    programN: null,
   };
 
   it("rien n'attend sans texte préparé", () => {
@@ -323,5 +386,42 @@ describe("un texte préparé qui attend son NAS", () => {
     expect(depositState(fleet, "3f9a2c10")?.textPendingSince).toBe(
       "2026-12-16T09:15:22+00:00",
     );
+  });
+});
+
+describe("le prochain relevé complet", () => {
+  // Le NAS envoie son relevé complet toutes les dix minutes ; disques au repos, il attend leur
+  // réveil, six heures au plus. « Revérifier maintenant » le demande aux programmes 0.4.3 et plus.
+  const state = {
+    lastAt: "2026-12-21T10:00:30+00:00",
+    surveyAt: "2026-12-21T10:00:00+00:00",
+    refused: null,
+    textCurrent: true,
+    restSince: null,
+    allow: [],
+    relay: false,
+    textPendingSince: null,
+    againPending: false,
+    programN: 4003,
+  };
+
+  it("dix minutes après le dernier, ou au réveil des disques, six heures au plus", () => {
+    const now = new Date("2026-12-21T10:03:00Z");
+    expect(nextReading(state, now)).toEqual({
+      kind: "due",
+      at: "2026-12-21T10:10:00.000Z",
+    });
+    expect(
+      nextReading({ ...state, restSince: "2026-12-21T10:02:00+00:00" }, now),
+    ).toEqual({ kind: "rest", at: "2026-12-21T16:00:00.000Z" });
+    expect(nextReading({ ...state, surveyAt: null }, now)).toBeNull();
+    expect(nextReading(null, now)).toBeNull();
+  });
+
+  it("revérifier : seulement un programme qui sait le faire (0.4.3 et plus)", () => {
+    expect(canRecheck(state)).toBe(true);
+    expect(canRecheck({ ...state, programN: 4002 })).toBe(false);
+    expect(canRecheck({ ...state, programN: null })).toBe(false);
+    expect(canRecheck(null)).toBe(false);
   });
 });

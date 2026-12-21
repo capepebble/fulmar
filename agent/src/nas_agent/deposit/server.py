@@ -72,11 +72,18 @@ class DepositGate:
         # Un seul dépôt en cours par NAS et par sorte : un NAS pris ne multiplie pas les décodages.
         self.busy: set[tuple[str, str]] = set()
 
-    def refused(self, member: str, kind: str, status: int) -> int:
+    def refused(self, member: str, kind: str, status: int, reason: str = "") -> int:
         """Un dépôt illisible ou trop gros se voit : gardé pour la console, et au journal. Rien de
-        ce qu'a envoyé le NAS n'entre dans le message."""
+        ce qu'a envoyé le NAS n'entre dans le message : `reason` est le contrôle du hub qui a
+        échoué (une étiquette à nous, retour d'essai du 2026-12-21)."""
         self.store.refuse(member, kind, status)
-        log.warning("Deposit refused: member=%s kind=%s status=%d", member, kind, status)
+        log.warning(
+            "Deposit refused: member=%s kind=%s status=%d%s",
+            member,
+            kind,
+            status,
+            f" reason={reason}" if reason else "",
+        )
         return status
 
     def process(self, member: str, kind: str, body: bytes) -> tuple[int, dict[str, Any] | None]:
@@ -88,8 +95,14 @@ class DepositGate:
             got = parse(kind, json.loads(gunzip(body, MAX_RAW[kind])))
         except TooLarge:
             return self.refused(member, kind, 413), None
-        except (Invalid, ValueError, RecursionError, zlib.error):
-            return self.refused(member, kind, 400), None
+        except Invalid as err:
+            return self.refused(member, kind, 400, str(err).removeprefix("Invalid deposit: ")), None
+        except ValueError:
+            return self.refused(member, kind, 400, "json"), None
+        except RecursionError:
+            return self.refused(member, kind, 400, "too deep"), None
+        except zlib.error:
+            return self.refused(member, kind, 400, "gzip"), None
         status = store.accept(member, got)
         if status == 204 and isinstance(got, Vitals):
             history = self.history_for(member)
@@ -108,8 +121,13 @@ class DepositGate:
             # La mise à jour proposée à ce NAS, tant qu'il ne la tourne pas (conception
             # 2026-12-13-mise-a-jour-signee) : signée par Cape Pebble et par ce hub.
             offer = store.update_for(member)
-            if orders or offer:
+            # « Revérifier maintenant » (2026-12-21) : joint aux constantes ; un relevé complet
+            # arrivé entre-temps l'efface.
+            again = store.take_again(member) and isinstance(got, Vitals)
+            if orders or offer or again:
                 answer: dict[str, Any] = {"o": orders}
+                if again:
+                    answer["s"] = 1
                 if orders:
                     # Le jeton du jour part avec les ordres : sans lui, le NAS n'en lit aucun.
                     token = self.licence.token_for_answer() if self.licence is not None else None

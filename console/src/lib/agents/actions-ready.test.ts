@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { actionsReadiness } from "./actions-ready";
+import { actionsReadiness, nasRights } from "./actions-ready";
 import type { LicenceState } from "./licence";
 
 const licence = (over: Partial<LicenceState> = {}): LicenceState => ({
@@ -121,4 +121,90 @@ describe("où en sont les actions", () => {
     expect(r.next).toBe("nas");
     expect(r.ready).toBe(false);
   });
+});
+
+// Retour d'essai du 2026-12-17 : « je ne comprends pas si j'ai l'option Pro et si je peux écrire ». Un
+// mot pour le hub (gratuit, Perso, Pro) et un mot par NAS (lecture seule, lecture et écriture,
+// écriture en attente), les mêmes partout, avec ce qui manque.
+describe("droits du hub et de chaque NAS", () => {
+  test("gratuit : tout en lecture seule, l'abonnement manque", () => {
+    const r = actionsReadiness({ licence: null, writers: 1, nas, allow: {} });
+    expect(r.tier).toBe("free");
+    expect(r.writable).toBe(0);
+    expect(nasRights(r, "aaaaaaaa")).toEqual({
+      mode: "read",
+      allow: [],
+      missing: "plan",
+    });
+  });
+
+  test("Pro, clé, un NAS autorisé : il écrit, l'autre reste en lecture seule", () => {
+    const r = actionsReadiness({
+      licence: licence({ plan: "pro" }),
+      writers: 1,
+      nas,
+      allow: { aaaaaaaa: ["dsm.update", "packages.update"] },
+    });
+    expect(r.tier).toBe("pro");
+    expect(r.writable).toBe(1);
+    expect(nasRights(r, "aaaaaaaa")).toEqual({
+      mode: "write",
+      allow: ["dsm.update", "packages.update"],
+      missing: null,
+    });
+    expect(nasRights(r, "bbbbbbbb")).toEqual({
+      mode: "read",
+      allow: [],
+      missing: "text",
+    });
+  });
+
+  test("un texte qui permet, sans clé qui signe : écriture en attente de la clé", () => {
+    const r = actionsReadiness({
+      licence: licence({ plan: "perso" }),
+      writers: 0,
+      nas,
+      allow: { aaaaaaaa: ["access.close"] },
+    });
+    expect(r.tier).toBe("perso");
+    expect(r.writable).toBe(0);
+    expect(nasRights(r, "aaaaaaaa")).toMatchObject({
+      mode: "held",
+      missing: "key",
+    });
+  });
+
+  test("un texte qui permet, abonnement retiré : en attente de l'abonnement", () => {
+    const r = actionsReadiness({
+      licence: null,
+      writers: 1,
+      nas,
+      allow: { aaaaaaaa: ["access.close"] },
+    });
+    expect(nasRights(r, "aaaaaaaa")).toMatchObject({
+      mode: "held",
+      missing: "plan",
+    });
+  });
+
+  test("un NAS sans place dans l'abonnement : en attente d'une place", () => {
+    const r = actionsReadiness({
+      licence: licence({ waiting: ["aaaaaaaa"] }),
+      writers: 1,
+      nas,
+      allow: { aaaaaaaa: ["dsm.update"] },
+    });
+    expect(nasRights(r, "aaaaaaaa")).toMatchObject({
+      mode: "held",
+      missing: "place",
+    });
+  });
+
+  test("un NAS que le hub ne connaît pas est en lecture seule", () =>
+    expect(
+      nasRights(
+        actionsReadiness({ licence: licence(), writers: 1, nas, allow: {} }),
+        "cccccccc",
+      ).mode,
+    ).toBe("read"));
 });

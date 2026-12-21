@@ -13,6 +13,12 @@ describe("refus de l'API d'un agent", () => {
     });
   });
 
+  it("dit qu'un NAS qu'on vient de relier attend son premier relevé", () => {
+    expect(agentProblem(503, "first_reading").fr).toBe(
+      "503 : premier relevé en route",
+    );
+  });
+
   it("dit qu'une lecture gardée en mémoire seulement revient au relevé suivant", () => {
     expect(agentProblem(503, "not_kept")).toEqual({
       en: "503: not kept",

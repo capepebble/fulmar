@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { type Locale, tr } from "@/i18n";
+import { type ActionsReadiness, nasRights } from "@/lib/agents/actions-ready";
 import type { WriteAct } from "@/lib/agents/releveur";
+import { TIER_LABEL } from "@/lib/agents/rights-words";
 import { OrderButton } from "../nas/order-button";
-import { nasHref } from "../shell/nav";
+import { RightsChip } from "../rights/rights-chip";
+import { nasHref, nasSettingsHref } from "../shell/nav";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
 
@@ -29,7 +32,7 @@ export function UpdatesBoard({
   fleet,
   unread,
   allow = {},
-  actionsLeft = null,
+  ready = null,
 }: {
   lang: Locale;
   fleet: UpdatableNas[];
@@ -37,8 +40,8 @@ export function UpdatesBoard({
   unread: { id: string; name: string }[];
   /** Les actions que le texte de chaque NAS relié permet sur ordre signé. */
   allow?: Record<string, WriteAct[]>;
-  /** Les étapes qui restent avant d'agir d'ici (Réglages › Actions) ; null : pas de hub. */
-  actionsLeft?: number | null;
+  /** Où en est ce hub pour écrire (Réglages › Actions) ; null : pas de hub. */
+  ready?: ActionsReadiness | null;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const waiting = fleet.filter((n) => n.dsm || n.packages.length);
@@ -136,7 +139,20 @@ export function UpdatesBoard({
                 {nas.name}
               </Link>
             }
-            meta={nas.model}
+            meta={
+              ready ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  {nas.model}
+                  <RightsChip
+                    mode={nasRights(ready, nas.id).mode}
+                    lang={lang}
+                    href={`${nasSettingsHref(nas.id)}#droits`}
+                  />
+                </span>
+              ) : (
+                nas.model
+              )
+            }
           />
           {nas.dsm ? (
             <div className="row justify-between gap-3 py-2.5">
@@ -182,25 +198,35 @@ export function UpdatesBoard({
             "Paquets : Centre de paquets › Installés, puis Mettre à jour. Un paquet s'arrête le temps de sa mise à jour.",
           )}
         </p>
-        {actionsLeft === null ? null : (
+        {ready === null ? null : (
           <Link href="/settings/actions" className="row srow-sep">
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="font-medium">
-                {t(
-                  "From here, on an order you sign",
-                  "D'ici, sur un ordre que vous signez",
-                )}
-              </span>
-              <span className="meta">
-                {actionsLeft === 0
+                {ready.tier === "free"
                   ? t(
-                      "Ready: the Update button shows on each NAS you allowed",
-                      "Prêt : le bouton Mettre à jour s'affiche sur chaque NAS autorisé",
+                      "Free: read only, you update in DSM",
+                      "Gratuit : lecture seule, vous mettez à jour dans DSM",
                     )
                   : t(
-                      `${actionsLeft} ${actionsLeft === 1 ? "step" : "steps"} left: plan, passkey, NAS allowed`,
-                      `Encore ${actionsLeft} étape${actionsLeft > 1 ? "s" : ""} : abonnement, clé d'accès, NAS autorisés`,
+                      `${TIER_LABEL[ready.tier].en}: from here, on an order you sign`,
+                      `${TIER_LABEL[ready.tier].fr} : d'ici, sur un ordre que vous signez`,
                     )}
+              </span>
+              <span className="meta">
+                {ready.tier === "free"
+                  ? t(
+                      "With Perso or Pro, update from here on an order you sign. Switch to Perso or Pro",
+                      "Avec Perso ou Pro, mettez à jour d'ici sur un ordre que vous signez. Passer à Perso ou Pro",
+                    )
+                  : ready.left === 0
+                    ? t(
+                        "Ready: the Update button shows on each NAS in read and write",
+                        "Prêt : le bouton Mettre à jour s'affiche sur chaque NAS en lecture et écriture",
+                      )
+                    : t(
+                        `${ready.left} ${ready.left === 1 ? "step" : "steps"} left: passkey, NAS allowed`,
+                        `Encore ${ready.left} étape${ready.left > 1 ? "s" : ""} : clé d'accès, NAS autorisés`,
+                      )}
               </span>
             </span>
             <span className="chev" aria-hidden="true">

@@ -288,6 +288,7 @@ def build_runtime(
         fleet_size=lambda: len(fleet.members) if fleet is not None else None,
         link="releveur" if caller is not None else "fixtures" if fixtures is not None else "none",
         releveur_text=getattr(caller, "text", None),
+        releveur_known=getattr(caller, "known", None),
     )
 
     @asynccontextmanager
