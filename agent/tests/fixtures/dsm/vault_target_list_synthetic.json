@@ -1,0 +1,52 @@
+{
+  "_synthetic": true,
+  "_source": "Champs lus dans l'interface de Hyper Backup Vault 4 (backup_server.js), valeurs inventées ; à confirmer sur une vraie réponse.",
+  "target_list": [
+    {
+      "target_id": "bureau_1.hbk",
+      "share": "sauvegardes",
+      "target_name": "bureau_1.hbk",
+      "target_path": "/volume1/sauvegardes/bureau_1.hbk",
+      "used_size": 1932735283200,
+      "computing_size": false,
+      "status": "idle",
+      "client_ip": "192.0.2.10",
+      "start_time": 0,
+      "duration": 0,
+      "last_backup_start_time": 1797800400,
+      "last_backup_duration": 1260,
+      "is_resumable": false,
+      "is_enc": true,
+      "uni_key": "u1"
+    },
+    {
+      "target_id": "atelier_2.hbk",
+      "share": "sauvegardes",
+      "target_name": "atelier_2.hbk",
+      "target_path": "/volume1/sauvegardes/atelier_2.hbk",
+      "used_size": 536870912000,
+      "computing_size": false,
+      "status": "backuping",
+      "client_ip": "192.0.2.11",
+      "start_time": 1797870000,
+      "duration": 420,
+      "last_backup_start_time": 1797783600,
+      "last_backup_duration": 900,
+      "is_resumable": false,
+      "is_enc": false,
+      "uni_key": "u2",
+      "progress": {"step": "data_backup", "progress": 37}
+    },
+    {
+      "target_id": "ancien_3.hbk",
+      "share": "archives",
+      "target_name": "ancien_3.hbk",
+      "target_path": "/volume2/archives/ancien_3.hbk",
+      "used_size": "oops",
+      "status": "idle",
+      "last_backup_start_time": 1790000000,
+      "last_backup_duration": 3600,
+      "is_enc": false
+    }
+  ]
+}

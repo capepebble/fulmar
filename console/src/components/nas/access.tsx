@@ -288,7 +288,12 @@ export function AccessSection({
         </div>
       </div>
       {view.link === "releveur" || view.demo ? (
-        <ReleveurTools nasId={nasId} host={host} lang={lang} />
+        <ReleveurTools
+          nasId={nasId}
+          host={host}
+          lang={lang}
+          demo={Boolean(view.demo)}
+        />
       ) : null}
       <Journal view={view} lang={lang} now={now} tz={tz} />
     </div>

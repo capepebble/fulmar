@@ -14,11 +14,22 @@ export function ago(minutes: number, locale: Locale): string {
   return `il y a ${duration(minutes, locale)}`;
 }
 
-/** Durée sans « il y a » : « 3 h 12 », « 3 h 12 min ». */
+/** Durée sans « il y a » : « 3 h 12 », « 3 h 12 min » ; au-delà de deux jours, en jours, puis
+ * en mois à partir de deux mois et en années à partir de deux ans (« 14 123 h » se lisait mal,
+ * retour d'essai du 2026-12-21). */
 export function duration(minutes: number, locale: Locale): string {
   if (minutes < 1)
     return locale === "en" ? "under a minute" : "moins d'une minute";
   if (minutes < 60) return `${minutes} min`;
+  if (minutes >= 48 * 60) {
+    const days = Math.round(minutes / (24 * 60));
+    if (days < 60) return plural(days, "jour", "jours", locale, "day", "days");
+    const months = Math.round(days / 30.44);
+    if (months < 24)
+      return plural(months, "mois", "mois", locale, "month", "months");
+    const years = Math.round(days / 365.25);
+    return plural(years, "an", "ans", locale, "year", "years");
+  }
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   if (!m) return `${h} h`;
@@ -33,9 +44,13 @@ export function plural(
   one: string,
   many: string,
   locale: Locale,
+  enOne?: string,
+  enMany?: string,
 ): string {
   const single = locale === "en" ? n === 1 : n <= 1;
-  return `${number(n, 0, locale)} ${single ? one : many}`;
+  const [o, m] =
+    locale === "en" && enOne ? [enOne, enMany ?? enOne] : [one, many];
+  return `${number(n, 0, locale)} ${single ? o : m}`;
 }
 
 const NNBSP = "\u202f";

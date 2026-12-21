@@ -296,7 +296,7 @@ export function formatAgo(
   return formatDateTime(at, now, tz, locale);
 }
 
-/** Durée écoulée depuis un instant : « il y a 72 h 21 ». */
+/** Durée écoulée depuis un instant : « il y a 3 h 12 », « il y a 3 jours ». */
 export function since(
   at: string | null | undefined,
   now: Date,

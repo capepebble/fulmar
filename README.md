@@ -6,9 +6,9 @@ Fulmar reads your NAS around the clock and tells you plainly what is fine, what 
 
 ## What it checks
 
-49 checks, each with a clear verdict and what to do next:
+50 checks, each with a clear verdict and what to do next:
 
-- **Backups**: Hyper Backup and Active Backup for Business tasks, failures, staleness, the 3-2-1 rule.
+- **Backups**: Hyper Backup and Active Backup for Business tasks, failures, staleness, the 3-2-1 rule; on the receiving side, the copies Hyper Backup Vault receives.
 - **Disks and storage**: failing or worn disks, pool health and redundancy, scrubbing, snapshots, encrypted folders left unmounted, when each volume will be full.
 - **Security**: Synology security advisories that affect your DSM and packages, the end of life of your model, SSH and Telnet left open, firewall, HTTPS, two-factor for administrators, certificates, failed logins and unusual file activity.
 - **Vitals**: CPU, memory, temperatures, with their history kept by the engine, at your place.

@@ -10,7 +10,7 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,7 +26,7 @@ from nas_agent.catalog.model import (
     OpRefused,
     SubResult,
 )
-from nas_agent.config import Settings
+from nas_agent.config import AuditThresholds, Settings
 from nas_agent.dsm.gateway import (
     DsmCaller,
     DsmError,
@@ -146,6 +146,15 @@ class Engine:
         self.access: Any = None
         # Journal des verdicts (bilan du mois) ; None : aucun incident gardé.
         self.verdicts: Any = None
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    def set_audit(self, audit: AuditThresholds) -> None:
+        """Les seuils des contrôles, changés sans redémarrer : ceux d'un volume, posés dans la
+        console (2026-12-21). Le reste des réglages ne bouge pas."""
+        self._settings = replace(self._settings, audit=audit)
 
     def _record(self, **fields: Any) -> None:
         try:

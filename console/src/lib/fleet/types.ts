@@ -72,6 +72,8 @@ export interface Pool {
   name: string;
   raid: string;
   status: string;
+  /** Ce que DSM fait sur le groupe en ce moment (nettoyage, réparation), et où il en est. */
+  activity?: { label: string; short: string; pct: number | null };
 }
 
 export interface Disk {
@@ -305,9 +307,24 @@ export interface Nas {
   activeBackup?: AbbInfo | null;
   /** Microsoft 365 et Google Workspace ; `null` sans aucun des deux paquets. */
   cloudBackups?: CloudBackupsInfo | null;
+  /** Hyper Backup Vault ; `null` sans le paquet ou sans lecture. */
+  vault?: VaultInfo | null;
 }
 
 /** Une tâche Active Backup for Microsoft 365 ou for Google Workspace. */
+/** Hyper Backup Vault (2026-12-21) : ce que ce NAS reçoit d'autres NAS. */
+export interface VaultInfo {
+  targets: {
+    name: string;
+    share: string | null;
+    running: boolean;
+    pct: number | null;
+    usedBytes: number | null;
+    encrypted: boolean | null;
+    lastBackupAt: string | null;
+  }[];
+}
+
 export interface CloudBackupsInfo {
   tasks: {
     suite: "microsoft365" | "google_workspace";

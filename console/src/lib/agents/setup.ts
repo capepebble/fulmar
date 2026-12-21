@@ -4,6 +4,7 @@ import "server-only";
 
 import { connection } from "next/server";
 import type { Texts } from "@/i18n";
+import type { VolumeLimit, VolumeLimits } from "@/lib/fleet/volume-limits";
 import { agentToken, localAgent } from "./config";
 import {
   type OrderRow,
@@ -40,7 +41,7 @@ async function call(
   path: string,
   body?: Record<string, unknown>,
   timeoutMs = 10_000,
-  method: "GET" | "POST" | "DELETE" = body ? "POST" : "GET",
+  method: "GET" | "POST" | "PUT" | "DELETE" = body ? "POST" : "GET",
 ): Promise<Reply | { failure: Texts }> {
   const agent = localAgent();
   const token = agent ? agentToken(agent) : undefined;
@@ -177,6 +178,82 @@ export async function askAgain(
         fr: "Demandé il y a un instant : vous pourrez redemander dans quelques minutes.",
       },
     };
+  return { ok: false, error: refusal(reply) };
+}
+
+/** Un jeton d'IA ou d'outil d'un NAS du hub, tel que le hub le liste (jamais son secret). */
+export interface AiToken {
+  id: string;
+  label: string;
+  scopes: string[];
+  created_at: string;
+  expires_at: string;
+  last_used_at: string | null;
+  revoked: boolean;
+}
+
+export async function listAiTokens(id: string): Promise<AiToken[] | null> {
+  const reply = await call(`/fleet/${encodeURIComponent(id)}/tokens`);
+  if ("failure" in reply || reply.status !== 200) return null;
+  return (reply.body as { tokens?: AiToken[] }).tokens ?? [];
+}
+
+/** « Brancher une IA » (2026-12-21) : un jeton en lecture, que le hub ne montre qu'une fois. */
+export async function createAiToken(
+  id: string,
+  label: string,
+): Promise<
+  { ok: true; token: string; expiresAt: string } | { ok: false; error: Texts }
+> {
+  const reply = await call(`/fleet/${encodeURIComponent(id)}/tokens`, {
+    label,
+  });
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status === 201) {
+    const body = reply.body as { token?: string; expires_at?: string };
+    if (body.token)
+      return { ok: true, token: body.token, expiresAt: body.expires_at ?? "" };
+  }
+  return { ok: false, error: refusal(reply) };
+}
+
+export async function revokeAiToken(
+  id: string,
+  tokenId: string,
+): Promise<{ ok: true } | { ok: false; error: Texts }> {
+  const reply = await call(
+    `/fleet/${encodeURIComponent(id)}/tokens/${encodeURIComponent(tokenId)}`,
+    undefined,
+    10_000,
+    "DELETE",
+  );
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status === 204) return { ok: true };
+  return { ok: false, error: refusal(reply) };
+}
+
+/** Les seuils propres aux volumes d'un NAS du hub, et la règle commune (2026-12-21). */
+export async function readVolumeLimits(
+  id: string,
+): Promise<VolumeLimits | null> {
+  const reply = await call(`/fleet/${encodeURIComponent(id)}/volume-limits`);
+  if ("failure" in reply || reply.status !== 200) return null;
+  return reply.body as unknown as VolumeLimits;
+}
+
+export async function saveVolumeLimits(
+  id: string,
+  volumes: Record<string, VolumeLimit>,
+): Promise<{ ok: true; limits: VolumeLimits } | { ok: false; error: Texts }> {
+  const reply = await call(
+    `/fleet/${encodeURIComponent(id)}/volume-limits`,
+    { volumes },
+    10_000,
+    "PUT",
+  );
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status === 200)
+    return { ok: true, limits: reply.body as unknown as VolumeLimits };
   return { ok: false, error: refusal(reply) };
 }
 

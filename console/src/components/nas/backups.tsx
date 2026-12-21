@@ -5,6 +5,7 @@ import { TaskStrip } from "../backup/task-strip";
 import { Card, CardHeader } from "../ui/card";
 import { ActiveBackupCard } from "./active-backup";
 import { CloudBackupsCard } from "./cloud-backups";
+import { VaultCard } from "./vault";
 
 const OUTCOME: Record<"success" | "failure" | "partial", Texts> = {
   success: { en: "succeeded", fr: "réussie" },
@@ -67,6 +68,9 @@ export function BackupsSection({
           checks={nas.checks}
           now={now}
         />
+      ) : null}
+      {nas.vault ? (
+        <VaultCard lang={lang} info={nas.vault} checks={nas.checks} now={now} />
       ) : null}
       {recent.length ? (
         <Card labelledBy="journal">

@@ -91,6 +91,10 @@ function newOk(lang: Locale, model: string): Verdicts {
       "Copies off the NAS encrypted.",
       "Copies hors du NAS chiffrées.",
     ),
+    "backup.vault_received": ok(
+      "Not applicable: this NAS receives no backup.",
+      "Sans objet : ce NAS ne reçoit aucune sauvegarde.",
+    ),
     "backup.abb_devices": ok(
       "Not applicable: no Active Backup task.",
       "Sans objet : aucune tâche Active Backup.",
@@ -869,7 +873,19 @@ function base(lang: Locale): DemoBase[] {
           status: "normal",
         },
       ],
-      pools: [{ name: pool1, raid: "SHR", status: "normal" }],
+      pools: [
+        {
+          name: pool1,
+          raid: "SHR",
+          status: "background_scrubbing",
+          // Un nettoyage des données planifié, en cours : « En cours » le montre (2026-12-21).
+          activity: {
+            label: t({ en: "Data scrubbing", fr: "Nettoyage des données" }),
+            short: t({ en: "Scrubbing", fr: "Nettoyage" }),
+            pct: 42.6,
+          },
+        },
+      ],
       disks: disks(lang, 4, "6 To", 40),
       shares: [
         {
@@ -1165,13 +1181,24 @@ function base(lang: Locale): DemoBase[] {
               fr: "2 tâches contrôlées à temps.",
             }),
           ],
+          "backup.vault_received": [
+            "ok",
+            t({
+              en: "1 copy received, up to date.",
+              fr: "1 copie reçue, à jour.",
+            }),
+          ],
           "storage.volume_usage": [
             "warning",
             t({
-              en: "1 volume above 80 %.",
-              fr: "1 volume au-dessus de 80 %.",
+              en: "1 volume running short of space.",
+              fr: "1 volume à court de place.",
             }),
-            [en ? "/volume1: 83.4 %" : "/volume1 : 83,4 %"],
+            [
+              en
+                ? "/volume1: 83.4 %, 2.7 TB free"
+                : "/volume1 : 83,4 %, 2,7 To libres",
+            ],
           ],
           "storage.disks": [
             "ok",
@@ -1703,6 +1730,23 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
                 lastResult: "success",
                 errors: 0,
                 accounts: 12,
+              },
+            ],
+          }
+        : undefined,
+    // Le Cabinet reçoit la copie de l'Atelier (Hyper Backup Vault, 2026-12-21).
+    vault:
+      base.id === "cabinet"
+        ? {
+            targets: [
+              {
+                name: "atelier.hbk",
+                share: "sauvegardes",
+                running: false,
+                pct: null,
+                usedBytes: 412 * 1024 ** 3,
+                encrypted: true,
+                lastBackupAt: ago(9 * HOUR),
               },
             ],
           }

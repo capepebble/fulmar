@@ -6,6 +6,10 @@ import {
 } from "@/components/nas/nas-settings";
 import { PhonesSection } from "@/components/nas/phones";
 import { ReplaceText } from "@/components/nas/replace-text";
+import {
+  VolumeLimitsGroup,
+  type VolumeLine,
+} from "@/components/nas/volume-limits";
 import { NoAgent, WithNas } from "@/components/with-nas";
 import { type Locale, tr } from "@/i18n";
 import { nasRights } from "@/lib/agents/actions-ready";
@@ -14,11 +18,14 @@ import { proposedDeposit } from "@/lib/agents/deposit-memory";
 import { readPhones } from "@/lib/agents/phones-read";
 import { type DepositState, depositAddress } from "@/lib/agents/releveur";
 import { hubReadiness } from "@/lib/agents/rights";
-import { releveurState } from "@/lib/agents/setup";
-import { consoleTimeZone } from "@/lib/agents/time";
+import { readVolumeLimits, releveurState } from "@/lib/agents/setup";
+import { bytes, consoleTimeZone } from "@/lib/agents/time";
 import { consoleDataDir } from "@/lib/auth";
 import { tabMetadata } from "@/lib/fleet/page";
+import { volumeName } from "@/lib/fleet/present";
 import type { Nas } from "@/lib/fleet/types";
+import type { VolumeLimits } from "@/lib/fleet/volume-limits";
+import { formatPct } from "@/lib/format";
 
 export const generateMetadata = tabMetadata({ en: "Settings", fr: "Réglages" });
 
@@ -39,6 +46,17 @@ export default function NasSettingsPage({
     </WithNas>
   );
 }
+
+/** Un NAS fictif suit la règle commune, et ses réglages ne s'enregistrent pas. */
+const DEMO_LIMITS: VolumeLimits = {
+  volumes: {},
+  defaults: {
+    warning_pct: 80,
+    failure_pct: 90,
+    warning_free_gb: 5120,
+    failure_free_gb: 1024,
+  },
+};
 
 /** Un NAS fictif : sa tâche a déposé il y a une minute, au programme de cette version. */
 function demoDeposit(): DepositState {
@@ -63,12 +81,33 @@ async function Settings({ nas, lang }: { nas: Nas; lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const agent = loadAgents().find((a) => a.id === nas.id);
   const member = Boolean(agent?.member) && nas.live;
-  const [deposit, ready, phones, host] = await Promise.all([
+  const [deposit, ready, phones, host, limits] = await Promise.all([
     !nas.live ? demoDeposit() : agent?.releveur ? releveurState(nas.id) : null,
     agent?.member ? hubReadiness() : null,
     readPhones(nas.id, nas.live, lang),
     headers().then((h) => h.get("host")),
+    member ? readVolumeLimits(nas.id) : nas.live ? null : DEMO_LIMITS,
   ]);
+  const volumes: VolumeLine[] = nas.volumes
+    .filter((v) => v.path.startsWith("/volume"))
+    .map((v) => {
+      const free =
+        v.totalBytes !== null && v.usedBytes !== null
+          ? bytes(Math.max(0, v.totalBytes - v.usedBytes), lang)
+          : null;
+      return {
+        path: v.path,
+        name: volumeName(v.path),
+        usage: [
+          formatPct(v.pct, lang, 1),
+          free
+            ? t(`${free} free of ${v.total}`, `${free} libres sur ${v.total}`)
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      };
+    });
   const now = new Date();
   const tz = consoleTimeZone();
   return (
@@ -110,6 +149,14 @@ async function Settings({ nas, lang }: { nas: Nas; lang: Locale }) {
                   ? "silent"
                   : undefined
             }
+          />
+        ) : null}
+        {limits && volumes.length ? (
+          <VolumeLimitsGroup
+            nasId={nas.id}
+            volumes={volumes}
+            limits={limits}
+            demo={!nas.live}
           />
         ) : null}
       </div>

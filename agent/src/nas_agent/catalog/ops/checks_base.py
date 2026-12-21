@@ -68,7 +68,10 @@ class UnavailableRead(BaseModel):
 
 class AuditReport(BaseModel):
     summary: AuditSummary
-    thresholds: dict[str, int] = Field(description="Thresholds applied ([audit] section).")
+    thresholds: dict[str, int | dict[str, dict[str, int | None]]] = Field(
+        description="Thresholds applied ([audit] section); volume_limits: a volume's own limits "
+        "in free GB (1 GB = 1024^3 bytes), set in the NAS settings."
+    )
     checks: list[Check]
     unavailable: list[UnavailableRead] = Field(description="Reads that failed.")
 
@@ -161,6 +164,18 @@ def ago(hours: float, lang: Lang = "fr") -> str:
         return f"{round(hours)} h"
     days = round(hours / 24)
     return say(lang, fr=plural(days, "jour", "jours"), en=plural(days, "day", "days"))
+
+
+def size_text(n_bytes: float, lang: Lang = "fr") -> str:
+    """Une place lisible, comptée comme DSM (1 To = 1024⁴ octets) : « 11,3 To », « 640 Go »."""
+    units = (
+        ("o", "Ko", "Mo", "Go", "To", "Po") if lang == "fr" else ("B", "KB", "MB", "GB", "TB", "PB")
+    )
+    value, unit = float(n_bytes), 0
+    while value >= 1024 and unit < len(units) - 1:
+        value, unit = value / 1024, unit + 1
+    text = f"{value:.0f}" if value >= 100 or unit == 0 else f"{value:.1f}".rstrip("0").rstrip(".")
+    return f"{text.replace('.', ',') if lang == 'fr' else text} {units[unit]}"
 
 
 def hours_between(later: datetime | None, earlier: datetime | None) -> float | None:

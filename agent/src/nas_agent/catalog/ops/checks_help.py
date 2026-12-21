@@ -143,6 +143,12 @@ WHY: dict[str, Text] = {
         fr="Un dossier hors de toute tâche n'a aucune copie : perdu avec le NAS.",
         en="A folder outside every task has no copy: it is lost with the NAS.",
     ),
+    "backup.vault_received": Text(
+        fr="Une copie qui ne reçoit plus rien veut souvent dire que le NAS qui l'envoie s'est "
+        "tu : ce NAS-là ne peut plus vous le dire.",
+        en="A copy that receives nothing any more often means the NAS sending it went silent: "
+        "that NAS can no longer tell you.",
+    ),
     "backup.encryption": Text(
         fr="Une copie hors du NAS non chiffrée est lisible par qui détient le stockage.",
         en="An unencrypted copy off the NAS can be read by whoever holds the storage.",

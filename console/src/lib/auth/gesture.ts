@@ -18,7 +18,7 @@ import {
 
 /** Les actions que le verrou couvre, et leur cible. Rien d'autre ne reçoit de défi. */
 const PURPOSE =
-  /^(?:nas\.add|fleet\.update|lock\.off|signin\.strict|passkey\.add|nas\.remove:[A-Za-z0-9_.-]{1,64}|nas\.text:[A-Za-z0-9_.-]{1,64}|phone\.pair:[A-Za-z0-9_.-]{1,64}|phone\.forget:[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.-]{1,128}|passkey\.remove:[A-Za-z0-9_-]{1,1400})$/;
+  /^(?:nas\.add|fleet\.update|lock\.off|signin\.strict|passkey\.add|nas\.remove:[A-Za-z0-9_.-]{1,64}|nas\.text:[A-Za-z0-9_.-]{1,64}|ai\.token:[A-Za-z0-9_.-]{1,64}|phone\.pair:[A-Za-z0-9_.-]{1,64}|phone\.forget:[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.-]{1,128}|passkey\.remove:[A-Za-z0-9_-]{1,1400})$/;
 
 /** Le défi qui sert à créer une clé : jamais celui d'un geste. */
 const CREATE = "passkey.create";

@@ -37,6 +37,7 @@ export const AGENT_ORDER = [
   "backup.offsite",
   "backup.coverage",
   "backup.encryption",
+  "backup.vault_received",
   "backup.abb_devices",
   "backup.cloud_accounts",
   "backup.abb_offsite",
@@ -293,6 +294,24 @@ export const MORE_DEFS: SpecDef[] = [
       fr: "Recréer la tâche avec le chiffrement côté client : ailleurs, seul ce chiffrement protège les données de qui détient le stockage.",
     },
     sources: ["backup.hyperbackup.tasks"],
+  },
+  {
+    id: "backup.vault_received",
+    title: {
+      en: "Copies received (Hyper Backup Vault)",
+      fr: "Copies reçues (Hyper Backup Vault)",
+    },
+    short: { en: "Received", fr: "Reçues" },
+    severity: "medium",
+    expected: {
+      en: "Every copy this NAS receives got a backup less than 8 days ago.",
+      fr: "Chaque copie que ce NAS reçoit a reçu une sauvegarde depuis moins de 8 jours.",
+    },
+    advice: {
+      en: "On the NAS that sends this copy, open Hyper Backup: is the task failing, paused, deleted? If that NAS no longer exists, delete the copy in Hyper Backup Vault.",
+      fr: "Sur le NAS qui envoie cette copie, ouvrir Hyper Backup : la tâche est-elle en échec, en pause, supprimée ? Si ce NAS n'existe plus, supprimer la copie dans Hyper Backup Vault.",
+    },
+    sources: ["backup.vault"],
   },
   {
     id: "updates.advisories",

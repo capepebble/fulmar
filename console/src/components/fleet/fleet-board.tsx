@@ -664,6 +664,11 @@ function Rows({ items, now }: { items: BoardItem[]; now: number }) {
                     .filter(Boolean)
                     .join(" · ") || " "}
                 </span>
+                {i.busy ? (
+                  <span className="meta block truncate text-[var(--accent)]">
+                    {i.busy}
+                  </span>
+                ) : null}
               </span>
             </span>
             {/* Un NAS injoignable montre sa dernière lecture, estompée : elle n'est plus sûre. */}
@@ -701,8 +706,8 @@ function Rows({ items, now }: { items: BoardItem[]; now: number }) {
                 value={i.volume}
                 label={t("Fullest volume", "Volume le plus rempli")}
                 short="Vol."
-                warn={80}
-                crit={90}
+                warn={i.volumeTone === "ok" ? 101 : 0}
+                crit={i.volumeTone === "crit" ? 0 : 101}
               />
             </span>
             <span className="text-right text-[12.5px] text-fg-2 tabular-nums max-md:hidden">
@@ -877,6 +882,11 @@ function Columns({ items, now }: { items: BoardItem[]; now: number }) {
                           .filter((x) => x && x !== "–")
                           .join(" · ") || " "}
                       </span>
+                      {i.busy ? (
+                        <span className="meta block truncate text-[var(--accent)]">
+                          {i.busy}
+                        </span>
+                      ) : null}
                     </span>
                     <Ring
                       ok={i.green.ok}
@@ -915,6 +925,8 @@ function Columns({ items, now }: { items: BoardItem[]; now: number }) {
                       value={i.volume}
                       label={t("Fullest volume", "Volume le plus rempli")}
                       short="Vol."
+                      warn={i.volumeTone === "ok" ? 101 : 0}
+                      crit={i.volumeTone === "crit" ? 0 : 101}
                       labelled
                     />
                   </span>

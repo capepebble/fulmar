@@ -10,7 +10,7 @@ from nas_agent.catalog.ops.checks_help import CAUTION, WHY
 from nas_agent.config import AuditThresholds
 from nas_agent.dsm.gateway import DsmError, DsmNoAnswer, DsmUnreachable, DsmUnsupported
 from nas_agent.engine import Engine, OpError
-from tests.conftest import FakeDsm, principal
+from tests.conftest import FakeDsm, load_fixture, principal
 from tests.real_nas import SynologyPages, nas_responses, real
 
 # Heure UTC de la dernière lecture du NAS d'essai (10:37:57 à l'heure du NAS, UTC+1).
@@ -77,6 +77,7 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "backup.offsite": "warning",
         "backup.coverage": "warning",
         "backup.encryption": "ok",
+        "backup.vault_received": "ok",
         "backup.abb_devices": "ok",
         "backup.cloud_accounts": "ok",
         "backup.abb_offsite": "ok",
@@ -97,8 +98,8 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
     }
     assert data["summary"] == {
         "status": "failed",
-        "total": 49,
-        "ok": 31,
+        "total": 50,
+        "ok": 32,
         "warning": 12,
         "failed": 6,
         "unknown": 0,
@@ -110,6 +111,9 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
     assert data["thresholds"] == {
         "volume_warning_pct": 80,
         "volume_failure_pct": 90,
+        "volume_warning_free_gb": 5120,
+        "volume_failure_free_gb": 1024,
+        "volume_limits": {},
         "certificate_min_days": 30,
         "backup_max_age_hours": 26,
         "integrity_max_age_days": 35,
@@ -126,6 +130,7 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "login_burst": 20,
         "mass_change_count": 200,
         "pc_backup_max_age_days": 7,
+        "vault_max_age_days": 8,
     }
     checks = by_id(data)
     # Lu en Update 1 le 2026-11-09 : SA-26:21 (2026-11-19) le touche, l'Update 2 le corrige.
@@ -361,7 +366,46 @@ async def test_volume_thresholds(audit, settings, used_pct, status):
     responses["SYNO.Storage.CGI.Storage.load_info"] = storage
     check = by_id(await run(audit, settings, responses))["storage.volume_usage"]
     assert check["status"] == status
-    assert check["items"] == ([] if status == "ok" else [f"/volume1 : {used_pct} %"])
+    free = f"{(100 - used_pct) * 10} o"
+    assert check["items"] == ([] if status == "ok" else [f"/volume1 : {used_pct} %, {free} libres"])
+
+
+TIB = 1024**4
+
+
+def big_volume(responses, total_tib, free_tib):
+    storage = real("storage_load_info")
+    total = round(total_tib * TIB)
+    storage["volumes"][0]["size"].update(total=str(total), used=str(total - round(free_tib * TIB)))
+    responses["SYNO.Storage.CGI.Storage.load_info"] = storage
+    return responses
+
+
+@pytest.mark.parametrize(
+    ("free_tib", "status"),
+    [(11.3, "ok"), (4.5, "warning"), (0.6, "failed")],
+)
+async def test_a_big_volume_counts_its_free_space(audit, settings, free_tib, status):
+    # Retour d'essai du 2026-12-21 : 87 % d'un volume de 87 To, avec 11 To libres, n'est pas à
+    # surveiller ; il le devient sous 5 To libres, et en échec sous 1 To.
+    responses = big_volume(nas_responses(), 87, free_tib)
+    check = by_id(await run(audit, settings, responses))["storage.volume_usage"]
+    assert check["status"] == status
+
+
+async def test_a_volume_can_have_its_own_limits(audit, settings):
+    from nas_agent.config import VolumeLimit
+
+    limits = {"/volume1": VolumeLimit(warning_free_gb=12 * 1024, failure_free_gb=3 * 1024)}
+    tuned = replace(settings, audit=AuditThresholds(volume_limits=limits))
+    responses = big_volume(nas_responses(), 87, 11.3)
+    check = by_id(await run(audit, tuned, responses))["storage.volume_usage"]
+    assert check["status"] == "warning"
+    assert check["items"] == ["/volume1 : 87 %, 11,3 To libres"]
+    # Un réglage par volume ne regarde que la place libre, quel que soit le pourcentage.
+    small = big_volume(nas_responses(), 20, 2.5)
+    check = by_id(await run(audit, tuned, small))["storage.volume_usage"]
+    assert (check["status"], check["items"]) == ("failed", ["/volume1 : 87,5 %, 2,5 To libres"])
 
 
 async def test_thresholds_come_from_settings(audit, settings):
@@ -448,6 +492,26 @@ async def test_encrypted_folder_left_unmounted_after_a_restart(audit, settings):
     assert check["why"] and check["caution"]
 
 
+async def test_vault_copies_received_are_recent_or_not(audit, settings):
+    # Retour d'essai du 2026-12-21 : « il y a quand même les deux aspects du backup ». Le NAS qui
+    # reçoit voit qu'une source ne dépose plus, même si cette source s'est tue.
+    later = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
+    responses = nas_responses()
+    responses["SYNO.Core.System.info"] = {**real("system_info"), "time": "2026-12-21 19:00:00"}
+    responses["SYNO.Backup.Service.VersionBackup.Target.list"] = load_fixture(
+        "vault_target_list_synthetic"
+    )
+    check = by_id(await run(audit, settings, responses, at=later))["backup.vault_received"]
+    assert check["status"] == "warning"
+    assert check["observed"] == "1 copie reçue sans nouvelle sauvegarde depuis plus de 8 jours."
+    assert check["items"] == ["ancien_3.hbk : dernière sauvegarde reçue il y a 91 jours"]
+    assert check["why"]
+    # Rien de reçu : sans objet.
+    assert by_id(await run(audit, settings))["backup.vault_received"]["observed"] == (
+        "Sans objet : ce NAS ne reçoit aucune sauvegarde."
+    )
+
+
 async def test_security_advisor_never_or_long_ago(audit, settings):
     responses = nas_responses()
     status = real("advisor_status")
@@ -486,6 +550,7 @@ def test_audit_checks_scope_and_composition():
         "files.activity",
         "backup.activebackup",
         "backup.activebackup_cloud",
+        "backup.vault",
         "updates.synology",
         "agent.releveur",
     }

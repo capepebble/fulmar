@@ -122,8 +122,8 @@ describe("mapNas", () => {
     expect(bare.disks[0].hours).toBeNull();
   });
 
-  it("garde les 49 contrôles de l'agent, avec leur libellé court", () => {
-    expect(nas.checks).toHaveLength(49);
+  it("garde les 50 contrôles de l'agent, avec leur libellé court", () => {
+    expect(nas.checks).toHaveLength(50);
     const twoFactor = nas.checks.find(
       (c) => c.id === "accounts.admin_two_factor",
     );
@@ -193,6 +193,33 @@ describe("mapNas", () => {
     ]);
   });
 
+  it("dit ce que fait un groupe de stockage et où il en est", () => {
+    const reads = allReads();
+    const storage = structuredClone(fixture("storage.overview"));
+    storage.data.pools[0] = {
+      ...storage.data.pools[0],
+      number: 2,
+      activity: "scrubbing",
+      activity_pct: 7.63,
+    };
+    const busy = mapNas(
+      AGENT,
+      { ...reads, "storage.overview": storage } as AgentReads,
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(busy.pools[0]).toMatchObject({
+      name: "Groupe de stockage 2",
+      activity: {
+        label: "Nettoyage des données",
+        short: "Nettoyage",
+        pct: 7.63,
+      },
+    });
+    expect(nas.pools[0].activity).toBeUndefined();
+  });
+
   it("donne aux sauvegardes l'état du contrôle qui les vise", () => {
     expect(nas.tasks).toEqual([
       {
@@ -200,7 +227,7 @@ describe("mapNas", () => {
         kind: "Locale, multiversion",
         destination: "sauvegardes",
         schedule: "Lancée à la main",
-        lastRun: "il y a 72 h 21",
+        lastRun: "il y a 3 jours",
         lastSuccess: "ven. 6 nov., 16:08",
         result: {
           status: "warning",
@@ -421,7 +448,7 @@ describe("mapNas", () => {
     reads["users.list"] = { ok: false, reason: { en: "403", fr: "403" } };
     const partial = mapNas(AGENT, reads, NOW, "Europe/Paris", "fr");
     expect(partial.reachable).toBe(true);
-    expect(partial.checks).toHaveLength(49);
+    expect(partial.checks).toHaveLength(50);
     expect(partial.checks.every((c) => c.status === "unknown")).toBe(true);
     expect(partial.checks[0].observed).toBe(
       "Lecture impossible : 403 : droit audit:checks manquant",

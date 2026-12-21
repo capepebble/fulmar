@@ -308,9 +308,13 @@ SPECS = (
         ),
         Text(
             fr="Ouvrir la tâche dans Active Backup for Business : vérifier que l'appareil est "
-            "allumé et relié au NAS, lire le journal de la dernière sauvegarde, puis la relancer.",
+            "allumé et relié au NAS, lire le journal de la dernière sauvegarde, puis la relancer. "
+            "Un appareil qui n'existe plus se retire de sa tâche, ou la tâche entière si elle ne "
+            "sert plus : sinon il reste en échec.",
             en="Open the task in Active Backup for Business: check that the device is on and "
-            "connected to the NAS, read the log of the last backup, then run it again.",
+            "connected to the NAS, read the log of the last backup, then run it again. A device "
+            "that no longer exists is removed from its task, or the whole task if it is no longer "
+            "used: otherwise it stays failed.",
         ),
         _devices,
         when_unsupported=_not_installed,

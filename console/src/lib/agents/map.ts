@@ -20,6 +20,7 @@ import type {
   Severity,
   Status,
   SynologyInfo,
+  VaultInfo,
 } from "@/lib/fleet/types";
 import { historyVitals, keepsHistory } from "./history-map";
 import {
@@ -821,6 +822,23 @@ export function activeBackupFrom(reads: AgentReads): AbbInfo | null {
   return { activated: a.activated ?? null, devices };
 }
 
+/** Hyper Backup Vault ; `null` sans le paquet, ou quand le programme du NAS ne le lit pas. */
+export function vaultFrom(reads: AgentReads): VaultInfo | null {
+  const v = get(reads, "backup.vault");
+  if (!v) return null;
+  return {
+    targets: (v.targets ?? []).map((t) => ({
+      name: t.name ?? "?",
+      share: t.share ?? null,
+      running: Boolean(t.running),
+      pct: t.progress_pct ?? null,
+      usedBytes: t.used_bytes ?? null,
+      encrypted: t.encrypted ?? null,
+      lastBackupAt: t.last_backup_at ?? null,
+    })),
+  };
+}
+
 /** Microsoft 365 et Google Workspace ; `null` sans aucun des deux paquets. */
 export function cloudBackupsFrom(reads: AgentReads): CloudBackupsInfo | null {
   const c = get(reads, "backup.activebackup_cloud");
@@ -1102,11 +1120,20 @@ export function mapNas(
     }),
     pools: pools.map((p, i) => ({
       name: tr(lang, {
-        en: `Storage pool ${i + 1}`,
-        fr: `Groupe de stockage ${i + 1}`,
+        en: `Storage pool ${p.number ?? i + 1}`,
+        fr: `Groupe de stockage ${p.number ?? i + 1}`,
       }),
       raid: raid(p.raid),
       status: p.status ?? unknownWord,
+      ...(p.activity
+        ? {
+            activity: {
+              label: poolActivity(p.activity, lang),
+              short: poolActivity(p.activity, lang, true),
+              pct: p.activity_pct ?? null,
+            },
+          }
+        : {}),
     })),
     disks: (storage?.disks ?? []).map((d, i) => {
       const sm = smartOf(reads, d.id);
@@ -1138,6 +1165,7 @@ export function mapNas(
     synology: synologyFrom(reads),
     activeBackup: activeBackupFrom(reads),
     cloudBackups: cloudBackupsFrom(reads),
+    vault: vaultFrom(reads),
     shares: (get(reads, "shares.list")?.shares ?? []).map((s) => {
       const snap = s.snapshots;
       const count = snap?.count ?? 0;
@@ -1213,4 +1241,29 @@ export function mapNas(
     fileLogs,
     checks,
   };
+}
+
+/** Le travail de DSM sur un groupe de stockage, dit comme dans le Gestionnaire de stockage. */
+const POOL_ACTIVITY: Record<string, [Texts, Texts]> = {
+  scrubbing: [
+    { en: "Data scrubbing", fr: "Nettoyage des données" },
+    { en: "Scrubbing", fr: "Nettoyage" },
+  ],
+  repairing: [
+    { en: "Repairing", fr: "Réparation" },
+    { en: "Repairing", fr: "Réparation" },
+  ],
+  expanding: [
+    { en: "Expanding", fr: "Extension" },
+    { en: "Expanding", fr: "Extension" },
+  ],
+  migrating: [
+    { en: "Changing RAID type", fr: "Changement de type de RAID" },
+    { en: "RAID change", fr: "Changement de RAID" },
+  ],
+};
+
+function poolActivity(activity: string, lang: Locale, short = false): string {
+  const known = POOL_ACTIVITY[activity];
+  return known ? tr(lang, known[short ? 1 : 0]) : activity.replace(/_/g, " ");
 }

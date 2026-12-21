@@ -33,14 +33,15 @@ from starlette.types import Receive, Scope, Send
 
 from nas_agent.audit import AuditLog
 from nas_agent.auth import Authenticator, client_ip
-from nas_agent.config import NotifySettings, Settings
+from nas_agent.config import NotifySettings, Settings, VolumeLimit
+from nas_agent.db import transaction
 from nas_agent.deposit.caller import DepositCaller
 from nas_agent.deposit.store import DepositStore
 from nas_agent.engine import OpError
 from nas_agent.history import HistoryStore
 from nas_agent.licence import Licence, LicenceError
 from nas_agent.orders import PrepareBody, SubmitBody, prepare, recent, submit
-from nas_agent.setup import MEMBER_SCOPES, ensure_console_token, write_private
+from nas_agent.setup import CONSOLE_LABEL, MEMBER_SCOPES, ensure_console_token, write_private
 from nas_agent.tokens import Principal
 from nas_agent.update import UpdateBody
 from nas_agent.update import approve as approve_update
@@ -81,6 +82,70 @@ _NAME = re.compile(r"^[^\x00-\x1f\x7f]*$")
 
 
 WriteAct = Literal["access.close", "packages.update", "dsm.update"]
+
+
+_VOLUME = re.compile(r"^/volume[A-Za-z0-9_]{1,32}$")
+LIMITS_FILE = "limits.json"
+
+
+class VolumeLimitBody(BaseModel):
+    """Les seuils d'un volume, en Go libres (1 Go = 1024³ octets, comme DSM) ; vide : aucun."""
+
+    model_config = ConfigDict(extra="forbid")
+    warning_free_gb: int | None = Field(None, ge=1, le=100_000_000)
+    failure_free_gb: int | None = Field(None, ge=1, le=100_000_000)
+
+    @model_validator(mode="after")
+    def _red_below_yellow(self) -> VolumeLimitBody:
+        w, f = self.warning_free_gb, self.failure_free_gb
+        if w is not None and f is not None and f > w:
+            raise ValueError("The failure limit must be below the warning limit.")
+        return self
+
+
+class VolumeLimitsBody(BaseModel):
+    """Tous les seuils propres aux volumes d'un NAS : ce qui n'y est pas suit la règle commune."""
+
+    model_config = ConfigDict(extra="forbid")
+    volumes: dict[str, VolumeLimitBody] = Field(max_length=64)
+
+    @field_validator("volumes")
+    @classmethod
+    def _paths(cls, value: dict[str, VolumeLimitBody]) -> dict[str, VolumeLimitBody]:
+        for path in value:
+            if not _VOLUME.match(path):
+                raise ValueError(f"Not a volume path: {path!r}")
+        return value
+
+
+def read_volume_limits(directory: Path) -> dict[str, VolumeLimit]:
+    """Les seuils propres aux volumes d'un NAS du hub ; un fichier illisible n'en donne aucun."""
+    try:
+        raw = json.loads((directory / LIMITS_FILE).read_text())
+        body = VolumeLimitsBody.model_validate(raw)
+    except (OSError, ValueError):
+        return {}
+    return {p: VolumeLimit(**v.model_dump()) for p, v in body.volumes.items()}
+
+
+# Le jeton d'une IA ou d'un outil (2026-12-21) : la lecture d'un NAS, sans ses données
+# personnelles (comptes, connexions, fichiers), ni la gestion du parc ; un an.
+AI_SCOPES: frozenset[str] = frozenset(
+    {"system:read", "storage:read", "backup:read", "security:read", "audit:checks"}
+)
+AI_TTL_DAYS = 365
+
+
+class AiTokenBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=64)
+
+    @field_validator("label")
+    @classmethod
+    def _printable(cls, value: str) -> str:
+        if not _NAME.match(value) or not value.strip():
+            raise ValueError("A token's name is a line of text.")
+        return value.strip()
 
 
 class LicenceStartBody(BaseModel):
@@ -191,6 +256,7 @@ def member_settings(hub: Settings, directory: Path, member_id: str) -> Settings:
         hub,
         hub=False,
         data_dir=directory,
+        audit=replace(hub.audit, volume_limits=read_volume_limits(directory)),
         console_token_file=None,
         notify=_hub_notify(hub),
         relay=replace(
@@ -571,6 +637,129 @@ class Fleet:
             params={"id": member.id},
         )
 
+    def _member(self, member_id: str) -> Member:
+        member = self.members.get(member_id) if _ID.match(member_id) else None
+        if member is None:
+            raise OpError("not_found", 404, "This hub does not follow this NAS.")
+        return member
+
+    def _tokens_of(self, member_id: str):
+        member = self._member(member_id)
+        runtime = self._runtimes.get(member.id)
+        if runtime is None:
+            raise OpError("not_ready", 503, "This NAS is starting; try again in a moment.")
+        return member, runtime
+
+    def ai_tokens(self, member_id: str) -> list[dict[str, Any]]:
+        """Les jetons d'un NAS pour une IA ou un outil ; jamais celui de la console."""
+        _member, runtime = self._tokens_of(member_id)
+        return [
+            {
+                "id": t.id,
+                "label": t.label,
+                "scopes": sorted(t.scopes),
+                "created_at": t.created_at.isoformat(timespec="seconds"),
+                "expires_at": t.expires_at.isoformat(timespec="seconds"),
+                "last_used_at": t.last_used_at.isoformat(timespec="seconds")
+                if t.last_used_at
+                else None,
+                "revoked": t.revoked_at is not None,
+            }
+            for t in runtime.tokens.list()
+            if t.label != CONSOLE_LABEL
+        ]
+
+    def create_ai_token(
+        self, member_id: str, body: AiTokenBody, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        """« Brancher une IA » (2026-12-21) : un jeton en lecture pour ce NAS, montré une fois ;
+        le geste (clé d'accès) est demandé par la console avant l'appel."""
+        member, runtime = self._tokens_of(member_id)
+        with transaction(runtime.tokens.conn):
+            info, raw = runtime.tokens.create(body.label, AI_SCOPES, AI_TTL_DAYS)
+            runtime.audit.record(
+                channel="rest",
+                op="token.create",
+                token_id=info.id,
+                client_ip=ip,
+                outcome="ok",
+                params={"label": body.label, "scopes": ",".join(sorted(AI_SCOPES))},
+            )
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.token_create",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, "token": info.id},
+        )
+        return {
+            "id": info.id,
+            "token": raw,
+            "label": info.label,
+            "scopes": sorted(info.scopes),
+            "expires_at": info.expires_at.isoformat(timespec="seconds"),
+        }
+
+    def revoke_ai_token(self, member_id: str, token_id: str, principal: Principal, ip: str) -> None:
+        member, runtime = self._tokens_of(member_id)
+        known = {t["id"] for t in self.ai_tokens(member.id)}
+        if token_id not in known:
+            raise OpError("not_found", 404, "No such token on this NAS.")
+        runtime.tokens.revoke(token_id)
+        runtime.audit.record(
+            channel="rest", op="token.revoke", token_id=token_id, client_ip=ip, outcome="ok"
+        )
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.token_revoke",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, "token": token_id},
+        )
+
+    def volume_limits(self, member_id: str) -> dict[str, Any]:
+        """Les seuils propres aux volumes d'un NAS, et la règle commune qui vaut pour les autres."""
+        member = self._member(member_id)
+        a = self.hub.audit
+        return {
+            "volumes": {
+                p: {"warning_free_gb": v.warning_free_gb, "failure_free_gb": v.failure_free_gb}
+                for p, v in read_volume_limits(self._dir(member.id)).items()
+            },
+            "defaults": {
+                "warning_pct": a.volume_warning_pct,
+                "failure_pct": a.volume_failure_pct,
+                "warning_free_gb": a.volume_warning_free_gb,
+                "failure_free_gb": a.volume_failure_free_gb,
+            },
+        }
+
+    def set_volume_limits(
+        self, member_id: str, body: VolumeLimitsBody, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        """Retour d'essai du 2026-12-21 : chacun dit, volume par volume, à partir de quelle place
+        libre il veut être prévenu. Un réglage du hub, jamais une écriture sur le NAS ; appliqué
+        tout de suite au NAS qui tourne."""
+        member = self._member(member_id)
+        directory = self._dir(member.id)
+        write_private(directory / LIMITS_FILE, body.model_dump_json(indent=2) + "\n")
+        runtime = self._runtimes.get(member.id)
+        if runtime is not None:
+            runtime.engine.set_audit(
+                replace(runtime.engine.settings.audit, volume_limits=read_volume_limits(directory))
+            )
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.volume_limits",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, "volumes": len(body.volumes)},
+        )
+        return self.volume_limits(member.id)
+
     async def replace_text(
         self, member_id: str, body: TextBody, principal: Principal, ip: str
     ) -> tuple[Member, str, datetime]:
@@ -919,6 +1108,36 @@ def add_fleet_routes(
         principal, ip = manager(request, "agent.fleet.again")
         fleet.ask_again(member_id, principal, ip)
         return Response(status_code=202)
+
+    @app.get("/v1/fleet/{member_id}/tokens", include_in_schema=False)
+    async def list_ai_tokens(request: Request, member_id: str) -> dict[str, Any]:
+        manager(request, "agent.fleet.tokens")
+        return {"tokens": fleet.ai_tokens(member_id)}
+
+    @app.post("/v1/fleet/{member_id}/tokens", status_code=201, include_in_schema=False)
+    async def create_ai_token(
+        request: Request, member_id: str, body: AiTokenBody
+    ) -> dict[str, Any]:
+        principal, ip = manager(request, "agent.fleet.token_create")
+        return fleet.create_ai_token(member_id, body, principal, ip)
+
+    @app.delete("/v1/fleet/{member_id}/tokens/{token_id}", status_code=204, include_in_schema=False)
+    async def revoke_ai_token(request: Request, member_id: str, token_id: str) -> Response:
+        principal, ip = manager(request, "agent.fleet.token_revoke")
+        fleet.revoke_ai_token(member_id, token_id, principal, ip)
+        return Response(status_code=204)
+
+    @app.get("/v1/fleet/{member_id}/volume-limits", include_in_schema=False)
+    async def get_volume_limits(request: Request, member_id: str) -> dict[str, Any]:
+        manager(request, "agent.fleet.volume_limits")
+        return fleet.volume_limits(member_id)
+
+    @app.put("/v1/fleet/{member_id}/volume-limits", include_in_schema=False)
+    async def put_volume_limits(
+        request: Request, member_id: str, body: VolumeLimitsBody
+    ) -> dict[str, Any]:
+        principal, ip = manager(request, "agent.fleet.volume_limits")
+        return fleet.set_volume_limits(member_id, body, principal, ip)
 
     @app.delete("/v1/fleet/{member_id}", status_code=204, include_in_schema=False)
     async def remove(request: Request, member_id: str) -> Response:

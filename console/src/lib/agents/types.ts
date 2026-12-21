@@ -57,9 +57,14 @@ export interface StorageOverview {
   }[];
   pools?: {
     id?: string | null;
+    /** Numéro que DSM montre (« Storage Pool 1 »). */
+    number?: number | null;
     status?: string | null;
     raid?: string | null;
     disks?: string[];
+    /** Travail en cours : « scrubbing », ou l'état que DSM donne pendant qu'il travaille. */
+    activity?: string | null;
+    activity_pct?: number | null;
   }[];
   disks?: {
     id?: string | null;
@@ -221,6 +226,22 @@ export interface CloudSuiteRead {
 export interface CloudBackups {
   microsoft365?: CloudSuiteRead | null;
   google_workspace?: CloudSuiteRead | null;
+}
+
+/** `backup.vault` (2026-12-21) : les sauvegardes que ce NAS reçoit par Hyper Backup Vault. */
+export interface VaultRead {
+  summary?: { total?: number; running?: number };
+  targets?: {
+    name?: string | null;
+    share?: string | null;
+    status?: string | null;
+    running?: boolean;
+    progress_pct?: number | null;
+    used_bytes?: number | null;
+    encrypted?: boolean | null;
+    last_backup_at?: string | null;
+    last_backup_duration_s?: number | null;
+  }[];
 }
 
 /** `updates.synology` (2026-11-26, conception 2026-11-26-failles-fin-de-vie). */
@@ -497,6 +518,7 @@ export interface Payloads {
   "updates.synology": SynologyStatus;
   "backup.activebackup": ActiveBackup;
   "backup.activebackup_cloud": CloudBackups;
+  "backup.vault": VaultRead;
 }
 
 export type ReadKey = keyof Payloads;
@@ -537,4 +559,5 @@ export const READ_PATHS: Record<ReadKey, string> = {
   "updates.synology": "/updates/synology",
   "backup.activebackup": "/backup/activebackup",
   "backup.activebackup_cloud": "/backup/activebackup/cloud",
+  "backup.vault": "/backup/vault",
 };

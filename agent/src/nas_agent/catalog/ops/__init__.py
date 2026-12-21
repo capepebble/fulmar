@@ -29,6 +29,7 @@ from nas_agent.catalog.ops import (
     storage,
     system,
     ups,
+    vault,
 )
 
 
@@ -45,6 +46,7 @@ def build_catalog() -> Catalog:
             *backup.OPERATIONS,
             *activebackup.OPERATIONS,
             *activebackup_cloud.OPERATIONS,
+            *vault.OPERATIONS,
             *packages.OPERATIONS,
             *advisories.OPERATIONS,
             *security.OPERATIONS,

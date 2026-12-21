@@ -20,6 +20,13 @@ describe("nombres à la française", () => {
     expect(ago(0, "fr")).toBe("à l'instant");
     expect(ago(4, "fr")).toBe("il y a 4 min");
     expect(ago(192, "fr")).toBe("il y a 3 h 12");
+    // Au-delà de deux jours, plus d'heures : « 14 123 h » se lisait mal (2026-12-21).
+    expect(ago(47 * 60, "fr")).toBe("il y a 47 h");
+    expect(ago(72 * 60 + 21, "fr")).toBe("il y a 3 jours");
+    expect(ago(59 * 24 * 60, "fr")).toBe("il y a 59 jours");
+    expect(ago(14_123 * 60, "fr")).toBe("il y a 19 mois");
+    expect(ago(3 * 365 * 24 * 60, "fr")).toBe("il y a 3 ans");
+    expect(ago(400 * 24 * 60 * 2, "fr")).toBe("il y a 2 ans");
     expect(plural(0, "NAS", "NAS", "fr")).toBe("0 NAS");
     expect(plural(1, "contrôle", "contrôles", "fr")).toBe("1 contrôle");
     expect(plural(0, "contrôle", "contrôles", "fr")).toBe("0 contrôle");
@@ -36,6 +43,10 @@ describe("numbers in English", () => {
     expect(ago(0, "en")).toBe("just now");
     expect(ago(4, "en")).toBe("4 min ago");
     expect(ago(192, "en")).toBe("3 h 12 min ago");
+    expect(ago(72 * 60 + 21, "en")).toBe("3 days ago");
+    expect(ago(14_123 * 60, "en")).toBe("19 months ago");
+    expect(ago(13 * 30 * 24 * 60, "en")).toBe("13 months ago");
+    expect(ago(3 * 365 * 24 * 60, "en")).toBe("3 years ago");
     expect(plural(0, "check", "checks", "en")).toBe("0 checks");
     expect(plural(1, "check", "checks", "en")).toBe("1 check");
     expect(plural(1200, "check", "checks", "en")).toBe("1,200 checks");

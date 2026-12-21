@@ -205,7 +205,17 @@ export function StorageSection({
             <div key={p.name} className="row justify-between">
               <span className="font-medium">{p.name}</span>
               <span className="text-fg-2">
-                {p.raid} · {statusText(p.status, lang)}
+                {p.raid} ·{" "}
+                {p.activity ? (
+                  <span className="text-[var(--accent)]">
+                    {p.activity.label}
+                    {p.activity.pct !== null
+                      ? ` ${formatPct(p.activity.pct, lang, 1)}`
+                      : ""}
+                  </span>
+                ) : (
+                  statusText(p.status, lang)
+                )}
               </span>
             </div>
           ))}

@@ -41,6 +41,7 @@ class Volume(BaseModel):
 
 class Pool(BaseModel):
     id: str | None
+    number: int | None = Field(description='Number DSM shows ("Storage Pool 1").')
     status: str | None
     raid: str | None
     disks: list[str]
@@ -55,6 +56,14 @@ class Pool(BaseModel):
         False,
         description='A status other than "normal" that only reflects the space used (DSM says '
         '"attention" when a volume is almost full), with no RAID or disk trouble.',
+    )
+    activity: str | None = Field(
+        None,
+        description='Work in progress: "scrubbing", or the state DSM gives while it works on the '
+        'pool ("repairing", "expanding"...); missing: nothing running.',
+    )
+    activity_pct: float | None = Field(
+        None, description="Progress of that work, 0 to 100; missing: DSM gives none."
     )
 
 
@@ -173,8 +182,27 @@ def _epoch(value) -> str | None:
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _activity(m) -> tuple[str | None, float | None]:
+    """Ce que DSM fait sur le groupe en ce moment, et où il en est. Vu sur un vrai NAS le
+    2026-12-21 : « background_scrubbing », « schedule_running » et « percent » en texte ("7.63") ;
+    « -1 » quand rien ne tourne."""
+    status, scrub = as_str(m.get("status")) or "", as_str(m.get("scrubbingStatus")) or ""
+    if status == "background_scrubbing" or scrub.endswith("_running"):
+        activity = "scrubbing"
+    elif status.endswith("ing"):
+        activity = status
+    else:
+        return None, None
+    try:
+        pct = float(as_map(m.get("progress")).get("percent"))
+    except (TypeError, ValueError):
+        pct = None
+    return activity, pct if pct is not None and 0 <= pct <= 100 else None
+
+
 def _pool(item) -> Pool:
     m = as_map(item)
+    activity, activity_pct = _activity(m)
     raid = as_str(m.get("device_type"))
     status, failures = as_str(m.get("status")), as_int(m.get("disk_failure_number"))
     # Un disque qui n'est plus « normal » dans le RAID, ou une panne comptée : l'« attention »
@@ -185,6 +213,7 @@ def _pool(item) -> Pool:
     sound = failures == 0 and all(as_str(d.get("status")) in HEALTHY for d in devices)
     return Pool(
         id=as_str(m.get("id")),
+        number=as_int(m.get("num_id")),
         status=status,
         raid=raid,
         disks=[str(d) for d in as_list(m.get("disks"))],
@@ -193,6 +222,8 @@ def _pool(item) -> Pool:
         scrubbing_last_at=_epoch(m.get("last_done_time")),
         scrubbing_scheduled=as_bool(m.get("is_scheduled")),
         status_from_space=sound and _from_space(status, m.get("space_status")),
+        activity=activity,
+        activity_pct=activity_pct,
     )
 
 

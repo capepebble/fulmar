@@ -7,7 +7,9 @@ dossiers partagés et les destinations d'Active Backup ; aucun appel propre.
 
 from __future__ import annotations
 
-from nas_agent.catalog.ops.checks_base import Reads, Spec, Verdict, plural
+from datetime import datetime
+
+from nas_agent.catalog.ops.checks_base import Reads, Spec, Verdict, ago, hours_between, plural
 from nas_agent.i18n import Lang, Text, say
 
 # Dossiers qui reçoivent eux-mêmes des sauvegardes, ou des enregistrements qui se gardent
@@ -158,6 +160,74 @@ def _no_hyper_backup(lang: Lang) -> Verdict:
     )
 
 
+def _no_vault(lang: Lang) -> Verdict:
+    return Verdict(
+        "ok",
+        say(
+            lang,
+            fr="Sans objet : Hyper Backup Vault n'est pas installé, ou le programme de ce NAS ne "
+            "le lit pas encore.",
+            en="Not applicable: Hyper Backup Vault is not installed, or this NAS's program does "
+            "not read it yet.",
+        ),
+    )
+
+
+def _vault_received(v, r: Reads) -> Verdict:
+    """Hyper Backup Vault (2026-12-21) : chaque copie reçue l'a été récemment. Le NAS qui reçoit
+    voit qu'une source ne dépose plus, même quand cette source s'est tue."""
+    if not v.targets:
+        return Verdict(
+            "ok",
+            r.say(
+                fr="Sans objet : ce NAS ne reçoit aucune sauvegarde.",
+                en="Not applicable: this NAS receives no backup.",
+            ),
+        )
+    now, limit = r.read_at("backup.vault"), r.limits.vault_max_age_days
+    stale = []
+    for t in v.targets:
+        if t.running:
+            continue
+        name = t.name or "?"
+        last = datetime.fromisoformat(t.last_backup_at) if t.last_backup_at else None
+        hours = hours_between(now, last)
+        if last is None:
+            stale.append(
+                r.say(fr=f"{name} : aucune sauvegarde terminée", en=f"{name}: no backup finished")
+            )
+        elif hours is not None and hours > limit * 24:
+            stale.append(
+                r.say(
+                    fr=f"{name} : dernière sauvegarde reçue il y a {ago(hours, 'fr')}",
+                    en=f"{name}: last backup received {ago(hours, 'en')} ago",
+                )
+            )
+    n = len(v.targets)
+    if stale:
+        k = len(stale)
+        return Verdict(
+            "warning",
+            r.say(
+                fr=f"{plural(k, 'copie reçue', 'copies reçues')} sans nouvelle sauvegarde depuis "
+                f"plus de {limit} jours.",
+                en=f"{plural(k, 'copy received', 'copies received')} with no new backup for over "
+                f"{limit} days.",
+            ),
+            tuple(stale),
+        )
+    busy = sum(t.running for t in v.targets)
+    return Verdict(
+        "ok",
+        r.say(
+            fr=f"{plural(n, 'copie reçue', 'copies reçues')}, à jour"
+            + (f", dont {busy} en cours." if busy else "."),
+            en=f"{plural(n, 'copy received', 'copies received')}, up to date"
+            + (f", {busy} in progress." if busy else "."),
+        ),
+    )
+
+
 SPECS = (
     Spec(
         "backup.offsite",
@@ -213,5 +283,28 @@ SPECS = (
         ),
         _encryption,
         when_unsupported=_no_copy,
+    ),
+    Spec(
+        "backup.vault_received",
+        Text(fr="Copies reçues (Hyper Backup Vault)", en="Copies received (Hyper Backup Vault)"),
+        "medium",
+        ("backup.vault",),
+        lambda t, lang: say(
+            lang,
+            fr=f"Chaque copie que ce NAS reçoit a reçu une sauvegarde depuis moins de "
+            f"{t.vault_max_age_days} jours.",
+            en=f"Every copy this NAS receives got a backup less than {t.vault_max_age_days} "
+            "days ago.",
+        ),
+        Text(
+            fr="1. Sur le NAS qui envoie cette copie, ouvrir Hyper Backup : la tâche est-elle "
+            "en échec, en pause, supprimée ? 2. Si ce NAS n'existe plus, supprimer la copie dans "
+            "Hyper Backup Vault, une fois sûr de ne plus en avoir besoin.",
+            en="1. On the NAS that sends this copy, open Hyper Backup: is the task failing, "
+            "paused, deleted? 2. If that NAS no longer exists, delete the copy in Hyper Backup "
+            "Vault, once sure it is no longer needed.",
+        ),
+        _vault_received,
+        when_unsupported=_no_vault,
     ),
 )

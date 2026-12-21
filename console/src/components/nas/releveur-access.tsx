@@ -2,6 +2,7 @@ import { Globe, Server } from "lucide-react";
 import { type Locale, tr } from "@/i18n";
 import type { AccessOk } from "@/lib/agents/access";
 import { Card, CardHeader } from "../ui/card";
+import { AiTokens } from "./ai-tokens";
 
 // « Accès et journal » d'un NAS relié par le releveur (bloc 1 du 2026-12-08) : une tâche de
 // démarrage de DSM, en root, lit le NAS et dépose ses relevés au hub. Ni compte, ni mot de passe :
@@ -77,25 +78,20 @@ export function ReleveurTools({
   nasId,
   host,
   lang,
+  demo = false,
 }: {
   nasId: string;
+  /** NAS fictif : on voit le réglage, aucun jeton ne se crée. */
+  demo?: boolean;
   /** L'hôte par lequel on lit cette page (« nas.local:3410 ») ; null : inconnu. */
   host: string | null;
   lang: Locale;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const base = `https://${host ?? t("<engine address>", "<adresse du moteur>")}/api/nas/${nasId}`;
-  const command = `nas-agent --data-dir /data/nas/${nasId} token create --label ${t("my-ai", "mon-ia")} --scopes system:read,storage:read,backup:read,security:read,audit:checks`;
   const rows = [
     { label: "MCP", value: `${base}/mcp` },
     { label: "API", value: `${base}/v1/…` },
-    {
-      label: t(
-        "Token, in the agent container",
-        "Jeton, dans le conteneur de l'agent",
-      ),
-      value: command,
-    },
   ];
   return (
     <Card labelledBy="votre-ia">
@@ -112,10 +108,11 @@ export function ReleveurTools({
           </code>
         </div>
       ))}
+      <AiTokens nasId={nasId} mcpUrl={`${base}/mcp`} demo={demo} />
       <p className="meta m-0 px-[18px] pt-1 pb-4">
         {t(
-          "The token is shown once: keep it like a password. Each call goes to this NAS's journal. Your tool must trust the console's certificate: see the installation guide, “Your AI and your tools”, which also says when --cidr can limit the token to your network.",
-          "Le jeton ne s'affiche qu'une fois : gardez-le comme un mot de passe. Chaque appel s'inscrit au journal de ce NAS. Votre outil doit faire confiance au certificat de la console : voir le mode d'emploi, « Votre IA et vos outils », qui dit aussi quand --cidr peut limiter le jeton à votre réseau.",
+          "A token reads this NAS (vitals, storage, backups, security, checks), never its accounts, sign-ins or files, and manages nothing; it lasts a year. It is shown once: keep it like a password. Each call goes to this NAS's journal. Your tool must reach the console (your network, your tailnet) and trust its certificate: see the installation guide, “Your AI and your tools”.",
+          "Un jeton lit ce NAS (constantes, stockage, sauvegardes, sécurité, contrôles), jamais ses comptes, ses connexions ni ses fichiers, et ne gère rien ; il dure un an. Il ne s'affiche qu'une fois : gardez-le comme un mot de passe. Chaque appel s'inscrit au journal de ce NAS. Votre outil doit joindre la console (votre réseau, votre tailnet) et faire confiance à son certificat : voir le mode d'emploi, « Votre IA et vos outils ».",
         )}
       </p>
     </Card>

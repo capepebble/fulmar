@@ -76,6 +76,7 @@ describe("les actions couvertes", () => {
       "nas.add",
       "nas.remove:5481b0bd",
       "nas.text:5481b0bd",
+      "ai.token:5481b0bd",
       "phone.pair:atelier",
       "phone.forget:5481b0bd:Ab-3_x",
       "lock.off",

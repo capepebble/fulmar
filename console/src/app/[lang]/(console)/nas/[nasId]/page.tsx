@@ -1,4 +1,5 @@
 import { TimeChart } from "@/components/chart/time-chart";
+import { InProgress } from "@/components/nas/in-progress";
 import { MetricCard } from "@/components/nas/metric-card";
 import { VitalsDetail } from "@/components/nas/vitals-detail";
 import { nasHref } from "@/components/shell/nav";
@@ -9,6 +10,7 @@ import { WithNas } from "@/components/with-nas";
 import { type Locale, tr } from "@/i18n";
 import { bytes, consoleTimeZone } from "@/lib/agents/time";
 import { type NasCurves, readCurves, vitalsDetail } from "@/lib/fleet/curves";
+import { inProgress } from "@/lib/fleet/in-progress";
 import { noCurvesReason, seriesSummary } from "@/lib/fleet/present";
 import { PERIODS, type Period, type Point } from "@/lib/fleet/series";
 import type { Nas } from "@/lib/fleet/types";
@@ -70,6 +72,12 @@ async function Vitals({
   const reason = noCurvesReason(nas, lang, shown.failure);
   return (
     <>
+      <InProgress
+        items={inProgress(nas, lang)}
+        readAt={nas.readAt}
+        now={now}
+        lang={lang}
+      />
       <MetricCards nas={nas} curves={c24} now={now} tz={tz} lang={lang} />
       <Card labelledBy="charge">
         <div className="card-h">

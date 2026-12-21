@@ -1,0 +1,12 @@
+{
+  "op": "backup.vault",
+  "fetched_at": "2026-11-26T17:25:13.342637+00:00",
+  "cached": false,
+  "data": {
+    "summary": {
+      "total": 0,
+      "running": 0
+    },
+    "targets": []
+  }
+}

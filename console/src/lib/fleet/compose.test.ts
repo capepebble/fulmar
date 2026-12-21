@@ -79,7 +79,7 @@ describe("composition du parc", () => {
     expect(nas.agentHistory).toBe(false);
     expect(nas.vitals).toMatchObject({ source: "agent", cpu: 9, ram: 24 });
     expect(nas.agent.kind).toBe("ok");
-    expect(nas.checks).toHaveLength(49);
+    expect(nas.checks).toHaveLength(50);
     expect(nasState(nas)).toBe("failed");
   });
 

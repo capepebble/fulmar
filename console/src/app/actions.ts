@@ -23,14 +23,18 @@ import {
   validDeposit,
 } from "@/lib/agents/releveur";
 import {
+  type AiToken,
   approveProgramUpdate,
   claimLicence,
+  createAiToken,
   forgetLicence,
+  listAiTokens,
   type ProgramPrepared,
   prepareOrder,
   prepareProgramUpdate,
   removeFromFleet,
   replaceText,
+  revokeAiToken,
   startLicence,
   submitOrder,
 } from "@/lib/agents/setup";
@@ -264,6 +268,73 @@ export async function removeNas(
   forgetReads();
   revalidatePath("/", "layout");
   return { ok: true };
+}
+
+/** « Brancher une IA » (2026-12-21) : les jetons d'un NAS du hub, pour une IA ou un outil. */
+export async function aiTokensAction(nasId: string): Promise<AiToken[] | null> {
+  await requireSession();
+  const member =
+    typeof nasId === "string"
+      ? loadAgents().find((a) => a.id === nasId && a.member)
+      : undefined;
+  return member ? listAiTokens(member.id) : null;
+}
+
+/** Un jeton en lecture pour ce NAS, montré une fois : il ouvre ses données à qui le tient, d'où
+ * le geste (verrou de la console). */
+export async function createAiTokenAction(
+  nasId: string,
+  label: string,
+  locale?: string,
+  proof?: unknown,
+): Promise<
+  { ok: true; token: string; expiresAt: string } | { ok: false; reason: string }
+> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  const member =
+    typeof nasId === "string"
+      ? loadAgents().find((a) => a.id === nasId && a.member)
+      : undefined;
+  const name = typeof label === "string" ? label.trim() : "";
+  if (
+    !member ||
+    !name ||
+    name.length > 64 ||
+    [...name].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)
+  )
+    return {
+      ok: false,
+      reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
+    };
+  const gesture = await confirmGesture(proof, `ai.token:${member.id}`);
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
+  const made = await createAiToken(member.id, name);
+  return made.ok ? made : { ok: false, reason: made.error[lang] };
+}
+
+export async function revokeAiTokenAction(
+  nasId: string,
+  tokenId: string,
+  locale?: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  const member =
+    typeof nasId === "string"
+      ? loadAgents().find((a) => a.id === nasId && a.member)
+      : undefined;
+  if (
+    !member ||
+    typeof tokenId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,64}$/.test(tokenId)
+  )
+    return {
+      ok: false,
+      reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
+    };
+  const done = await revokeAiToken(member.id, tokenId);
+  return done.ok ? { ok: true } : { ok: false, reason: done.error[lang] };
 }
 
 // Les groupes de NAS (conception 2026-11-26-groupes-protections-parc, section 1) : gardés dans

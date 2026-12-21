@@ -30,6 +30,7 @@ from nas_agent.catalog.ops.checks_base import agree as _agree
 from nas_agent.catalog.ops.checks_base import hours_between as _hours
 from nas_agent.catalog.ops.checks_base import pair as _pair
 from nas_agent.catalog.ops.checks_base import plural as _n
+from nas_agent.catalog.ops.checks_base import size_text as _size
 from nas_agent.catalog.ops.checks_base import worst as _worst
 from nas_agent.catalog.ops.checks_help import CAUTION, WHY
 from nas_agent.i18n import Lang, Text, say
@@ -58,6 +59,8 @@ COMPOSES = (
     # Active Backup for Business (section 3.8).
     "backup.activebackup",
     "backup.activebackup_cloud",
+    # Hyper Backup Vault, côté destination (2026-12-21).
+    "backup.vault",
     # Failles et fin de vie (conception 2026-11-26-failles-fin-de-vie).
     "updates.synology",
 )
@@ -471,28 +474,58 @@ def _integrity(b, r: _Reads) -> _Verdict:
 # Stockage -----------------------------------------------------------------------------------
 
 
+_GB = 1024**3
+
+
+def _volume_level(volume, lim) -> str | None:
+    """« failed », « warning » ou rien. Par défaut, le remplissage ET la place libre : un grand
+    volume rempli à 87 % garde des To devant lui. Un volume qui a ses propres seuils (réglages du
+    NAS) ne regarde que sa place libre."""
+    used, total, taken = volume.used_pct, volume.size_total_bytes, volume.size_used_bytes
+    free = None if total is None or taken is None else max(0, total - taken)
+    own = lim.volume_limits.get(volume.path or "")
+    if own is not None and free is not None:
+        if own.failure_free_gb is not None and free < own.failure_free_gb * _GB:
+            return "failed"
+        if own.warning_free_gb is not None and free < own.warning_free_gb * _GB:
+            return "warning"
+        return None
+    if used is None:
+        return None
+    short = (lambda gb: True) if free is None else (lambda gb: free < gb * _GB)
+    if used >= lim.volume_failure_pct and short(lim.volume_failure_free_gb):
+        return "failed"
+    if used >= lim.volume_warning_pct and short(lim.volume_warning_free_gb):
+        return "warning"
+    return None
+
+
 def _volume_usage(s, r: _Reads) -> _Verdict:
-    warn, fail = r.limits.volume_warning_pct, r.limits.volume_failure_pct
     items, statuses = [], []
     for volume in s.volumes:
-        used = volume.used_pct
-        if used is None or used < warn:
+        level = _volume_level(volume, r.limits)
+        if level is None:
             continue
-        statuses.append("failed" if used >= fail else "warning")
-        items.append(_pair(r, volume.path or volume.id, f"{used:g} %"))
+        statuses.append(level)
+        pct = f"{volume.used_pct:g}" if volume.used_pct is not None else "?"
+        text = (pct.replace(".", ",") if r.lang == "fr" else pct) + " %"
+        if volume.size_total_bytes is not None and volume.size_used_bytes is not None:
+            free = _size(max(0, volume.size_total_bytes - volume.size_used_bytes), r.lang)
+            text += r.say(fr=f", {free} libres", en=f", {free} free")
+        items.append(_pair(r, volume.path or volume.id, text))
     if not items:
         n = len(s.volumes)
         return _Verdict(
             "ok",
             r.say(
-                fr=f"{_n(n, 'volume', 'volumes')}, sous {warn} %.",
-                en=f"{_n(n, 'volume', 'volumes')}, below {warn} %.",
+                fr=f"{_n(n, 'volume', 'volumes')}, assez de place libre.",
+                en=f"{_n(n, 'volume', 'volumes')}, enough free space.",
             ),
         )
     n = len(items)
     observed = r.say(
-        fr=f"{_n(n, 'volume', 'volumes')} au-dessus de {warn} %.",
-        en=f"{_n(n, 'volume', 'volumes')} above {warn} %.",
+        fr=f"{_n(n, 'volume', 'volumes')} à court de place.",
+        en=f"{_n(n, 'volume', 'volumes')} running short of space.",
     )
     return _Verdict(_worst(statuses), observed, tuple(items))
 
@@ -998,10 +1031,15 @@ _BASE_SPECS = (
         ("storage.overview",),
         lambda t, lang: say(
             lang,
-            fr=f"Volumes remplis à moins de {t.volume_warning_pct} % (échec à "
-            f"{t.volume_failure_pct} %).",
-            en=f"Volumes less than {t.volume_warning_pct} % full (failure at "
-            f"{t.volume_failure_pct} %).",
+            fr=f"Volumes remplis à moins de {t.volume_warning_pct} %, ou avec plus de "
+            f"{_size(t.volume_warning_free_gb * _GB, 'fr')} libres ; échec à "
+            f"{t.volume_failure_pct} % avec moins de {_size(t.volume_failure_free_gb * _GB, 'fr')} "
+            "libres. Un volume peut avoir ses propres seuils (réglages du NAS).",
+            en=f"Volumes less than {t.volume_warning_pct} % full, or with more than "
+            f"{_size(t.volume_warning_free_gb * _GB, 'en')} free; failure at "
+            f"{t.volume_failure_pct} % with less than "
+            f"{_size(t.volume_failure_free_gb * _GB, 'en')} free. A volume can have its own "
+            "limits (NAS settings).",
         ),
         Text(
             fr="Libérer de la place (corbeilles, instantanés, anciennes versions de Hyper Backup) "

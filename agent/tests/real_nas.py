@@ -74,6 +74,7 @@ def nas_responses() -> dict:
         "SYNO.Backup.Task.get": by_task("backup_sched_get"),
         "SYNO.Backup.Target.get": by_task("backup_sched_target"),
         "SYNO.Core.Package.list": real("package_list"),
+        "SYNO.Backup.Service.VersionBackup.Target.list": real("vault_target_list"),
         "SYNO.Core.Package.Server.list": real("package_server_list"),
         "SYNO.Core.Package.Setting.get": real("package_setting"),
         "SYNO.Core.Upgrade.Server.check": real("upgrade_server_check"),

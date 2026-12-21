@@ -2,7 +2,10 @@
 // et les groupes d'état des filtres et des colonnes.
 
 import type { Locale, Texts } from "@/i18n";
+import { formatPct } from "@/lib/format";
+import { inProgress } from "./in-progress";
 import { type CategoryLight, greenShare, lights } from "./lights";
+import { volumeTone } from "./present";
 import {
   NAS_STATE_LABEL,
   NAS_STATE_ORDER,
@@ -57,10 +60,15 @@ export interface BoardItem {
   ram: number | null;
   /** Le volume le plus rempli, en %. */
   volume: number | null;
+  /** Sa couleur : celle du contrôle de remplissage, qui compte aussi la place libre (un grand
+   * volume à 87 % avec 11 To libres reste gris, 2026-12-21). */
+  volumeTone: "ok" | "warn" | "crit";
   temp: number | null;
   readAt: string | null;
   fictive: boolean;
   withAgent: boolean;
+  /** Ce qui tourne en ce moment, en quelques mots (« Nettoyage des données 7,6 % ») ; vide sinon. */
+  busy: string;
 }
 
 export function boardItem(nas: Nas, lang: Locale): BoardItem {
@@ -81,6 +89,7 @@ export function boardItem(nas: Nas, lang: Locale): BoardItem {
     cpu: nas.vitals.cpu,
     ram: nas.vitals.ram,
     volume: fullest ? fullest.pct : null,
+    volumeTone: fullest ? volumeTone(nas, fullest) : "ok",
     temp: nas.vitals.temp,
     readAt:
       nas.agent.kind === "ok"
@@ -90,5 +99,15 @@ export function boardItem(nas: Nas, lang: Locale): BoardItem {
           : null,
     fictive: !nas.live,
     withAgent: nas.agent.kind !== "none",
+    busy: busyText(nas, lang),
   };
+}
+
+/** La première chose en cours, et combien d'autres. */
+function busyText(nas: Nas, lang: Locale): string {
+  const [first, ...rest] = inProgress(nas, lang);
+  if (!first) return "";
+  const pct = first.pct === null ? "" : ` ${formatPct(first.pct, lang, 1)}`;
+  const more = rest.length ? ` +${rest.length}` : "";
+  return `${first.short}${pct}${more}`;
 }

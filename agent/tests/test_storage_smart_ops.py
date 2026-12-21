@@ -154,3 +154,27 @@ async def test_overview_pool_redundancy_and_scrubbing(audit, settings):
     (pool,) = data["pools"]
     assert (pool["redundant"], pool["scrubbing_last_at"]) == (True, "2026-09-21T14:13:20Z")
     assert data["scrubbing_schedule_enabled"] is True
+
+
+async def test_overview_pool_says_what_it_is_doing(audit, settings):
+    # Vu sur un vrai NAS le 2026-12-21, pendant un nettoyage planifié : état
+    # « background_scrubbing », « schedule_running », avancement en texte.
+    data, _ = await run(real(), audit, settings, op="storage.overview")
+    (pool,) = data["pools"]
+    assert (pool["number"], pool["activity"], pool["activity_pct"]) == (1, None, None)
+    busy = load_fixture("ds420p_dsm741_storage_load_info_20261126")
+    busy["storagePools"][0].update(
+        status="background_scrubbing",
+        scrubbingStatus="schedule_running",
+        progress={"cur_step": 0, "percent": "7.63", "step": "waiting", "total_step": 0},
+    )
+    data, _ = await run({LOAD: busy}, audit, settings, op="storage.overview")
+    (pool,) = data["pools"]
+    assert (pool["activity"], pool["activity_pct"]) == ("scrubbing", 7.63)
+    # Une reconstruction donne son propre état ; un pourcentage absurde n'est pas repris.
+    busy["storagePools"][0].update(
+        status="repairing", scrubbingStatus="ready", progress={"percent": "142"}
+    )
+    data, _ = await run({LOAD: busy}, audit, settings, op="storage.overview")
+    (pool,) = data["pools"]
+    assert (pool["activity"], pool["activity_pct"]) == ("repairing", None)

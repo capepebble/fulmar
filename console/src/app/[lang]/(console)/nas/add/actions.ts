@@ -11,11 +11,17 @@ import {
   plainLabel,
   validDeposit,
 } from "@/lib/agents/releveur";
-import { addReleveur, askAgain, releveurState } from "@/lib/agents/setup";
+import {
+  addReleveur,
+  askAgain,
+  releveurState,
+  saveVolumeLimits,
+} from "@/lib/agents/setup";
 import { authStore, consoleDataDir } from "@/lib/auth";
 import { confirmGesture, refusal } from "@/lib/auth/gesture-server";
 import { requireSession } from "@/lib/auth/guard";
 import { writerKeys } from "@/lib/auth/writer-keys";
+import type { VolumeLimit, VolumeLimits } from "@/lib/fleet/volume-limits";
 
 // Ajouter un NAS au hub : un nom, un lieu, l'adresse de dépôt ; le hub rend le texte à coller
 // dans DSM. Aucun compte ni mot de passe ne passe par ici (bloc 1 du 2026-12-08).
@@ -92,6 +98,35 @@ export async function recheckAction(
       error: { en: "Invalid request.", fr: "Requête invalide." },
     };
   return askAgain(id);
+}
+
+/** Les seuils propres aux volumes d'un NAS (2026-12-21) : un réglage du hub, jamais une
+ * écriture sur le NAS. */
+export async function volumeLimitsAction(
+  id: string,
+  volumes: Record<string, VolumeLimit>,
+): Promise<{ ok: true; limits: VolumeLimits } | { ok: false; error: Texts }> {
+  await requireSession();
+  const valid =
+    typeof id === "string" &&
+    /^[0-9a-f]{8}$/.test(id) &&
+    volumes !== null &&
+    typeof volumes === "object" &&
+    Object.entries(volumes).every(
+      ([path, v]) =>
+        /^\/volume[A-Za-z0-9_]{1,32}$/.test(path) &&
+        [v?.warning_free_gb, v?.failure_free_gb].every(
+          (n) => n === null || (Number.isInteger(n) && n > 0),
+        ),
+    );
+  if (!valid)
+    return {
+      ok: false,
+      error: { en: "Invalid request.", fr: "Requête invalide." },
+    };
+  const saved = await saveVolumeLimits(id, volumes);
+  if (saved.ok) revalidatePath("/", "layout");
+  return saved;
 }
 
 export async function releveurStateAction(

@@ -29,11 +29,27 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class VolumeLimit:
+    """Les seuils propres à un volume, en place libre (Go comptés comme DSM, 1 Go = 1024³
+    octets) : posés dans la console, réglages d'un NAS (retour d'essai du 2026-12-21)."""
+
+    warning_free_gb: int | None = None
+    failure_free_gb: int | None = None
+
+
+@dataclass(frozen=True)
 class AuditThresholds:
     """Seuils des contrôles d'audit (section [audit]), réglables NAS par NAS."""
 
+    # Un volume est à surveiller passé ce remplissage s'il lui reste moins de cette place, et en
+    # échec passé le second s'il lui reste moins de la seconde : 87 % d'un grand volume, avec
+    # 11 To libres, n'a rien d'urgent (retour d'essai du 2026-12-21).
     volume_warning_pct: int = 80
     volume_failure_pct: int = 90
+    volume_warning_free_gb: int = 5 * 1024
+    volume_failure_free_gb: int = 1024
+    # Seuils propres à un volume, par chemin (« /volume1 ») : seule la place libre compte.
+    volume_limits: Mapping[str, VolumeLimit] = field(default_factory=dict)
     certificate_min_days: int = 30
     # Sans planning lisible, une tâche doit avoir réussi depuis moins de ce délai.
     backup_max_age_hours: int = 26
@@ -53,6 +69,9 @@ class AuditThresholds:
     mass_change_count: int = 200
     # Active Backup for Business (section 3.8) : un poste éteint ou en voyage attend plus.
     pc_backup_max_age_days: int = 7
+    # Hyper Backup Vault (2026-12-21) : une copie reçue sans nouvelle sauvegarde depuis plus
+    # longtemps ; Vault ne connaît pas le planning de la source, d'où une semaine et un jour.
+    vault_max_age_days: int = 8
 
 
 @dataclass(frozen=True)

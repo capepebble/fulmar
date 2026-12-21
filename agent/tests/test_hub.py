@@ -806,3 +806,82 @@ def test_fleet_listing_says_which_actions_each_text_allows(hub):
         runtime.fleet.deposits.authenticate(SECRET, token)
         listed = c.get("/v1/fleet", headers=headers(project)).json()["nas"][0]["deposit"]
         assert listed["allow"] == ["access.close"]
+
+
+def test_a_volume_gets_its_own_limits_from_the_console(hub):
+    """Retour d'essai du 2026-12-21 : « on devrait être capable de définir soi-même, sur un volume
+    donné, à partir de quand on veut être prévenu en jaune ou en rouge ». Le hub garde les seuils
+    du NAS, les applique sans redémarrer, et les retrouve au démarrage suivant."""
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        member_id = add(c, project).json()["nas"]["id"]
+        url = f"/v1/fleet/{member_id}/volume-limits"
+        got = c.get(url, headers=headers(project)).json()
+        assert got["volumes"] == {}
+        assert got["defaults"] == {
+            "warning_pct": 80,
+            "failure_pct": 90,
+            "warning_free_gb": 5120,
+            "failure_free_gb": 1024,
+        }
+        body = {"volumes": {"/volume1": {"warning_free_gb": 12288, "failure_free_gb": 3072}}}
+        r = c.put(url, json=body, headers=headers(project))
+        assert (r.status_code, r.json()["volumes"]) == (200, body["volumes"])
+        engine = runtime.fleet.runtimes()[member_id].engine
+        assert engine.settings.audit.volume_limits["/volume1"].warning_free_gb == 12288
+        # Refusés : un chemin qui n'est pas un volume, un rouge au-dessus du jaune, un NAS inconnu.
+        bad = {"volumes": {"../etc": {"warning_free_gb": 1}}}
+        assert c.put(url, json=bad, headers=headers(project)).status_code == 422
+        upside = {"volumes": {"/volume1": {"warning_free_gb": 100, "failure_free_gb": 200}}}
+        assert c.put(url, json=upside, headers=headers(project)).status_code == 422
+        assert (
+            c.get("/v1/fleet/ffff0000/volume-limits", headers=headers(project)).status_code == 404
+        )
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        engine = runtime.fleet.runtimes()[member_id].engine
+        assert engine.settings.audit.volume_limits["/volume1"].failure_free_gb == 3072
+        # Effacer les seuils d'un volume le rend à la règle commune.
+        cleared = c.put(url, json={"volumes": {}}, headers=headers(project))
+        assert (cleared.status_code, cleared.json()["volumes"]) == (200, {})
+        assert engine.settings.audit.volume_limits == {}
+
+
+def test_the_console_creates_and_revokes_an_ai_token(hub):
+    """Retour d'essai du 2026-12-21 : brancher son IA ne doit plus demander une commande tapée dans
+    le conteneur. La console crée un jeton en lecture pour un NAS, le montre une fois, liste les
+    jetons de ce NAS et les révoque ; le jeton de la console n'y figure jamais."""
+    project, _pin = hub
+    runtime = build_runtime(project)
+    with client_of(runtime) as c:
+        member_id = add(c, project).json()["nas"]["id"]
+        url = f"/v1/fleet/{member_id}/tokens"
+        assert c.get(url, headers=headers(project)).json() == {"tokens": []}
+        made = c.post(url, json={"label": "Claude"}, headers=headers(project))
+        assert made.status_code == 201
+        got = made.json()
+        assert got["token"] and got["label"] == "Claude"
+        assert set(got["scopes"]) == {
+            "system:read",
+            "storage:read",
+            "backup:read",
+            "security:read",
+            "audit:checks",
+        }
+        listed = c.get(url, headers=headers(project)).json()["tokens"]
+        assert [(t["id"], t["label"], t["revoked"]) for t in listed] == [
+            (got["id"], "Claude", False)
+        ]
+        assert "token" not in listed[0]
+        # Le jeton ouvre la lecture de ce NAS, pas la gestion du parc.
+        ai = {"Authorization": f"Bearer {got['token']}"}
+        assert c.get("/v1/fleet", headers=ai).status_code in (401, 403)
+        bad = c.post(url, json={"label": "x" * 200}, headers=headers(project))
+        assert bad.status_code == 422
+        gone = c.delete(f"{url}/{got['id']}", headers=headers(project))
+        assert gone.status_code == 204
+        listed = c.get(url, headers=headers(project)).json()["tokens"]
+        assert listed[0]["revoked"] is True
+        assert c.delete(f"{url}/nope", headers=headers(project)).status_code == 404
+        assert c.get("/v1/fleet/ffff0000/tokens", headers=headers(project)).status_code == 404
