@@ -79,7 +79,6 @@ function CheckItem({
   lang: Locale;
   action?: ReactNode;
 }) {
-  const t = (en: string, fr: string) => tr(lang, { en, fr });
   const since = seen
     ? formatSince({ label: "vu le", at: seen }, now, tz, lang)
     : "";
@@ -108,50 +107,74 @@ function CheckItem({
           ) : null}
         </span>
       </summary>
-      <dl className="m-0 grid gap-x-6 gap-y-2 px-[18px] pt-1 pb-4 text-[13.5px] md:grid-cols-[140px_1fr] md:pl-[144px]">
-        <dt className="text-fg-3">{t("Expected", "Attendu")}</dt>
-        <dd className="m-0">{check.expected}</dd>
-        {check.why ? (
-          <>
-            <dt className="text-fg-3">{t("Why", "Pourquoi")}</dt>
-            <dd className="m-0">{check.why}</dd>
-          </>
-        ) : null}
-        {check.advice ? (
-          <>
-            <dt className="text-fg-3">{t("What to do", "Que faire")}</dt>
-            <dd className="m-0">{check.advice}</dd>
-          </>
-        ) : null}
-        {check.caution ? (
-          <>
-            <dt className="text-fg-3">{t("Careful", "Attention")}</dt>
-            <dd className="m-0 text-warn-text">{check.caution}</dd>
-          </>
-        ) : null}
-        {check.items.length ? (
-          <>
-            <dt className="text-fg-3">{t("At fault", "En cause")}</dt>
-            <dd className="m-0">
-              <ul className="m-0 list-disc pl-4">
-                {check.items.map((i) => (
-                  <li key={i}>{i}</li>
-                ))}
-              </ul>
-            </dd>
-          </>
-        ) : null}
-        {action ? (
-          <>
-            <dt className="text-fg-3">{t("Act", "Agir")}</dt>
-            <dd className="m-0">{action}</dd>
-          </>
-        ) : null}
-        <dt className="text-fg-3">{t("Read from", "Lu dans")}</dt>
-        <dd className="m-0 font-mono text-[12px] text-fg-2">
-          {check.sources.join(", ") || "–"}
-        </dd>
-      </dl>
+      <CheckFacts check={check} lang={lang} action={action} />
     </details>
+  );
+}
+
+/** La fiche d'un contrôle : attendu, pourquoi, que faire, attention, en cause, d'où c'est lu.
+ * Dans « Tous les contrôles », et dépliée sur place dans « À faire » (2026-12-21). */
+export function CheckFacts({
+  check,
+  lang,
+  action,
+  className,
+}: {
+  check: Check;
+  lang: Locale;
+  action?: ReactNode;
+  className?: string;
+}) {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  return (
+    <dl
+      className={
+        className ??
+        "m-0 grid gap-x-6 gap-y-2 px-[18px] pt-1 pb-4 text-[13.5px] md:grid-cols-[140px_1fr] md:pl-[144px]"
+      }
+    >
+      <dt className="text-fg-3">{t("Expected", "Attendu")}</dt>
+      <dd className="m-0">{check.expected}</dd>
+      {check.why ? (
+        <>
+          <dt className="text-fg-3">{t("Why", "Pourquoi")}</dt>
+          <dd className="m-0">{check.why}</dd>
+        </>
+      ) : null}
+      {check.advice ? (
+        <>
+          <dt className="text-fg-3">{t("What to do", "Que faire")}</dt>
+          <dd className="m-0">{check.advice}</dd>
+        </>
+      ) : null}
+      {check.caution ? (
+        <>
+          <dt className="text-fg-3">{t("Careful", "Attention")}</dt>
+          <dd className="m-0 text-warn-text">{check.caution}</dd>
+        </>
+      ) : null}
+      {check.items.length ? (
+        <>
+          <dt className="text-fg-3">{t("At fault", "En cause")}</dt>
+          <dd className="m-0">
+            <ul className="m-0 list-disc pl-4">
+              {check.items.map((i) => (
+                <li key={i}>{i}</li>
+              ))}
+            </ul>
+          </dd>
+        </>
+      ) : null}
+      {action ? (
+        <>
+          <dt className="text-fg-3">{t("Act", "Agir")}</dt>
+          <dd className="m-0">{action}</dd>
+        </>
+      ) : null}
+      <dt className="text-fg-3">{t("Read from", "Lu dans")}</dt>
+      <dd className="m-0 font-mono text-[12px] text-fg-2">
+        {check.sources.join(", ") || "–"}
+      </dd>
+    </dl>
   );
 }

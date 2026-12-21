@@ -55,6 +55,7 @@ async def test_shares_real_ds420p_dsm741(audit, settings):
     assert data["summary"] == {
         "total": 5,
         "encrypted": 0,
+        "unmounted": 0,
         "with_recycle_bin": 1,
         "with_snapshots": 2,
         "with_snapshot_schedule": 1,
@@ -64,6 +65,8 @@ async def test_shares_real_ds420p_dsm741(audit, settings):
         "volume": "/volume1",
         "description": "NAS d'essai : Hyper Backup",
         "encrypted": False,
+        "mounted": None,
+        "auto_mount": None,
         "hidden": False,
         "usb": False,
         "recycle_bin": False,
@@ -121,6 +124,28 @@ async def test_shares_beyond_limit_have_unknown_snapshots(audit, settings):
     assert by_name(data)["d069"]["snapshots"] is None
 
 
+async def test_encrypted_shares_say_whether_they_are_mounted(audit, settings):
+    # Vu sur un vrai NAS le 2026-12-21 : 2 pour un dossier chiffré monté, 1 une fois démonté.
+    shares = [
+        {"name": "ouvert", "encryption": 2, "enc_auto_mount": False},
+        {"name": "fermé", "encryption": 1, "enc_auto_mount": True},
+        {"name": "clair", "encryption": 0, "enc_auto_mount": False},
+    ]
+    responses = {
+        SHARES: {"shares": shares},
+        SNAPS: lambda p: {"snapshots": [], "total": 0},
+        SCHEDULE: lambda p: {"enable_snapshot_schedule": False},
+    }
+    data, _ = await run(responses, audit, settings, "shares.list")
+    got = {n: (s["encrypted"], s["mounted"], s["auto_mount"]) for n, s in by_name(data).items()}
+    assert got == {
+        "ouvert": (True, True, False),
+        "fermé": (True, False, True),
+        "clair": (False, None, None),
+    }
+    assert (data["summary"]["encrypted"], data["summary"]["unmounted"]) == (2, 1)
+
+
 async def test_shares_odd_shapes_give_none(audit, settings):
     responses = {
         SHARES: {"shares": [{"name": "x", "encryption": 1, "share_quota_used": "?"}, "cassé"]},
@@ -130,6 +155,7 @@ async def test_shares_odd_shapes_give_none(audit, settings):
     data, _ = await run(responses, audit, settings, "shares.list")
     share = data["shares"][0]
     assert (share["encrypted"], share["used_mib"], share["volume"]) == (True, None, None)
+    assert (share["mounted"], share["auto_mount"]) == (False, None)
     assert share["snapshots"]["count"] == 2 and share["snapshots"]["latest_at"] is None
     assert share["snapshots"]["next_scheduled_at"] is None
     assert data["summary"]["total"] == 2

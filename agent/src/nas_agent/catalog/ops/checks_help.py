@@ -204,6 +204,14 @@ WHY: dict[str, Text] = {
         fr="Synology juge ces points critiques pour la sécurité du NAS.",
         en="Synology rates these items as critical for the NAS's security.",
     ),
+    "shares.encrypted_mounted": Text(
+        fr="Un dossier chiffré non monté est fermé : ni les utilisateurs, ni les applis, ni "
+        "les sauvegardes qui le comprennent n'y ont accès. Après un redémarrage, DSM le laisse "
+        "fermé s'il ne se monte pas seul.",
+        en="An encrypted folder that is not mounted is closed: users, apps and the backups that "
+        "include it cannot reach it. After a restart, DSM leaves it closed unless it mounts "
+        "itself.",
+    ),
     "shares.recycle_bin": Text(
         fr="La corbeille rattrape une suppression par erreur, sans restauration.",
         en="The recycle bin catches a deletion by mistake, without a restore.",
@@ -330,6 +338,14 @@ CAUTION: dict[str, Text] = {
     "storage.redundancy": Text(
         fr="La conversion peut durer longtemps ; gardez une sauvegarde hors du NAS d'ici là.",
         en="The conversion can take a long time; keep a backup off the NAS until then.",
+    ),
+    "shares.encrypted_mounted": Text(
+        fr="Le montage automatique garde la clé sur le NAS ou sur une clé USB branchée : un NAS "
+        "volé s'ouvre alors tout seul. Contre le vol, gardez la clé hors du NAS et montez à la "
+        "main ; un dossier laissé fermé exprès se range dans Ignorer.",
+        en="Mounting at startup keeps the key on the NAS or on a plugged-in USB stick: a stolen "
+        "NAS then opens by itself. Against theft, keep the key off the NAS and mount by hand; "
+        "a folder kept closed on purpose goes to Ignore.",
     ),
     "shares.file_activity": Text(
         fr="Couper l'accès arrête aussi le travail légitime sur ce compte : prévenez son "

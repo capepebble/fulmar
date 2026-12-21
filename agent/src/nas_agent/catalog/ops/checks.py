@@ -653,6 +653,48 @@ def _advisor(a, r: _Reads) -> _Verdict:
 # Partages -----------------------------------------------------------------------------------
 
 
+def _encrypted_mounted(s, r: _Reads) -> _Verdict:
+    encrypted = [x for x in s.shares if x.encrypted]
+    if not encrypted:
+        return _Verdict(
+            "ok",
+            r.say(
+                fr="Sans objet : aucun dossier partagé chiffré.",
+                en="Not applicable: no encrypted shared folder.",
+            ),
+        )
+    closed = [x for x in encrypted if x.mounted is False]
+    if not closed:
+        n = len(encrypted)
+        return _Verdict(
+            "ok",
+            r.say(
+                fr=f"Dossiers partagés chiffrés montés ({n}).",
+                en=f"Encrypted shared folders mounted ({n}).",
+            ),
+        )
+    # Un dossier qui devait se monter seul et ne l'a pas fait : la clé n'était pas là.
+    items = tuple(
+        (x.name or "?")
+        + (
+            r.say(
+                fr=" : montage automatique prévu, mais le dossier n'est pas monté",
+                en=": set to mount automatically, but the folder is not mounted",
+            )
+            if x.auto_mount
+            else ""
+        )
+        for x in closed
+    )
+    n = len(closed)
+    one, many = "dossier partagé chiffré non monté", "dossiers partagés chiffrés non montés"
+    observed = r.say(
+        fr=f"{_n(n, one, many)}.",
+        en=f"{_n(n, 'encrypted shared folder', 'encrypted shared folders')} not mounted.",
+    )
+    return _Verdict("failed", observed, items)
+
+
 def _recycle_bin(s, r: _Reads) -> _Verdict:
     # Une corbeille ne sert à rien sur un dossier qui reçoit des sauvegardes (destination de
     # Hyper Backup, dossier d'Active Backup) : le paquet y gère lui-même ses versions.
@@ -1043,6 +1085,27 @@ _BASE_SPECS = (
             "advice, then run the scan again.",
         ),
         _advisor,
+    ),
+    _Spec(
+        "shares.encrypted_mounted",
+        Text(fr="Dossiers chiffrés montés", en="Encrypted folders mounted"),
+        "medium",
+        ("shares.list",),
+        lambda _t, lang: say(
+            lang,
+            fr="Chaque dossier partagé chiffré est monté.",
+            en="Every encrypted shared folder is mounted.",
+        ),
+        Text(
+            fr="1. Panneau de configuration › Dossier partagé : choisir le dossier, puis "
+            "Chiffrement › Monter, et saisir sa clé ou son mot de passe. 2. Pour qu'un "
+            "redémarrage ne l'oublie plus : Chiffrement › Gestionnaire de clés, y ajouter la clé "
+            "du dossier et activer son montage automatique au démarrage.",
+            en="1. Control Panel › Shared Folder: select the folder, then Encryption › Mount, and "
+            "enter its key or password. 2. So a restart no longer leaves it closed: Encryption › "
+            "Key Manager, add the folder’s key there and turn on mounting at startup.",
+        ),
+        _encrypted_mounted,
     ),
     _Spec(
         "shares.recycle_bin",

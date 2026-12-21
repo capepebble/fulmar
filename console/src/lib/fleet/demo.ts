@@ -131,6 +131,10 @@ function newOk(lang: Locale, model: string): Verdicts {
       "6 containers, 6 running, none in trouble.",
       "6 conteneurs, 6 en marche, aucun en difficulté.",
     ),
+    "shares.encrypted_mounted": ok(
+      "Not applicable: no encrypted shared folder.",
+      "Sans objet : aucun dossier partagé chiffré.",
+    ),
     "shares.file_activity": ok(
       "31 deletions and 12 renames in 24 h, no burst.",
       "31 suppressions et 12 renommages en 24 h, aucune rafale.",

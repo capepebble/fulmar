@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -89,14 +90,15 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "containers.state": "ok",
         "ups.configured": "warning",
         "security_advisor.critical": "failed",
+        "shares.encrypted_mounted": "ok",
         "shares.recycle_bin": "warning",
         "shares.snapshots": "warning",
         "shares.file_activity": "ok",
     }
     assert data["summary"] == {
         "status": "failed",
-        "total": 48,
-        "ok": 30,
+        "total": 49,
+        "ok": 31,
         "warning": 12,
         "failed": 6,
         "unknown": 0,
@@ -393,6 +395,57 @@ async def test_two_factor_enforced_is_only_a_warning(audit, settings):
     check = by_id(await run(audit, settings, responses))["accounts.admin_two_factor"]
     assert check["status"] == "warning"
     assert check["observed"].endswith("double authentification imposée : aux administrateurs.")
+
+
+def with_shares(*extra):
+    responses = nas_responses()
+    shares = real("share_list")
+    shares["shares"] = [*shares["shares"], *extra]
+    responses["SYNO.Core.Share.list"] = shares
+    known = {s["name"] for s in real("share_list")["shares"]}
+
+    # Les dossiers ajoutés n'ont pas d'instantané : réponse vide, comme DSM la donne.
+    def snaps(kind, empty):
+        real_one = responses[kind]
+        return lambda p: real_one(p) if json.loads(p["name"]) in known else empty
+
+    responses["SYNO.Core.Share.Snapshot.list"] = snaps(
+        "SYNO.Core.Share.Snapshot.list", {"snapshots": [], "total": 0}
+    )
+    responses["SYNO.Core.Share.Snapshot.get_schedule"] = snaps(
+        "SYNO.Core.Share.Snapshot.get_schedule", {"enable_snapshot_schedule": False}
+    )
+    return responses
+
+
+async def test_no_encrypted_folder_is_not_applicable(audit, settings):
+    check = by_id(await run(audit, settings))["shares.encrypted_mounted"]
+    assert (check["status"], check["items"]) == ("ok", [])
+    assert check["observed"] == "Sans objet : aucun dossier partagé chiffré."
+
+
+async def test_encrypted_folders_all_mounted(audit, settings):
+    responses = with_shares({"name": "Coffre", "encryption": 2, "vol_path": "/volume1"})
+    check = by_id(await run(audit, settings, responses))["shares.encrypted_mounted"]
+    assert (check["status"], check["items"]) == ("ok", [])
+    assert check["observed"] == "Dossiers partagés chiffrés montés (1)."
+
+
+async def test_encrypted_folder_left_unmounted_after_a_restart(audit, settings):
+    # Après un redémarrage, DSM laisse un dossier chiffré démonté s'il ne se monte pas seul.
+    responses = with_shares(
+        {"name": "Coffre", "encryption": 1, "enc_auto_mount": False, "vol_path": "/volume1"},
+        {"name": "Archives", "encryption": 1, "enc_auto_mount": True, "vol_path": "/volume1"},
+        {"name": "Courant", "encryption": 2, "vol_path": "/volume1"},
+    )
+    check = by_id(await run(audit, settings, responses))["shares.encrypted_mounted"]
+    assert check["status"] == "failed"
+    assert check["observed"] == "2 dossiers partagés chiffrés non montés."
+    assert check["items"] == [
+        "Coffre",
+        "Archives : montage automatique prévu, mais le dossier n'est pas monté",
+    ]
+    assert check["why"] and check["caution"]
 
 
 async def test_security_advisor_never_or_long_ago(audit, settings):

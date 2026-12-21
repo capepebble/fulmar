@@ -86,6 +86,12 @@ class Share(BaseModel):
     volume: str | None
     description: str | None
     encrypted: bool | None
+    mounted: bool | None = Field(
+        description="Encrypted folder mounted, so readable; missing: not encrypted, or unknown."
+    )
+    auto_mount: bool | None = Field(
+        description="Encrypted folder mounted automatically at startup; missing: not encrypted."
+    )
     hidden: bool | None
     usb: bool | None
     recycle_bin: bool | None
@@ -100,6 +106,7 @@ class Share(BaseModel):
 class SharesSummary(BaseModel):
     total: int
     encrypted: int
+    unmounted: int = Field(description="Encrypted folders not mounted.")
     with_recycle_bin: int
     with_snapshots: int
     with_snapshot_schedule: int
@@ -151,11 +158,16 @@ def _share(item, lists, schedules) -> Share:
     name = m.get("name") if isinstance(m.get("name"), str) else None
     quota = _mib(m.get("quota_value"))
     encryption = as_int(m.get("encryption"))
+    # DSM dit 2 pour un dossier chiffré monté, 1 une fois démonté (vu sur un vrai NAS le
+    # 2026-12-21, en démontant un dossier puis en relisant la liste) ; 0 : pas chiffré.
+    encrypted = bool(encryption) if encryption is not None else None
     return Share(
         name=name,
         volume=as_str(m.get("vol_path")),
         description=as_str(m.get("desc")),
-        encrypted=None if encryption is None else encryption != 0,
+        encrypted=encrypted,
+        mounted={1: False, 2: True}.get(encryption) if encrypted else None,
+        auto_mount=as_bool(m.get("enc_auto_mount")) if encrypted else None,
         hidden=as_bool(m.get("hidden")),
         usb=as_bool(m.get("is_usb_share")),
         recycle_bin=as_bool(m.get("enable_recycle_bin")),
@@ -178,6 +190,7 @@ def _shares(_ctx: OpContext, responses) -> SharesList:
         summary=SharesSummary(
             total=len(shares),
             encrypted=sum(bool(s.encrypted) for s in shares),
+            unmounted=sum(s.mounted is False for s in shares),
             with_recycle_bin=sum(bool(s.recycle_bin) for s in shares),
             with_snapshots=sum(bool(s.count) for s in snaps),
             with_snapshot_schedule=sum(bool(s.scheduled) for s in snaps),

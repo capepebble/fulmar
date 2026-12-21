@@ -8,16 +8,19 @@ import {
   ISSUE_LEVEL_TONE,
   issueLevelLabel,
 } from "@/lib/fleet/present";
-import { issueHref } from "../shell/nav";
+import { CheckFacts } from "../nas/check-list";
+import { issueHref, nasHref } from "../shell/nav";
 import { ToneBadge } from "../ui/badge";
+import { TodoRow } from "./todo-row";
 
 /** La clé d'une ligne, pour lui donner son bouton (`actions`). */
 export function issueKey(issue: Issue): string {
   return `${issue.nas.id}-${issue.checkId ?? issue.level}`;
 }
 
-/** Points à traiter : état, titre et que faire, NAS et depuis quand ; chacun mène au contrôle.
- * Avec `actions` (« À faire », 2026-12-21), une ligne porte à droite le bouton qui la règle. */
+/** Points à traiter : état, titre, NAS et depuis quand. Un point de contrôle se déplie sur place
+ * et montre sa fiche (2026-12-21) ; avec `actions`, il porte à droite le bouton qui le règle. Un
+ * NAS muet ou injoignable mène à sa page. */
 export function IssueList({
   issues,
   now,
@@ -38,39 +41,54 @@ export function IssueList({
       {issues.map((issue) => {
         const since = formatSince(issue.since, now, tz, lang);
         const action = actions?.[issueKey(issue)];
-        if (action)
+        const check = issue.checkId
+          ? issue.nas.checks.find((c) => c.id === issue.checkId)
+          : undefined;
+        // Un point de contrôle se déplie sur place (2026-12-21) ; un NAS muet mène à sa page.
+        if (check)
           return (
-            <div
+            <TodoRow
               key={issueKey(issue)}
-              className="row flex-col items-stretch gap-2.5 @xl:flex-row @xl:items-center @xl:gap-4"
-            >
-              <Link
-                href={issueHref(issue.nas.id, issue.checkId)}
-                className="flex min-w-0 grow flex-col gap-1.5 @xl:flex-row @xl:items-center @xl:gap-4"
-              >
-                <span className="flex items-center justify-between gap-2 @xl:w-[132px] @xl:flex-none">
-                  <ToneBadge tone={ISSUE_LEVEL_TONE[issue.level]}>
-                    {issueLevelLabel(issue.level, lang)}
-                  </ToneBadge>
-                  <span className="meta @xl:hidden">
-                    {[showNas ? issue.nas.name : null, since || null]
-                      .filter(Boolean)
-                      .join(" · ")}
+              actions={action}
+              info={
+                <>
+                  <span className="flex items-center justify-between gap-2 @xl:w-[132px] @xl:flex-none">
+                    <ToneBadge tone={ISSUE_LEVEL_TONE[issue.level]}>
+                      {issueLevelLabel(issue.level, lang)}
+                    </ToneBadge>
                   </span>
-                </span>
-                <span className="flex min-w-0 grow flex-col gap-0.5">
-                  <span className="font-semibold text-[14px] text-fg @max-xl:text-[15px]">
-                    {issue.title}
+                  <span className="flex min-w-0 grow flex-col gap-0.5">
+                    <span className="font-semibold text-[14px] text-fg @max-xl:text-[15px]">
+                      {issue.title}
+                    </span>
+                    <span className="text-[13px] text-fg-2">
+                      {[showNas ? issue.nas.name : null, since || null]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   </span>
-                  <span className="hidden text-[13px] text-fg-2 @xl:block">
-                    {[showNas ? issue.nas.name : null, since || null]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </span>
-              </Link>
-              <span className="flex flex-none items-center">{action}</span>
-            </div>
+                </>
+              }
+              facts={
+                <div className="flex flex-col gap-2 pb-4">
+                  <CheckFacts
+                    check={check}
+                    lang={lang}
+                    className="m-0 grid gap-x-6 gap-y-2 px-[18px] text-[13.5px] md:grid-cols-[140px_1fr] @xl:pl-[166px]"
+                  />
+                  {showNas ? (
+                    <Link
+                      href={nasHref(issue.nas.id)}
+                      className="px-[18px] text-[13px] text-[var(--accent)] @xl:pl-[166px]"
+                    >
+                      {lang === "fr"
+                        ? `Ouvrir ${issue.nas.name}`
+                        : `Open ${issue.nas.name}`}
+                    </Link>
+                  ) : null}
+                </div>
+              }
+            />
           );
         return (
           <Link

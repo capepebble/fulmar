@@ -384,6 +384,24 @@ const BASE_DEFS: SpecDef[] = [
     sources: ["security.advisor"],
   },
   {
+    id: "shares.encrypted_mounted",
+    title: {
+      en: "Encrypted folders mounted",
+      fr: "Dossiers chiffrés montés",
+    },
+    short: { en: "Mounted", fr: "Montés" },
+    severity: "medium",
+    expected: {
+      en: "Every encrypted shared folder is mounted.",
+      fr: "Chaque dossier partagé chiffré est monté.",
+    },
+    advice: {
+      en: "Mount it (Control Panel, Shared Folder, Encryption, Mount), then turn on mounting at startup in Key Manager.",
+      fr: "Le monter (Panneau de configuration, Dossier partagé, Chiffrement, Monter), puis activer le montage au démarrage dans le Gestionnaire de clés.",
+    },
+    sources: ["shares.list"],
+  },
+  {
     id: "shares.recycle_bin",
     title: {
       en: "Recycle bin for shared folders",

@@ -50,6 +50,7 @@ export const AGENT_ORDER = [
   "containers.state",
   "ups.configured",
   "security_advisor.critical",
+  "shares.encrypted_mounted",
   "shares.recycle_bin",
   "shares.snapshots",
   "shares.file_activity",
