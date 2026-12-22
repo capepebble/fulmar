@@ -9,7 +9,13 @@ export function OpenFromHash() {
       const id = decodeURIComponent(window.location.hash.slice(1));
       if (!id) return;
       const el = document.getElementById(id);
-      if (el instanceof HTMLDetailsElement) el.open = true;
+      // Le contrôle, et le groupe replié qui le contient (« au vert »).
+      for (
+        let fold = el?.closest("details");
+        fold;
+        fold = fold.parentElement?.closest("details")
+      )
+        fold.open = true;
       el?.scrollIntoView({ block: "start" });
     }
     open();

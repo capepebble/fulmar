@@ -36,7 +36,7 @@ export function NoDepositHelp({ t, open = false }: { t: T; open?: boolean }) {
   ];
   return (
     <details className="group" open={open}>
-      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-[14px] text-accent [&::-webkit-details-marker]:hidden">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-body text-accent [&::-webkit-details-marker]:hidden">
         <ChevronRight
           className="size-3.5 transition-transform duration-200 group-open:rotate-90 motion-reduce:transition-none"
           aria-hidden="true"
@@ -46,12 +46,12 @@ export function NoDepositHelp({ t, open = false }: { t: T; open?: boolean }) {
           "Rien n'arrive ? Ce qu'il faut vérifier",
         )}
       </summary>
-      <ol className="m-0 mt-2 flex max-w-[68ch] list-decimal flex-col gap-1.5 pl-5 text-[14px] text-fg-2">
+      <ol className="m-0 mt-2 flex max-w-[68ch] list-decimal flex-col gap-1.5 pl-5 text-body text-fg-2">
         {steps.map((step) => (
           <li key={step}>
             {step.split(/(autogroup:shared)/).map((part, i) =>
               i % 2 ? (
-                <code key={part} className="font-mono text-[13px] text-fg">
+                <code key={part} className="font-mono text-small text-fg">
                   {part}
                 </code>
               ) : (
@@ -61,7 +61,7 @@ export function NoDepositHelp({ t, open = false }: { t: T; open?: boolean }) {
           </li>
         ))}
       </ol>
-      <pre className="m-0 mt-2 max-w-[68ch] select-all overflow-x-auto rounded-[10px] bg-surface-2 p-3 font-mono text-[12px] leading-[1.5]">
+      <pre className="m-0 mt-2 max-w-[68ch] select-all overflow-x-auto rounded-[10px] bg-surface-2 p-3 font-mono text-small leading-[1.5]">
         {TAILSCALE_OUTBOUND}
       </pre>
     </details>

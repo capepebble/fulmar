@@ -72,7 +72,7 @@ export function PasskeySignIn() {
             )}
       </button>
       {error ? (
-        <p role="alert" className="m-0 text-[14px] text-crit-text">
+        <p role="alert" className="m-0 text-body text-crit-text">
           {error}
         </p>
       ) : null}

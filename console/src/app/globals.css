@@ -22,6 +22,8 @@
   --text-3: #6e6e73;
   --accent: #cc4700;
   --on-accent: #ffffff;
+  /* L'orange en petit texte sur une surface grise : un ton plus sombre, pour 4,5:1. */
+  --accent-text: #b43f00;
   --accent-bg: #fff0e6;
   --ok: #34c759;
   --ok-text: #1d7a3a;
@@ -38,12 +40,18 @@
   --c1: #007aff;
   --c2: #af52de;
   --grid: #ececf0;
+  /* La façade dessinée d'un NAS : son corps, ses pieds et ses baies vides, un tiroir. */
+  --front: #3a3a3d;
+  --front-2: #2c2c2e;
+  --bay: #e3e3e8;
   --shadow: none;
   --shadow-pop:
     0 0 0 0.5px rgb(0 0 0 / 0.12), 0 12px 32px rgb(0 0 0 / 0.16),
     0 2px 8px rgb(0 0 0 / 0.08);
   --control: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 1px 1.5px rgb(0 0 0 / 0.08);
   --segmented: rgb(118 118 128 / 0.12);
+  /* Le choix courant d'un sélecteur : toujours plus clair que son rail. */
+  --seg-on: #ffffff;
   --blur: rgb(245 245 247 / 0.72);
   --sidebar: rgb(255 255 255 / 0.62);
   --glass-edge: rgb(255 255 255 / 0.7);
@@ -99,6 +107,7 @@
   --text-3: #98989d;
   --accent: #ff8a50;
   --on-accent: #1c1c1e;
+  --accent-text: #ff8a50;
   --accent-bg: #3a1d0c;
   --ok: #30d158;
   --ok-text: #30d158;
@@ -115,11 +124,15 @@
   --c1: #0a84ff;
   --c2: #bf5af2;
   --grid: #2c2c2e;
+  --front: #48484c;
+  --front-2: #333336;
+  --bay: #8a8a90;
   --shadow: none;
   --shadow-pop:
     0 0 0 0.5px rgb(255 255 255 / 0.12), 0 12px 32px rgb(0 0 0 / 0.6);
   --control: 0 0 0 0.5px rgb(255 255 255 / 0.1), 0 1px 1.5px rgb(0 0 0 / 0.4);
   --segmented: rgb(118 118 128 / 0.24);
+  --seg-on: #636366;
   --blur: rgb(0 0 0 / 0.72);
   --sidebar: rgb(44 44 46 / 0.6);
   --glass-edge: rgb(255 255 255 / 0.1);
@@ -130,6 +143,21 @@
   --ambient-a: rgb(255 138 80 / 0.06);
   --ambient-b: rgb(100 210 255 / 0.05);
   color-scheme: dark;
+}
+
+/* L'échelle du texte (revue du 2026-12-21 : vingt tailles entre 10 et 30 px, et plus aucune
+   hiérarchie). Cinq tailles, avec de vrais écarts : `small` accompagne, `body` se lit, `lead`
+   titre une ligne, `head` une section ou un NAS, `title` une page. `caption` est réservée aux
+   étiquettes d'une pastille, d'un axe ou d'un onglet du téléphone, `display` au seul grand chiffre
+   d'une page. Un essai refuse toute autre taille. */
+@theme {
+  --text-caption: 11px;
+  --text-small: 13px;
+  --text-body: 15px;
+  --text-lead: 17px;
+  --text-head: 20px;
+  --text-title: 28px;
+  --text-display: clamp(34px, 5vw, 44px);
 }
 
 @theme inline {
@@ -186,7 +214,7 @@
       var(--bg);
     /* Pas « fixed » : une capture pleine page (site) coupait la lumière à la hauteur de l'écran. */
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: var(--text-body);
     line-height: 1.45;
     letter-spacing: -0.011em;
     font-feature-settings: "tnum" 1;
@@ -226,7 +254,7 @@
   }
   @media (max-width: 767px) {
     body {
-      font-size: 15px;
+      font-size: var(--text-body);
       letter-spacing: -0.016em;
     }
   }
@@ -261,18 +289,18 @@
     flex-wrap: wrap;
   }
   .h2 {
-    font-size: 15px;
+    font-size: var(--text-body);
     font-weight: 600;
     margin: 0;
     letter-spacing: -0.016em;
   }
   .meta {
-    font-size: 12px;
+    font-size: var(--text-small);
     letter-spacing: -0.006em;
     color: var(--text-3);
   }
   .num {
-    font-size: 28px;
+    font-size: var(--text-title);
     font-weight: 600;
     letter-spacing: 0.004em;
     line-height: 1.1;
@@ -286,7 +314,7 @@
     height: 22px;
     padding: 0 9px;
     border-radius: 999px;
-    font-size: 12px;
+    font-size: var(--text-small);
     font-weight: 500;
     white-space: nowrap;
   }
@@ -336,7 +364,7 @@
     text-decoration: none;
   }
   .plan-tier {
-    font-size: 13.5px;
+    font-size: var(--text-small);
     font-weight: 650;
     letter-spacing: -0.01em;
   }
@@ -349,7 +377,7 @@
     height: 26px;
     padding: 0 10px;
     border-radius: 999px;
-    font-size: 12.5px;
+    font-size: var(--text-small);
     font-weight: 600;
     background: var(--off-bg);
     color: var(--off-text);
@@ -413,10 +441,9 @@
       inset 0 0.5px 0 var(--glass-edge),
       var(--control);
     backdrop-filter: blur(16px) saturate(170%);
-    -webkit-backdrop-filter: blur(16px) saturate(170%);
     color: var(--text);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--text-small);
     font-weight: 500;
     cursor: pointer;
     touch-action: manipulation;
@@ -443,7 +470,7 @@
     justify-content: center;
     height: 40px;
     padding: 0 20px;
-    font-size: 15px;
+    font-size: var(--text-body);
     font-weight: 600;
   }
   .btn-primary:hover {
@@ -477,14 +504,14 @@
     box-shadow: var(--control);
     color: var(--text);
     font: inherit;
-    font-size: 15px;
+    font-size: var(--text-body);
   }
   .field::placeholder {
     color: var(--text-3);
   }
   .kbd {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-caption);
     border: 1px solid var(--border-2);
     border-radius: 5px;
     padding: 0 5px;
@@ -501,7 +528,7 @@
     padding: 0 10px;
     border-radius: 10px;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--text-small);
     font-weight: 400;
     transition: background-color 120ms ease;
   }
@@ -522,7 +549,7 @@
   }
   .count {
     margin-left: auto;
-    font-size: 12px;
+    font-size: var(--text-small);
     color: var(--text-3);
     font-weight: 500;
   }
@@ -552,6 +579,310 @@
   a.row:active {
     background: color-mix(in srgb, var(--text) 8%, transparent);
   }
+  /* « À faire » (2026-12-22) : le problème en titre, le reste en dessous et en petit ; deux
+     groupes, chacun sous un vrai titre. Le menu « ··· » porte « Plus tard » et « Ignorer ». */
+  .group-block {
+    display: grid;
+    gap: 10px;
+  }
+  .group-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    padding: 0 4px;
+    color: var(--text-3);
+    font-size: var(--text-small);
+  }
+  .group-head h2 {
+    margin: 0;
+    color: var(--text);
+    font-size: var(--text-head);
+    font-weight: 600;
+    letter-spacing: -0.018em;
+    line-height: 1.25;
+  }
+  .todo-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .todo + .todo {
+    border-top: 0.5px solid var(--border-2);
+  }
+  .todo-line {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-right: 14px;
+    color: inherit;
+  }
+  .todo-open {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    min-height: 68px;
+    padding: 14px 6px 14px 20px;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+  .todo:first-child .todo-open {
+    border-top-left-radius: 16px;
+  }
+  .todo:last-child .todo-open[aria-expanded="false"] {
+    border-bottom-left-radius: 16px;
+  }
+  .todo-dot {
+    width: 10px;
+    height: 10px;
+  }
+  .todo-text {
+    display: grid;
+    flex: 1;
+    gap: 2px;
+    min-width: 0;
+  }
+  .todo-title {
+    font-size: var(--text-lead);
+    font-weight: 600;
+    letter-spacing: -0.014em;
+    line-height: 1.3;
+    text-wrap: pretty;
+  }
+  .todo-open:active .todo-title {
+    color: var(--text-2);
+  }
+  .todo-sub {
+    color: var(--text-3);
+    font-size: var(--text-small);
+    line-height: 1.4;
+  }
+  .todo-more {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    color: var(--accent);
+    font-size: var(--text-small);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .todo-open:hover .todo-more {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .todo-act,
+  .todo-menu {
+    display: flex;
+    flex: none;
+  }
+  /* La flèche d'un NAS muet s'aligne sur celles des autres lignes. */
+  a.todo-line {
+    padding-right: 20px;
+  }
+  .dots {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--text-3);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background-color 120ms ease;
+  }
+  .dots:hover,
+  .dots[aria-expanded="true"] {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .menu {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 30;
+    display: grid;
+    min-width: 190px;
+    margin-top: 6px;
+    padding: 5px;
+    border-radius: 14px;
+    background: var(--glass-strong);
+    box-shadow: var(--shadow-pop);
+    backdrop-filter: blur(24px) saturate(170%);
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-body);
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu button:hover,
+  .menu button:focus-visible {
+    background: var(--hover);
+  }
+  .menu svg {
+    width: 16px;
+    height: 16px;
+    color: var(--text-3);
+  }
+
+  /* « Tous les contrôles » : une ligne par contrôle, qui s'ouvre ; le vert replié. */
+  .check {
+    scroll-margin-top: 96px;
+  }
+  .check + .check,
+  .check-cat + .check {
+    border-top: 0.5px solid var(--border);
+  }
+  .check > summary,
+  .check-fold > summary {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 18px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .check > summary::-webkit-details-marker,
+  .check-fold > summary::-webkit-details-marker {
+    display: none;
+  }
+  .check > summary:hover,
+  .check-fold > summary:hover {
+    background: var(--hover);
+  }
+  .check-chev {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--text-3);
+    transition: transform 200ms var(--spring);
+  }
+  .check-fold .todo-more svg {
+    width: 14px;
+    height: 14px;
+    transition: transform 200ms var(--spring);
+  }
+  .check[open] > summary .check-chev,
+  .check-fold[open] > summary .todo-more svg {
+    transform: rotate(180deg);
+  }
+  .check-fold > summary {
+    min-height: 60px;
+  }
+  .check-fold[open] .fold-closed,
+  .check-fold:not([open]) .fold-open {
+    display: none;
+  }
+  .check-cat {
+    margin: 0;
+    padding: 18px 18px 6px;
+    border-top: 0.5px solid var(--border-2);
+    color: var(--text-3);
+    font-size: var(--text-small);
+    font-weight: 600;
+  }
+  .check-facts {
+    display: grid;
+    gap: 2px 24px;
+    margin: 0;
+    padding: 4px 18px 18px;
+    font-size: var(--text-body);
+    line-height: 1.5;
+  }
+  .check-facts dd {
+    margin-bottom: 8px;
+  }
+  @media (min-width: 768px) {
+    .check-facts {
+      grid-template-columns: 120px minmax(0, 72ch);
+      gap: 8px 24px;
+    }
+    .check-facts dd {
+      margin-bottom: 0;
+    }
+  }
+
+  /* La fiche dépliée : une surface en retrait, sous le texte de la ligne. */
+  .how {
+    display: grid;
+    gap: 12px;
+    margin: 0 14px 14px 44px;
+    padding: 16px 20px;
+    border-radius: 14px;
+    background: var(--surface-2);
+    font-size: var(--text-body);
+    line-height: 1.5;
+  }
+  .how > * {
+    max-width: 72ch;
+  }
+  .how p,
+  .how ol,
+  .how ul {
+    margin: 0;
+  }
+  .how h3 {
+    margin: 0 0 4px;
+    font-size: var(--text-body);
+    font-weight: 600;
+  }
+  .how ol {
+    padding-left: 22px;
+    list-style: decimal;
+  }
+  .how li + li {
+    margin-top: 5px;
+  }
+  .how li::marker {
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .how ul {
+    padding-left: 22px;
+    list-style: disc;
+    overflow-wrap: anywhere;
+  }
+  .how ul li + li {
+    margin-top: 2px;
+  }
+  .how-caution {
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: var(--warn-bg);
+    font-size: var(--text-body);
+  }
+  .how-foot {
+    color: var(--text-3);
+    font-size: var(--text-small);
+  }
+  .how-foot a {
+    color: var(--accent-text);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
   .chev {
     color: var(--text-3);
   }
@@ -562,12 +893,12 @@
   .tbl {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13.5px;
+    font-size: var(--text-small);
   }
   .tbl th {
     text-align: left;
     font-weight: 500;
-    font-size: 12px;
+    font-size: var(--text-small);
     color: var(--text-3);
     padding: 10px 18px;
     border-bottom: 0.5px solid var(--border-2);
@@ -585,6 +916,71 @@
   }
   .tbl tbody tr:hover td {
     background: var(--hover);
+  }
+  .tbl td[data-kind="name"] {
+    font-weight: 500;
+  }
+  .tbl td:empty::after {
+    content: "–";
+    color: var(--text-3);
+  }
+  /* Une fiche par ligne quand le tableau ne tient plus : le nom à gauche, l'état à droite, le
+     reste dessous avec son titre. Une valeur absente ne s'y montre pas. */
+  @media (max-width: 899px) {
+    .tbl,
+    .tbl tbody {
+      display: block;
+    }
+    .tbl thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .tbl tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 3px 14px;
+      padding: 12px 18px;
+      border-bottom: 0.5px solid var(--border);
+    }
+    .tbl tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .tbl td {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 6px;
+      padding: 0;
+      border: 0;
+      color: var(--text-2);
+      font-size: var(--text-small);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .tbl tbody tr:hover td {
+      background: none;
+    }
+    .tbl td::before {
+      content: attr(data-label);
+      flex: none;
+      color: var(--text-3);
+    }
+    .tbl td[data-kind]::before,
+    .tbl td:empty {
+      display: none;
+    }
+    .tbl td[data-kind="name"] {
+      display: block;
+      grid-area: 1 / 1;
+      color: var(--text);
+      font-size: var(--text-body);
+    }
+    .tbl td[data-kind="state"] {
+      grid-area: 1 / 2;
+      align-self: start;
+    }
   }
 
   .bar {
@@ -610,13 +1006,14 @@
   }
 
   .tag {
-    font-size: 11px;
+    font-size: var(--text-caption);
     font-weight: 500;
     color: var(--text-3);
     border: 1px dashed var(--border-2);
     border-radius: 999px;
     padding: 0 6px;
     line-height: 17px;
+    white-space: nowrap;
   }
 
   /* Onglets d'un NAS : un contrôle segmenté, l'onglet choisi relevé en blanc. */
@@ -632,7 +1029,6 @@
       inset 0 0 0 0.5px var(--glass-edge),
       0 0 0 0.5px var(--segmented);
     backdrop-filter: blur(20px) saturate(170%);
-    -webkit-backdrop-filter: blur(20px) saturate(170%);
     overflow-x: auto;
   }
   /* Bord qui s'efface (« scroll edge effect ») du côté où des onglets sont cachés. */
@@ -658,7 +1054,7 @@
     padding: 0 13px;
     height: 30px;
     border-radius: 999px;
-    font-size: 13px;
+    font-size: var(--text-small);
     font-weight: 500;
     color: var(--text-2);
     white-space: nowrap;
@@ -675,13 +1071,13 @@
     background: color-mix(in srgb, var(--text) 6%, transparent);
   }
   .tab[aria-current="page"] {
-    background: var(--surface);
+    background: var(--seg-on);
     box-shadow: var(--control);
     color: var(--text);
     font-weight: 600;
   }
   .pill {
-    font-size: 11.5px;
+    font-size: var(--text-caption);
     font-weight: 600;
     border-radius: 999px;
     padding: 0 6px;
@@ -698,13 +1094,12 @@
       inset 0 0 0 0.5px var(--glass-edge),
       0 0 0 0.5px var(--segmented);
     backdrop-filter: blur(20px) saturate(170%);
-    -webkit-backdrop-filter: blur(20px) saturate(170%);
     gap: 2px;
   }
   .seg-b {
     display: inline-flex;
     align-items: center;
-    font-size: 12px;
+    font-size: var(--text-small);
     font-weight: 500;
     color: var(--text-2);
     height: 26px;
@@ -719,30 +1114,9 @@
     text-decoration: none;
   }
   .seg-b[aria-current="true"] {
-    background: var(--surface);
+    background: var(--seg-on);
     color: var(--text);
     box-shadow: var(--control);
-  }
-
-  /* Fiche en bref : une tuile par grand sujet, qui s'enfonce dès l'appui. */
-  .tile {
-    transition:
-      transform 100ms ease-out,
-      background-color 120ms ease;
-  }
-  .tile:hover {
-    background: color-mix(in srgb, var(--surface) 94%, var(--text));
-  }
-  .tile:active {
-    transform: scale(0.98);
-  }
-  /* La bande des 30 jours, en petit, dans la tuile Sauvegardes. */
-  .day.day-mini {
-    height: 10px;
-    border-radius: 2px;
-  }
-  .view-switch .seg-b {
-    cursor: pointer;
   }
 
   /* Pastilles d'onglets sur téléphone. */
@@ -758,9 +1132,8 @@
       inset 0 0.5px 0 var(--glass-edge),
       var(--control);
     backdrop-filter: blur(16px) saturate(170%);
-    -webkit-backdrop-filter: blur(16px) saturate(170%);
     color: var(--text);
-    font-size: 15px;
+    font-size: var(--text-body);
     font-weight: 500;
     white-space: nowrap;
     transition:
@@ -770,12 +1143,20 @@
   .chip:hover {
     text-decoration: none;
   }
+  /* Le compte d'une pastille, plus discret que son mot, sur fond clair comme inversé. */
+  .chip-n {
+    opacity: 0.68;
+    font-weight: 400;
+  }
   .chip:active {
     transform: scale(0.96);
   }
-  .chip[aria-current="page"] {
-    background: var(--accent);
-    color: var(--on-accent);
+  /* Un choix fait n'est pas une action : il s'inverse en noir et blanc, l'orange plein reste au
+     bouton principal (revue du 2026-12-21). */
+  .chip[aria-current="page"],
+  .chip[aria-pressed="true"] {
+    background: var(--text);
+    color: var(--bg);
     font-weight: 600;
   }
 
@@ -814,7 +1195,7 @@
   .group-label {
     margin: 0;
     padding: 0 6px;
-    font-size: 13px;
+    font-size: var(--text-small);
     font-weight: 600;
     letter-spacing: -0.006em;
     color: var(--text-2);
@@ -822,7 +1203,7 @@
   .group-note {
     margin: 0;
     padding: 0 6px;
-    font-size: 12.5px;
+    font-size: var(--text-small);
     line-height: 1.45;
     color: var(--text-3);
     max-width: 78ch;
@@ -889,12 +1270,12 @@
     border-radius: 16px;
   }
   .srow-t {
-    font-size: 14.5px;
+    font-size: var(--text-body);
     font-weight: 500;
     letter-spacing: -0.01em;
   }
   .srow-d {
-    font-size: 12.5px;
+    font-size: var(--text-small);
     line-height: 1.4;
     color: var(--text-3);
   }
@@ -904,7 +1285,7 @@
     align-items: center;
     gap: 8px;
     flex: none;
-    font-size: 13.5px;
+    font-size: var(--text-small);
     color: var(--text-3);
   }
   /* « En savoir plus » : l'explication longue, repliée, pour qui la veut. */
@@ -915,7 +1296,7 @@
     cursor: pointer;
     list-style: none;
     color: var(--accent);
-    font-size: 12.5px;
+    font-size: var(--text-small);
     font-weight: 500;
   }
   .more > summary::-webkit-details-marker {
@@ -936,7 +1317,7 @@
     height: 26px;
     border-radius: 999px;
     flex: none;
-    font-size: 13px;
+    font-size: var(--text-small);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     background: var(--segmented);
@@ -953,7 +1334,7 @@
   /* Titre de section de la barre latérale, comme dans le Finder. */
   .side-h {
     padding: 4px 10px 4px;
-    font-size: 11.5px;
+    font-size: var(--text-caption);
     font-weight: 600;
     letter-spacing: 0.01em;
     color: var(--text-3);
@@ -989,7 +1370,7 @@
     align-items: center;
     justify-content: center;
     gap: 2px;
-    font-size: 10px;
+    font-size: var(--text-caption);
     font-weight: 500;
     letter-spacing: 0.01em;
     color: var(--text-3);
@@ -1013,43 +1394,119 @@
       border-radius: 14px;
     }
     .btn {
+      height: 40px;
+      font-size: var(--text-body);
+    }
+    .seg-b {
       height: 36px;
-      font-size: 15px;
+      padding: 0 14px;
+      font-size: var(--text-body);
+    }
+    .chip {
+      height: 40px;
+    }
+    .round {
+      width: 36px;
+      height: 36px;
+    }
+    /* Ce qui se touche garde sa taille dessinée, et sa zone de toucher va jusqu'à 44 px. */
+    .btn,
+    .seg-b,
+    .chip,
+    .round {
+      position: relative;
+    }
+    .btn::after,
+    .seg-b::after,
+    .chip::after,
+    .round::after {
+      content: "";
+      position: absolute;
+      inset: -4px 0;
+    }
+    /* Un réglage à plusieurs choix : le sélecteur passe sous le texte, sur toute la largeur. */
+    .srow:has(> .srow-v .seg) {
+      flex-wrap: wrap;
+    }
+    .srow-v:has(.seg) {
+      width: 100%;
+      margin: 2px 0 4px;
+    }
+    .srow-v .seg {
+      flex: 1;
+    }
+    .srow-v .seg-b {
+      flex: 1;
+      justify-content: center;
+      padding: 0 8px;
+    }
+    /* « À faire » au téléphone : le texte prend toute la largeur, les gestes passent dessous,
+       chacun sous un doigt (44 px). */
+    .todo-line {
+      flex-wrap: wrap;
+      gap: 0 8px;
+      padding: 0 8px 0 0;
+    }
+    .todo-line:has(.todo-act) {
+      padding-bottom: 14px;
+    }
+    .todo-open {
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      padding: 14px 4px 12px 16px;
+      align-items: baseline;
+    }
+    .todo-open .todo-text {
+      flex-basis: calc(100% - 24px);
+    }
+    .todo-open .todo-more {
+      min-height: 28px;
+      padding-left: 22px;
+      font-size: var(--text-body);
+    }
+    .todo-act {
+      order: 3;
+      flex-basis: 100%;
+      padding-left: 38px;
+    }
+    .todo-menu {
+      align-self: flex-start;
+      padding-top: 8px;
+    }
+    .dots {
+      width: 44px;
+      height: 44px;
+    }
+    .menu button {
+      height: 44px;
+      font-size: var(--text-lead);
+    }
+    .how {
+      margin: 0 12px 14px;
+      padding: 14px 16px;
     }
     .tabs {
       width: auto;
     }
     .meta {
-      font-size: 13px;
+      font-size: var(--text-small);
     }
     .b {
       height: 24px;
-      font-size: 12.5px;
+      font-size: var(--text-small);
     }
     .h2 {
-      font-size: 17px;
+      font-size: var(--text-lead);
       letter-spacing: -0.015em;
     }
     .num {
-      font-size: 24px;
+      font-size: var(--text-title);
     }
     .bar {
       height: 8px;
     }
     .day {
       height: 20px;
-    }
-    .day.day-mini {
-      height: 10px;
-    }
-    .view-switch {
-      display: flex;
-    }
-    .view-switch .seg-b {
-      flex: 1;
-      justify-content: center;
-      height: 30px;
-      font-size: 13.5px;
     }
   }
 }
@@ -1078,8 +1535,6 @@
   *::after {
     /* biome-ignore lint/complexity/noImportantStyles: le réglage du système l'emporte. */
     backdrop-filter: none !important;
-    /* biome-ignore lint/complexity/noImportantStyles: le réglage du système l'emporte. */
-    -webkit-backdrop-filter: none !important;
   }
 }
 

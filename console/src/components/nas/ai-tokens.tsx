@@ -83,7 +83,7 @@ export function AiTokens({
     <div className="flex flex-col gap-3 px-[18px] pt-2 pb-4">
       {made ? (
         <div className="flex flex-col gap-2 rounded-[12px] bg-[var(--surface-2)] p-3.5">
-          <span className="font-semibold text-[13.5px]">
+          <span className="font-semibold text-small">
             {t(
               `Token for “${made.label}”, shown only now`,
               `Jeton pour « ${made.label} », montré seulement maintenant`,
@@ -95,12 +95,12 @@ export function AiTokens({
               "Dans un terminal, pour Claude Code (ou donnez l'adresse et le jeton à un autre outil MCP) :",
             )}
           </span>
-          <code className="block max-w-full select-all break-all font-mono text-[12.5px]">
+          <code className="block max-w-full select-all break-all font-mono text-small">
             {command}
           </code>
           <button
             type="button"
-            className="btn h-8 self-start px-3.5 text-[13px]"
+            className="btn h-8 self-start px-3.5 text-small"
             onClick={() => {
               navigator.clipboard.writeText(command).then(
                 () => setCopied(true),
@@ -116,7 +116,7 @@ export function AiTokens({
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <input
-          className="field h-8 w-44 px-2.5 text-[13.5px]"
+          className="field h-8 w-44 px-2.5 text-small"
           value={label}
           maxLength={64}
           aria-label={t("Token name", "Nom du jeton")}
@@ -124,7 +124,7 @@ export function AiTokens({
         />
         <button
           type="button"
-          className="btn btn-primary h-8 px-3.5 text-[13px]"
+          className="btn btn-primary h-8 px-3.5 text-small"
           disabled={demo || busy}
           onClick={create}
         >
@@ -133,7 +133,7 @@ export function AiTokens({
         </button>
       </div>
       {error ? (
-        <span role="alert" className="text-[13px] text-crit-text">
+        <span role="alert" className="text-small text-crit-text">
           {error}
         </span>
       ) : null}
@@ -145,7 +145,7 @@ export function AiTokens({
               className="flex flex-wrap items-center justify-between gap-2"
             >
               <span className="flex min-w-0 flex-col">
-                <span className="font-medium text-[13.5px]">{x.label}</span>
+                <span className="font-medium text-small">{x.label}</span>
                 <span className="meta">
                   {x.last_used_at
                     ? t(
@@ -162,7 +162,7 @@ export function AiTokens({
               </span>
               <button
                 type="button"
-                className="btn h-7 px-3 text-[12.5px]"
+                className="btn h-7 px-3 text-small"
                 disabled={busy}
                 onClick={() => revoke(x.id)}
               >

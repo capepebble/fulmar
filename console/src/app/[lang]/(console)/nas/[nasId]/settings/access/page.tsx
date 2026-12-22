@@ -47,7 +47,7 @@ async function Access({ nas, lang }: { nas: Nas; lang: Locale }) {
     <div className="flex flex-col gap-4">
       <Link
         href={nasSettingsHref(nas.id)}
-        className="flex w-fit items-center gap-1 font-medium text-[14px] text-[var(--accent)]"
+        className="flex w-fit items-center gap-1 font-medium text-body text-[var(--accent)]"
       >
         <ChevronLeft className="icon size-4" aria-hidden="true" />
         {SETTINGS_LABEL[lang]}

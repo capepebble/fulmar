@@ -1,7 +1,7 @@
 // Les voyants d'un NAS (conception 2026-11-24, section 2) : un par catégorie de contrôles
-// présente, le pire de ses contrôles suivis ; et l'anneau, la part de vert sur ce qu'on suit.
+// présente, le pire de ses contrôles suivis. Le filtre par cause d'un grand parc s'en sert.
 
-import { type Locale, type Texts, tr } from "@/i18n";
+import type { Texts } from "@/i18n";
 import { counts } from "./state";
 import type { CategoryId, Nas, Status } from "./types";
 
@@ -68,29 +68,4 @@ export function lights(nas: Nas): CategoryLight[] {
     out.push({ id, light, total: all.length, counted: counted.length });
   }
   return out;
-}
-
-/** L'anneau : contrôles suivis qui comptent, et combien sont verts. */
-export function greenShare(nas: Nas): { ok: number; total: number } {
-  const counted = nas.checks.filter(counts);
-  return {
-    ok: counted.filter((c) => c.status === "ok").length,
-    total: counted.length,
-  };
-}
-
-/** La phrase de l'anneau : « Tout ce que vous suivez est vert. », « 10 contrôles verts sur 18
- * suivis ». */
-export function greenSentence(ok: number, total: number, lang: Locale): string {
-  if (total === 0)
-    return tr(lang, { en: "No check followed", fr: "Aucun contrôle suivi" });
-  if (ok === total)
-    return tr(lang, {
-      en: "Everything you follow is green.",
-      fr: "Tout ce que vous suivez est vert.",
-    });
-  return tr(lang, {
-    en: `${ok} green ${ok === 1 ? "check" : "checks"} out of ${total} followed`,
-    fr: `${ok} ${ok > 1 ? "contrôles verts" : "contrôle vert"} sur ${total} suivis`,
-  });
 }

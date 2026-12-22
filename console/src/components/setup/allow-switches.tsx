@@ -35,7 +35,7 @@ export function AllowSwitches({
   const t = (en: string, fr: string) => (lang === "fr" ? fr : en);
   return (
     <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-      <legend className="mb-1 p-0 font-semibold text-[14px]">
+      <legend className="mb-1 p-0 font-semibold text-body">
         {t("Allow, on a signed order", "Autoriser, sur ordre signé")}
       </legend>
       {ORDER.map((act) => {
@@ -43,7 +43,7 @@ export function AllowSwitches({
         return (
           <label
             key={act}
-            className="flex items-center justify-between gap-3 text-[14px]"
+            className="flex items-center justify-between gap-3 text-body"
           >
             <span>{LABELS[act][lang]}</span>
             <button
@@ -76,9 +76,9 @@ export function AllowSwitches({
         );
       })}
       {licensed ? null : (
-        <p className="m-0 text-[14px] text-fg-2 leading-[1.5]">
+        <p className="m-0 text-body text-fg-2 leading-[1.5]">
           {t(
-            "Actions come with Perso or Pro; reading stays free. Add your plan to this hub in ",
+            "Actions come with Personal or Pro; reading stays free. Add your plan to this hub in ",
             "Les actions viennent avec Perso ou Pro ; la lecture reste gratuite. Ajoutez votre abonnement à ce hub dans ",
           )}
           <a href="/settings/actions">
@@ -99,7 +99,7 @@ export function AllowSwitches({
             )}
       </p>
       {value.length && !writers ? (
-        <p role="alert" className="m-0 text-[13px] text-crit-text">
+        <p role="alert" className="m-0 text-small text-crit-text">
           {NO_WRITER_KEY[lang]}
         </p>
       ) : null}

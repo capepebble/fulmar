@@ -1,9 +1,11 @@
+import { Fragment } from "react";
 import { type Locale, tr } from "@/i18n";
 import { bytes, since } from "@/lib/agents/time";
 import type { AgentContainer, Check } from "@/lib/fleet/types";
 import { formatPct } from "@/lib/format";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
+import { DataTable } from "../ui/table";
 import type { Tone } from "../ui/tone";
 
 // Les conteneurs lus par l'agent dans Container Manager (2026-11-26). Le ton d'un conteneur
@@ -63,44 +65,36 @@ export function ContainersCard({
           `${running} en marche sur ${containers.length}`,
         )}
       />
-      <div className="overflow-x-auto">
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th scope="col">{t("Container", "Conteneur")}</th>
-              <th scope="col">{t("State", "État")}</th>
-              <th scope="col">{t("Processor", "Processeur")}</th>
-              <th scope="col">{t("Memory", "Mémoire")}</th>
-              <th scope="col">{t("Started", "Démarré")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {containers.map((c) => {
-              const state = stateOf(c, check, lang);
-              return (
-                <tr key={c.name}>
-                  <td>
-                    <span className="block font-medium">{c.name}</span>
-                    {c.image ? <span className="meta">{c.image}</span> : null}
-                  </td>
-                  <td>
-                    <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
-                  </td>
-                  <td>{formatPct(c.cpu, lang, 1)}</td>
-                  <td>
-                    {c.memoryBytes != null ? bytes(c.memoryBytes, lang) : "–"}
-                  </td>
-                  <td>
-                    {c.state === "running" && c.startedAt
-                      ? since(c.startedAt, now, lang)
-                      : "–"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        label={t("Containers", "Conteneurs")}
+        columns={[
+          { label: t("Container", "Conteneur"), kind: "name" },
+          { label: t("State", "État"), kind: "state" },
+          { label: t("Processor", "Processeur") },
+          { label: t("Memory", "Mémoire") },
+          { label: t("Started", "Démarré") },
+        ]}
+        rows={containers.map((c) => {
+          const state = stateOf(c, check, lang);
+          return {
+            key: c.name,
+            cells: [
+              <Fragment key="n">
+                <span className="block">{c.name}</span>
+                {c.image ? <span className="meta">{c.image}</span> : null}
+              </Fragment>,
+              <ToneBadge key="s" tone={state.tone}>
+                {state.label}
+              </ToneBadge>,
+              formatPct(c.cpu, lang, 1),
+              c.memoryBytes != null ? bytes(c.memoryBytes, lang) : null,
+              c.state === "running" && c.startedAt
+                ? since(c.startedAt, now, lang)
+                : null,
+            ],
+          };
+        })}
+      />
     </Card>
   );
 }

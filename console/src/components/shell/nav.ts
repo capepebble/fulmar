@@ -34,7 +34,7 @@ export const NAS_SECTIONS: readonly {
   { slug: "security", label: { en: "Security", fr: "Sécurité" } },
   { slug: "system", label: { en: "System", fr: "Système" } },
   { slug: "activity", label: { en: "Activity", fr: "Activité" } },
-  { slug: "checks", label: { en: "All checks", fr: "Tous les contrôles" } },
+  { slug: "checks", label: { en: "Checks", fr: "Contrôles" } },
 ];
 
 export const SETTINGS_LABEL: Texts = { en: "Settings", fr: "Réglages" };
@@ -93,7 +93,7 @@ export function nasSettingsHref(id: string, sub: "" | "access" = ""): string {
   return `${nasHref(id, "settings")}${sub ? `/${sub}` : ""}`;
 }
 
-/** Où mène un point : le contrôle dans l'onglet « Tous les contrôles », ou le NAS lui-même. */
+/** Où mène un point : le contrôle dans l'onglet « Contrôles », ou le NAS lui-même. */
 export function issueHref(nasId: string, checkId: string | null): string {
   return checkId ? `${nasHref(nasId, "checks")}#${checkId}` : nasHref(nasId);
 }

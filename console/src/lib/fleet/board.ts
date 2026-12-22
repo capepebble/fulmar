@@ -1,11 +1,15 @@
-// La vue du parc (conception 2026-11-24, section 4) : ce que montre chaque NAS, sans texte,
-// et les groupes d'état des filtres et des colonnes.
+// La vue du parc : ce que montre chaque NAS (sa façade, son problème principal en clair, sa
+// place libre ; revue du 2026-12-21) et les groupes d'état des filtres et des colonnes.
 
-import type { Locale, Texts } from "@/i18n";
-import { formatPct } from "@/lib/format";
+import { type Locale, type Texts, tr } from "@/i18n";
+import { bytes } from "@/lib/agents/time";
+import { formatPct, plural } from "@/lib/format";
+import { type Front, front } from "./chassis";
+import { diskSentence } from "./disks";
 import { inProgress } from "./in-progress";
-import { type CategoryLight, greenShare, lights } from "./lights";
-import { volumeTone } from "./present";
+import { fleetIssues } from "./issues";
+import { type CategoryLight, lights } from "./lights";
+import { formatSince, volumeTone } from "./present";
 import {
   NAS_STATE_LABEL,
   NAS_STATE_ORDER,
@@ -55,51 +59,95 @@ export interface BoardItem {
   /** Rang de l'état, du pire (0) au meilleur. */
   rank: number;
   lights: CategoryLight[];
-  green: { ok: number; total: number };
+  /** Le problème principal, en clair (« Pare-feu coupé »), ou « Tout va bien ». */
+  trouble: string;
+  /** Les autres points à traiter (« et 3 autres points »), vide s'il n'y en a pas. */
+  more: string;
+  front: Front;
+  /** Ce que dit le dessin, pour un lecteur d'écran (« DS923+, 4 disques sains »). */
+  frontLabel: string;
   cpu: number | null;
-  ram: number | null;
+  temp: number | null;
   /** Le volume le plus rempli, en %. */
   volume: number | null;
+  /** Sa place libre (« 2,7 To libres ») ; vide sans tailles. */
+  free: string;
   /** Sa couleur : celle du contrôle de remplissage, qui compte aussi la place libre (un grand
    * volume à 87 % avec 11 To libres reste gris, 2026-12-21). */
   volumeTone: "ok" | "warn" | "crit";
-  temp: number | null;
-  readAt: string | null;
   fictive: boolean;
-  withAgent: boolean;
   /** Ce qui tourne en ce moment, en quelques mots (« Nettoyage des données 7,6 % ») ; vide sinon. */
   busy: string;
 }
 
-export function boardItem(nas: Nas, lang: Locale): BoardItem {
+export function boardItem(
+  nas: Nas,
+  lang: Locale,
+  now: Date,
+  tz: string,
+): BoardItem {
   const state = nasState(nas);
   const fullest = fullestVolume(nas.volumes);
+  const model = nas.model && nas.model !== "–" ? nas.model : "";
+  const free =
+    fullest?.totalBytes != null && fullest.usedBytes != null
+      ? bytes(Math.max(0, fullest.totalBytes - fullest.usedBytes), lang)
+      : null;
   return {
     id: nas.id,
     name: nas.name,
     place: nas.place && nas.place !== "–" ? nas.place : "",
     folder: nas.folder ?? null,
-    model: nas.model && nas.model !== "–" ? nas.model : "",
+    model,
     state,
     stateLabel: NAS_STATE_LABEL[state][lang],
     group: stateGroup(state),
     rank: NAS_STATE_ORDER.indexOf(state),
     lights: lights(nas),
-    green: greenShare(nas),
+    ...trouble(nas, state, lang, now, tz),
+    front: front(nas, nas.agent.kind === "ok"),
+    frontLabel: [model, diskSentence(nas, lang)].filter(Boolean).join(", "),
     cpu: nas.vitals.cpu,
-    ram: nas.vitals.ram,
-    volume: fullest ? fullest.pct : null,
-    volumeTone: fullest ? volumeTone(nas, fullest) : "ok",
     temp: nas.vitals.temp,
-    readAt:
-      nas.agent.kind === "ok"
-        ? nas.agent.readAt
-        : nas.agent.kind === "down" || nas.agent.kind === "denied"
-          ? nas.agent.lastReadAt
-          : null,
+    volume: fullest ? fullest.pct : null,
+    free: free ? tr(lang, { en: `${free} free`, fr: `${free} libres` }) : "",
+    volumeTone: fullest ? volumeTone(nas, fullest) : "ok",
     fictive: !nas.live,
-    withAgent: nas.agent.kind !== "none",
     busy: busyText(nas, lang),
+  };
+}
+
+/** Le premier point de « À faire » de ce NAS, et combien d'autres le suivent. */
+function trouble(
+  nas: Nas,
+  state: NasState,
+  lang: Locale,
+  now: Date,
+  tz: string,
+): Pick<BoardItem, "trouble" | "more"> {
+  const [first, ...rest] = fleetIssues([nas], lang);
+  if (!first)
+    return {
+      trouble:
+        state === "ok"
+          ? tr(lang, { en: "All good", fr: "Tout va bien" })
+          : NAS_STATE_LABEL[state][lang],
+      more: "",
+    };
+  const since = first.checkId ? "" : formatSince(first.since, now, tz, lang);
+  // La ligne porte déjà le nom du NAS : « Ne répond plus depuis 20:09 ».
+  const title =
+    first.level === "offline"
+      ? tr(lang, { en: "No longer answers", fr: "Ne répond plus" })
+      : first.title;
+  return {
+    trouble: [title, since].filter(Boolean).join(" "),
+    more: rest.length
+      ? tr(lang, {
+          en: `and ${plural(rest.length, "other item", "other items", "en")}`,
+          fr: `et ${plural(rest.length, "autre point", "autres points", "fr")}`,
+        })
+      : "",
   };
 }
 

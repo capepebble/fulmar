@@ -42,29 +42,33 @@ def _name(task, lang: Lang) -> str:
     return task.name or say(lang, fr=f"tâche {task.id}", en=f"task {task.id}")
 
 
+def _no_task(lang: Lang) -> Verdict:
+    """Sans objet : l'absence de sauvegarde est dite une fois, par `backup.tasks`."""
+    return Verdict(
+        "ok",
+        say(
+            lang,
+            fr="Sans objet : aucune tâche Hyper Backup.",
+            en="Not applicable: no Hyper Backup task.",
+        ),
+    )
+
+
 def _offsite(b, r: Reads) -> Verdict:
     if not b.tasks:
-        return Verdict(
-            "warning",
-            r.say(fr="Aucune tâche Hyper Backup.", en="No Hyper Backup task."),
-            advice=r.say(
-                fr="Créer une tâche Hyper Backup vers un autre NAS, Synology C2 ou un stockage en "
-                "ligne, ou vérifier que le NAS est sauvegardé autrement.",
-                en="Create a Hyper Backup task to another NAS, Synology C2 or cloud storage, or "
-                "check that the NAS is backed up another way.",
-            ),
-        )
+        return _no_task(r.lang)
     away = [t for t in b.tasks if not is_local(t)]
     if not away:
         n = len(b.tasks)
         return Verdict(
             "warning",
             r.say(
-                fr=f"{plural(n, 'tâche', 'tâches')}, toutes vers le NAS lui-même ou un disque "
-                "branché dessus : un vol, un incendie ou un rançongiciel les emporterait avec "
-                "lui.",
-                en=f"{plural(n, 'task', 'tasks')}, all to the NAS itself or a disk plugged into "
-                "it: a theft, a fire or ransomware would take them along.",
+                fr="Hyper Backup ne copie rien hors de ce NAS. "
+                f"{plural(n, 'tâche', 'tâches')} vers le NAS lui-même ou un disque branché "
+                "dessus : un vol, un incendie ou un rançongiciel emporterait tout.",
+                en="Hyper Backup copies nothing off this NAS. "
+                f"{plural(n, 'task', 'tasks')} to the NAS itself or a disk plugged into it: a "
+                "theft, a fire or ransomware would take everything.",
             ),
             tuple(_name(t, r.lang) for t in b.tasks),
         )
@@ -78,6 +82,8 @@ def _offsite(b, r: Reads) -> Verdict:
 
 
 def _coverage(b, r: Reads) -> Verdict:
+    if not b.tasks:
+        return _no_task(r.lang)
     shares = r.get("shares.list")
     if shares is None:
         return Verdict(
@@ -153,10 +159,15 @@ def _no_copy(lang: Lang) -> Verdict:
     )
 
 
-def _no_hyper_backup(lang: Lang) -> Verdict:
+def no_hyper_backup(lang: Lang) -> Verdict:
+    """Sans objet : l'absence de sauvegarde est dite une fois, par `backup.tasks`."""
     return Verdict(
-        "warning",
-        say(lang, fr="Hyper Backup n'est pas installé.", en="Hyper Backup not installed."),
+        "ok",
+        say(
+            lang,
+            fr="Sans objet : Hyper Backup est absent ou arrêté.",
+            en="Not applicable: Hyper Backup is missing or stopped.",
+        ),
     )
 
 
@@ -246,7 +257,7 @@ SPECS = (
             "rule wants one copy elsewhere.",
         ),
         _offsite,
-        when_unsupported=_no_hyper_backup,
+        when_unsupported=no_hyper_backup,
     ),
     Spec(
         "backup.coverage",
@@ -263,7 +274,7 @@ SPECS = (
             en="Add these folders to a Hyper Backup task, or back them up another way.",
         ),
         _coverage,
-        when_unsupported=_no_hyper_backup,
+        when_unsupported=no_hyper_backup,
     ),
     Spec(
         "backup.encryption",

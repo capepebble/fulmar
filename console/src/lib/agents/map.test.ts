@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { mapNas, offlineNas } from "./map";
+import { diskPlace, mapNas, offlineNas } from "./map";
 import {
   type AgentConfig,
   type AgentReads,
@@ -122,8 +122,8 @@ describe("mapNas", () => {
     expect(bare.disks[0].hours).toBeNull();
   });
 
-  it("garde les 50 contrôles de l'agent, avec leur libellé court", () => {
-    expect(nas.checks).toHaveLength(50);
+  it("garde les 51 contrôles de l'agent, avec leur libellé court", () => {
+    expect(nas.checks).toHaveLength(51);
     const twoFactor = nas.checks.find(
       (c) => c.id === "accounts.admin_two_factor",
     );
@@ -191,6 +191,39 @@ describe("mapNas", () => {
     expect(nas.pools).toEqual([
       { name: "Groupe de stockage 1", raid: "SHR-2", status: "normal" },
     ]);
+  });
+
+  it("dit où est chaque disque : une baie, le cache M.2 ou une unité d'extension", () => {
+    expect(diskPlace("Drive 3", "sata3", 0)).toEqual({ bay: 3 });
+    expect(diskPlace("Drive 2 (DX517-1)", "sata7", 6)).toEqual({
+      bay: 2,
+      slot: "unit",
+    });
+    expect(diskPlace("M.2 Drive 1", "nvme0n1", 4)).toEqual({
+      bay: 1,
+      slot: "m2",
+    });
+    expect(diskPlace("Cache device 2", null, 5)).toEqual({
+      bay: 2,
+      slot: "m2",
+    });
+    expect(diskPlace(null, null, 1)).toEqual({ bay: 2 });
+  });
+
+  it("ne prend pas un volume presque plein pour un volume abîmé", () => {
+    const storage = structuredClone(fixture("storage.overview"));
+    const full = { status: "attention", status_from_space: true };
+    Object.assign(storage.data.pools[0], full);
+    Object.assign(storage.data.volumes[0], full);
+    const seen = mapNas(
+      AGENT,
+      { ...allReads(), "storage.overview": storage } as AgentReads,
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(seen.volumes[0].status).toBe("almost_full");
+    expect(seen.pools[0].status).toBe("almost_full");
   });
 
   it("dit ce que fait un groupe de stockage et où il en est", () => {
@@ -448,7 +481,7 @@ describe("mapNas", () => {
     reads["users.list"] = { ok: false, reason: { en: "403", fr: "403" } };
     const partial = mapNas(AGENT, reads, NOW, "Europe/Paris", "fr");
     expect(partial.reachable).toBe(true);
-    expect(partial.checks).toHaveLength(50);
+    expect(partial.checks).toHaveLength(51);
     expect(partial.checks.every((c) => c.status === "unknown")).toBe(true);
     expect(partial.checks[0].observed).toBe(
       "Lecture impossible : 403 : droit audit:checks manquant",
@@ -639,7 +672,9 @@ describe("mapNas et l'historique de l'agent", () => {
       kind: "down",
       reason: "503 : DSM ne répond pas.",
     });
-    expect(nas.agentHistory).toBe(false);
+    // Son passé se lit encore : ses courbes s'arrêtent au silence.
+    expect(nas.agentHistory).toBe(true);
+    expect(nas.vitals.source).toBeNull();
   });
 
   it("agent d'avant l'historique : valeur instantanée, pas d'historique", () => {

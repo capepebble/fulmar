@@ -75,7 +75,7 @@ export function OrderOutcomes({
               <span className="font-semibold">
                 {(ACTS[r.act] ?? { en: r.act, fr: r.act })[lang]}
               </span>
-              <span className={`text-[13px] ${state.tone}`}>
+              <span className={`text-small ${state.tone}`}>
                 {state[lang]}
                 {r.code !== null ? ` (DSM ${r.code})` : ""}
               </span>

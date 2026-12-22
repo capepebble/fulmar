@@ -3,11 +3,12 @@ import { makeCheck, makeNas, makeTask, makeVolume } from "@/test/nas";
 import {
   backupLogNote,
   formatMonthDay,
-  formatPowerOn,
   formatSince,
   lastBackup,
+  lastKnown,
   noCurvesReason,
   onlineSummary,
+  powerOnAge,
   seriesSummary,
   volumeName,
   volumeTone,
@@ -62,7 +63,7 @@ describe("depuis quand", () => {
         TZ,
         "fr",
       ),
-    ).toBe("depuis le 8 nov.");
+    ).toBe("depuis le 8 nov.");
     expect(
       formatSince(
         { label: "vu le", at: "2026-11-09T10:00:00Z" },
@@ -70,7 +71,7 @@ describe("depuis quand", () => {
         TZ,
         "fr",
       ),
-    ).toBe("vu le 9 nov.");
+    ).toBe("vu le 9 nov.");
   });
   test("rien de connu : rien", () =>
     expect(formatSince(null, NOW, TZ, "fr")).toBe(""));
@@ -141,10 +142,10 @@ describe("teinte d'un volume", () => {
 
 test("jour et mois en toutes lettres", () => {
   expect(formatMonthDay("2026-12-28T12:00:00Z", NOW, TZ, "fr")).toBe(
-    "28 décembre",
+    "28 décembre",
   );
   expect(formatMonthDay("2027-02-03T12:00:00Z", NOW, TZ, "fr")).toBe(
-    "3 février 2027",
+    "3 février 2027",
   );
 });
 
@@ -162,6 +163,15 @@ describe("résumé d'une courbe", () => {
       "fr",
     );
     expect(s).toEqual({ avg: 5, max: 10, maxAt: "4:00" });
+  });
+  test("la dernière valeur connue d'un NAS muet, avec son heure", () => {
+    const points = [
+      { t: "2026-11-21T01:00:00Z", v: 2 },
+      { t: "2026-11-21T03:00:00Z", v: 10 },
+      { t: "2026-11-21T04:00:00Z", v: null },
+    ];
+    expect(lastKnown(points, NOW, TZ, "fr")).toEqual({ v: 10, at: "4:00" });
+    expect(lastKnown([], NOW, TZ, "fr")).toBeNull();
   });
   test("le pic est le plus haut relevé quand la source le donne", () => {
     const s = seriesSummary(
@@ -184,12 +194,11 @@ test("nom d'un volume", () => {
   expect(volumeName("/volumeUSB1/usbshare")).toBe("/volumeUSB1/usbshare");
 });
 
-test("heures de marche d'un disque", () => {
-  expect(formatPowerOn(46880, "fr")).toBe(
-    "46\u202f880 h de marche (5 ans 4 mois)",
-  );
-  expect(formatPowerOn(500, "fr")).toBe("500 h de marche (20 jours)");
-  expect(formatPowerOn(null, "fr")).toBe("");
+test("âge d'un disque en marche", () => {
+  expect(powerOnAge(46880, "fr")).toBe("5 ans 4 mois");
+  expect(powerOnAge(46880, "en")).toBe("5 years 4 months");
+  expect(powerOnAge(500, "fr")).toBe("20 jours");
+  expect(powerOnAge(null, "fr")).toBe("");
 });
 
 describe("raison de l'absence de courbes", () => {
@@ -244,7 +253,9 @@ describe("NAS en ligne", () => {
   const off = (name: string) => ({
     nas: makeNas({ id: name, name }),
     level: "offline" as const,
-    title: "Le NAS ne répond plus",
+    title: `${name} ne répond plus`,
+    about: null,
+    detail: "",
     todo: "",
     since: null,
     checkId: null,
@@ -286,6 +297,8 @@ describe("date de remplissage dans le point à traiter", () => {
     nas: makeNas({ id: nasId }),
     level: "warning" as const,
     title: "Remplissage des volumes",
+    about: "Remplissage des volumes",
+    detail: "",
     todo: "Libérer de la place ou agrandir le volume.",
     since: null,
     checkId,
@@ -300,8 +313,34 @@ describe("date de remplissage dans le point à traiter", () => {
       "fr",
     );
     expect(out[0].todo).toBe(
-      "Libérer de la place ou agrandir le volume. Au rythme des 30 derniers jours, plein vers le 2 janvier 2027.",
+      "Libérer de la place ou agrandir le volume. Au rythme des 30 derniers jours, plein vers le 2 janvier 2027.",
     );
     expect(out[1].todo).toBe("Libérer de la place ou agrandir le volume.");
+  });
+
+  test("un seul volume en cause : la date va dans le titre", () => {
+    const one = issue("a", "storage.volume_usage");
+    one.title = "Volume 1 rempli à 83 %, 2,7 To libres";
+    one.nas = makeNas({
+      id: "a",
+      checks: [
+        makeCheck({
+          id: "storage.volume_usage",
+          status: "warning",
+          items: ["/volume1 : 83,4 %, 2,7 To libres"],
+        }),
+      ],
+    });
+    const [out] = withFillDates(
+      [one],
+      new Map([["a", "2027-02-01T12:00:00.000Z"]]),
+      now,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(out.title).toBe(
+      "Volume 1 rempli à 83 %, 2,7 To libres, plein vers le 1er février 2027",
+    );
+    expect(out.todo).toBe("Libérer de la place ou agrandir le volume.");
   });
 });

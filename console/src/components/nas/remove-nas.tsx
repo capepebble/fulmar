@@ -57,7 +57,7 @@ export function RemoveNas({ nasId, name }: { nasId: string; name: string }) {
               )}
         </span>
         {error ? (
-          <span role="alert" className="text-[13px] text-crit-text">
+          <span role="alert" className="text-small text-crit-text">
             {error}
           </span>
         ) : null}

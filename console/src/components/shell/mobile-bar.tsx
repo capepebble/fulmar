@@ -147,7 +147,7 @@ export function MobileBars({ plan = null }: { plan?: PlanSummary | null }) {
           <span className="relative">
             <CircleAlert className="icon size-5" aria-hidden="true" />
             {issues.length ? (
-              <span className="-top-1.5 -right-2.5 absolute rounded-full bg-crit-bg px-1 font-semibold text-[10px] text-crit-text leading-[15px]">
+              <span className="-top-1.5 -right-2.5 absolute rounded-full bg-crit-bg px-1 font-semibold text-caption text-crit-text leading-[15px]">
                 {issues.length}
               </span>
             ) : null}

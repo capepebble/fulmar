@@ -89,10 +89,10 @@ export function ReleveurAdd({
   return (
     <>
       <div className="flex flex-col gap-2">
-        <h1 className="m-0 font-bold text-[28px] tracking-[-0.02em]">
+        <h1 className="m-0 font-bold text-title tracking-[-0.02em]">
           {t("Add a NAS", "Ajouter un NAS")}
         </h1>
-        <p className="m-0 text-[15px] text-fg-2">
+        <p className="m-0 text-body text-fg-2">
           {t(
             "The NAS joins through a boot-up task you paste into its DSM. It reads the NAS without changing it and sends its readings to this hub. No account, no password, no port opened on the NAS.",
             "Le NAS se relie par une tâche de démarrage que vous collez dans son DSM. Elle lit le NAS sans le modifier et envoie ses relevés à ce hub. Aucun compte, aucun mot de passe, aucun port ouvert sur le NAS.",
@@ -108,7 +108,7 @@ export function ReleveurAdd({
           <li
             key={label}
             aria-current={step === i + 1 ? "step" : undefined}
-            className="flex items-center gap-2 text-[13.5px]"
+            className="flex items-center gap-2 text-small"
           >
             <span
               className="step-n"
@@ -234,7 +234,7 @@ export function ReleveurAdd({
           ) : (
             <p className="group-note m-0">
               {t(
-                "This NAS will be read only: Fulmar watches it and changes nothing. Acting from here (updating DSM, closing SSH) comes with Perso or Pro, and can be allowed later. ",
+                "This NAS will be read only: Fulmar watches it and changes nothing. Acting from here (updating DSM, closing SSH) comes with Personal or Pro, and can be allowed later. ",
                 "Ce NAS sera en lecture seule : Fulmar le surveille et n'y change rien. Agir d'ici (mettre à jour DSM, fermer SSH) vient avec Perso ou Pro, et peut s'autoriser plus tard. ",
               )}
               <Link href="/settings/actions">
@@ -243,7 +243,7 @@ export function ReleveurAdd({
             </p>
           )}
           {error ? (
-            <p role="alert" className="m-0 text-[14px] text-crit-text">
+            <p role="alert" className="m-0 text-body text-crit-text">
               {error[lang]}
             </p>
           ) : null}
@@ -294,7 +294,7 @@ function Reach({
             "Pour un NAS ailleurs (un client, une autre maison) : rien à ouvrir, aucun VPN. Ses relevés passent par notre relais, chiffrés pour ce seul hub : nous ne pouvons pas les lire.",
           )
         : t(
-            "For a NAS elsewhere, without opening anything: comes with Perso or Pro (Settings › Actions).",
+            "For a NAS elsewhere, without opening anything: comes with Personal or Pro (Settings › Actions).",
             "Pour un NAS ailleurs, sans rien ouvrir : vient avec Perso ou Pro (Réglages › Actions).",
           ),
       disabled: !licensed,
@@ -400,7 +400,7 @@ function Paste({
       <section className="card flex flex-col gap-3 p-5" aria-labelledby="texte">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <h2 id="texte" className="m-0 font-semibold text-[17px]">
+            <h2 id="texte" className="m-0 font-semibold text-lead">
               {t(`Copy the text for ${name}`, `Copiez le texte de ${name}`)}
             </h2>
             <p className="meta m-0">
@@ -439,7 +439,7 @@ function Paste({
             // Le texte défile dans sa section (nommée par son titre) : le clavier doit pouvoir y entrer.
             // biome-ignore lint/a11y/noNoninteractiveTabindex: zone défilante que le clavier doit pouvoir parcourir
             tabIndex={0}
-            className="m-0 max-h-[220px] overflow-auto whitespace-pre rounded-[10px] bg-surface-2 px-[14px] py-3 font-mono text-[11.5px] text-fg-2 leading-[1.5]"
+            className="m-0 max-h-[220px] overflow-auto whitespace-pre rounded-[10px] bg-surface-2 px-[14px] py-3 font-mono text-small text-fg-2 leading-[1.5]"
           >
             {added.text}
           </pre>
@@ -452,17 +452,17 @@ function Paste({
         className="card flex flex-col gap-3 p-5"
         aria-labelledby="dans-dsm"
       >
-        <h2 id="dans-dsm" className="m-0 font-semibold text-[17px]">
+        <h2 id="dans-dsm" className="m-0 font-semibold text-lead">
           {tailnet
             ? t("Then, the Fulmar task", "Puis, la tâche Fulmar")
             : t("In DSM", "Dans DSM")}
         </h2>
-        <ol className="m-0 flex list-none flex-col gap-2.5 p-0 text-[14px]">
+        <ol className="m-0 flex list-none flex-col gap-2.5 p-0 text-body">
           {gestures.map((g, i) => (
             <li key={g} className="flex gap-3">
               <span
                 aria-hidden="true"
-                className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-bg font-semibold text-[11.5px] text-accent tabular-nums"
+                className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-bg font-semibold text-caption text-accent tabular-nums"
               >
                 {i + 1}
               </span>
@@ -488,7 +488,7 @@ function Paste({
           )}
         </summary>
         <div className="flex flex-col gap-1.5 pt-1">
-          <code className="block font-mono text-[12.5px] text-fg-2 leading-[1.6]">
+          <code className="block font-mono text-small text-fg-2 leading-[1.6]">
             {fingerprintLines(added.fingerprint).map((line) => (
               <span key={line} className="block">
                 {line}
@@ -567,7 +567,7 @@ function Waiting({
   if (current?.lastAt && !current.surveyAt)
     return (
       <output aria-live="polite" className="flex flex-col gap-1.5">
-        <span className="flex items-center gap-2 font-medium text-[15px]">
+        <span className="flex items-center gap-2 font-medium text-body">
           <span
             aria-hidden="true"
             className="size-2 animate-pulse rounded-full bg-ok motion-reduce:animate-none"
@@ -577,7 +577,7 @@ function Waiting({
             `${name} répond. Son premier relevé complet arrive…`,
           )}
         </span>
-        <span className="text-[14px] text-fg-2">
+        <span className="text-body text-fg-2">
           {t(
             "About a minute: the NAS reads itself once, in full. Nothing else to do, this line changes by itself.",
             "Une minute environ : le NAS se lit une fois en entier. Plus rien à faire, cette ligne change d'elle-même.",
@@ -588,7 +588,7 @@ function Waiting({
   if (current?.lastAt)
     return (
       <output className="flex flex-col gap-3">
-        <span className="font-medium text-[15px] text-ok-text">
+        <span className="font-medium text-body text-ok-text">
           {t(
             `First reading received: ${name} is in the fleet.`,
             `Premier relevé reçu : ${name} est dans le parc.`,
@@ -602,14 +602,14 @@ function Waiting({
   return (
     <output aria-live="polite" className="flex flex-col gap-1.5">
       {expired ? (
-        <span className="text-[14px] text-warn-text">
+        <span className="text-body text-warn-text">
           {t(
             "The joining token has expired with no reading. Remove this NAS from its page, then add it again.",
             "Le jeton d'ajout a expiré sans relevé. Retirez ce NAS depuis sa page, puis ajoutez-le de nouveau.",
           )}
         </span>
       ) : (
-        <span className="flex items-center gap-2 text-[14px] text-fg-2">
+        <span className="flex items-center gap-2 text-body text-fg-2">
           <span
             aria-hidden="true"
             className="size-2 animate-pulse rounded-full bg-accent motion-reduce:animate-none"
@@ -622,7 +622,7 @@ function Waiting({
       )}
       {expired ? null : <NoDepositHelp t={t} />}
       {current?.refused ? (
-        <span role="alert" className="text-[14px] text-crit-text">
+        <span role="alert" className="text-body text-crit-text">
           {t(
             `The hub refused a ${current.refused.kind} from this NAS (code ${current.refused.code}).`,
             `Le hub a refusé un dépôt de ce NAS (${current.refused.kind}, code ${current.refused.code}).`,
@@ -661,7 +661,7 @@ function TailscaleFirst({ t }: { t: (en: string, fr: string) => string }) {
       aria-labelledby="tailscale-d-abord"
     >
       <div className="flex items-end justify-between gap-3">
-        <h2 id="tailscale-d-abord" className="m-0 font-semibold text-[17px]">
+        <h2 id="tailscale-d-abord" className="m-0 font-semibold text-lead">
           {t(
             "First, once: let DSM reach your tailnet",
             "D'abord, une fois : laisser DSM joindre votre tailnet",
@@ -676,7 +676,7 @@ function TailscaleFirst({ t }: { t: (en: string, fr: string) => string }) {
           {copied ? t("Copied", "Copié") : t("Copy", "Copier")}
         </button>
       </div>
-      <p className="m-0 text-[14px] text-fg-2">
+      <p className="m-0 text-body text-fg-2">
         {t(
           "This NAS reaches the hub through Tailscale. By default, DSM's Tailscale package lets nothing out to the tailnet: without this task, nothing arrives. Task Scheduler › Create › Triggered Task › User-defined script: name “Tailscale outbound”, user root, event Boot-up; paste this command under “Run command”, OK, then Run. Already done on this NAS? Skip it.",
           "Ce NAS joint le hub par Tailscale. Par défaut, le paquet Tailscale de DSM ne laisse rien sortir vers le tailnet : sans cette tâche, rien n'arrive. Planificateur de tâches › Créer › Tâche déclenchée › Script défini par l'utilisateur : nom « Tailscale sortant », utilisateur root, événement Démarrage ; collez cette commande sous « Exécuter la commande », OK, puis Exécuter. Déjà fait sur ce NAS ? Passez.",
@@ -684,7 +684,7 @@ function TailscaleFirst({ t }: { t: (en: string, fr: string) => string }) {
       </p>
       <pre
         ref={ref}
-        className="card m-0 overflow-x-auto whitespace-pre px-[14px] py-3 font-mono text-[11.5px] leading-[1.5] text-fg-2"
+        className="card m-0 overflow-x-auto whitespace-pre px-[14px] py-3 font-mono text-small leading-[1.5] text-fg-2"
       >
         {TAILSCALE_OUTBOUND}
       </pre>

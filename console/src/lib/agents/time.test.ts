@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  bytes,
   consoleTimeZone,
   formatAgo,
   formatClock,
@@ -143,6 +144,14 @@ describe("in English", () => {
       "3 min ago",
     );
     expect(formatInt(46860, "en")).toBe("46,860");
+  });
+});
+
+describe("tailles", () => {
+  test("en unités de DSM, et jamais mille : l'unité change avant", () => {
+    expect(bytes(10.5 * 1024 ** 4, "fr")).toBe("10,5 To");
+    expect(bytes(1004 * 1024 ** 3, "en")).toBe("1 TB");
+    expect(bytes(999 * 1024 ** 3, "en")).toBe("999 GB");
   });
 });
 

@@ -1,13 +1,13 @@
 # Fulmar Actions Licence, version 1.0
 
-This is the licence of the **actions program**: the program that, with a Perso or Pro plan, lets a NAS act on an order you signed (update DSM, update packages, close SSH or Telnet). That program is not in this repository. Everything else in this repository is free software under the AGPL-3.0 (`LICENSE`), and this licence takes nothing away from it.
+This is the licence of the **actions program**: the program that, with a Personal or Pro plan, lets a NAS act on an order you signed (update DSM, update packages, close SSH or Telnet). That program is not in this repository. Everything else in this repository is free software under the AGPL-3.0 (`LICENSE`), and this licence takes nothing away from it.
 
 The French text below says the same thing. If the two differ, the French text prevails.
 
 ## In short
 
 - You may **read, study and audit** the actions program, and publish what you find.
-- You may **run it** on the NAS covered by a current Perso or Pro plan.
+- You may **run it** on the NAS covered by a current Personal or Pro plan.
 - You may **not** pass it on, publish it, or run it without a plan.
 - If Cape Pebble ever stops issuing the tokens it needs, **it becomes free software** under the AGPL-3.0, by itself.
 
@@ -24,7 +24,7 @@ Cape Pebble, a French company registered in Mâcon under number 810 461 863, pub
 Whoever holds a copy of the actions program may:
 
 1. **read it, study it and audit it**, test it on their own NAS, and publish their findings, quoting what is needed to explain them;
-2. **run it** on the NAS named by the token of a current Perso or Pro plan, for as long as that plan lasts;
+2. **run it** on the NAS named by the token of a current Personal or Pro plan, for as long as that plan lasts;
 3. keep the copies this needs: on the NAS, on the hub, in backups.
 
 ## 4. What you may not do

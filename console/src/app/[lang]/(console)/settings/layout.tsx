@@ -16,7 +16,7 @@ export default async function SettingsLayout({
   return (
     <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6">
       <header className="flex flex-col gap-4">
-        <h1 className="m-0 font-bold text-[28px] leading-[1.15] tracking-[0.004em] max-md:text-[30px]">
+        <h1 className="m-0 font-bold text-title leading-[1.15] tracking-[0.004em]">
           {SETTINGS_LABEL[lang]}
         </h1>
         <SettingsTabs />

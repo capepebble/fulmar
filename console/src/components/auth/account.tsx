@@ -154,14 +154,14 @@ function LockCard({ locked }: { locked: boolean }) {
               )}
         </span>
         {error ? (
-          <span role="alert" className="text-[13px] text-crit-text">
+          <span role="alert" className="text-small text-crit-text">
             {error}
           </span>
         ) : null}
       </span>
       <button
         type="button"
-        className={locked ? "btn" : "btn btn-primary h-8 px-3.5 text-[13px]"}
+        className={locked ? "btn" : "btn btn-primary h-8 px-3.5 text-small"}
         disabled={busy}
         onClick={() => change(!locked)}
       >
@@ -236,7 +236,7 @@ function SignInCard({
                 )}
         </span>
         {error ? (
-          <span role="alert" className="text-[13px] text-crit-text">
+          <span role="alert" className="text-small text-crit-text">
             {error}
           </span>
         ) : null}
@@ -244,7 +244,7 @@ function SignInCard({
       <button
         type="button"
         className={
-          strict || !keyHere ? "btn" : "btn btn-primary h-8 px-3.5 text-[13px]"
+          strict || !keyHere ? "btn" : "btn btn-primary h-8 px-3.5 text-small"
         }
         disabled={busy || (!strict && !keyHere)}
         onClick={() => change(!strict)}
@@ -417,7 +417,7 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
           </label>
           <input
             id={nameId}
-            className="field h-9 min-w-[180px] flex-1 text-[14px]"
+            className="field h-9 min-w-[180px] flex-1 text-body"
             maxLength={64}
             placeholder={t(
               "Name of this device, e.g. Office MacBook",
@@ -428,7 +428,7 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
           />
           <button
             type="button"
-            className="btn btn-primary h-9 px-4 text-[13.5px]"
+            className="btn btn-primary h-9 px-4 text-small"
             disabled={busy}
             onClick={add}
           >
@@ -446,7 +446,7 @@ function PasskeysCard({ rpId, keys }: { rpId: string | null; keys: Key[] }) {
         </div>
       )}
       {error ? (
-        <p role="alert" className="m-0 px-4 pb-3 text-[13.5px] text-crit-text">
+        <p role="alert" className="m-0 px-4 pb-3 text-small text-crit-text">
           {error}
         </p>
       ) : null}

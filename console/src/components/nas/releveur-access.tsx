@@ -11,7 +11,7 @@ import { AiTokens } from "./ai-tokens";
 
 export function ReleveurLead({ lang }: { lang: Locale }) {
   return (
-    <p className="m-0 max-w-[68ch] text-[15px] text-fg-2">
+    <p className="m-0 max-w-[68ch] text-body text-fg-2">
       {tr(lang, {
         en: "Fulmar reads this NAS through “Fulmar”, a boot-up task of its DSM run as root. It reads a closed list of DSM calls, changes nothing, and sends its readings to this hub. No account, no password.",
         fr: "Fulmar lit ce NAS par « Fulmar », une tâche de démarrage de son DSM, lancée en root. Elle lit une liste fermée d'appels de DSM, ne modifie rien, et envoie ses relevés à ce hub. Ni compte, ni mot de passe.",
@@ -56,7 +56,7 @@ export function ReleveurConnections({
             aria-hidden="true"
           />
           <div className="flex min-w-0 flex-col">
-            <span className="break-all font-medium font-mono text-[13px]">
+            <span className="break-all font-medium font-mono text-small">
               {o.to}
             </span>
             <span className="meta">
@@ -103,7 +103,7 @@ export function ReleveurTools({
       {rows.map((r) => (
         <div key={r.label} className="row flex-col items-start gap-1 py-2.5">
           <span className="meta">{r.label}</span>
-          <code className="block max-w-full select-all break-all font-mono text-[12.5px]">
+          <code className="block max-w-full select-all break-all font-mono text-small">
             {r.value}
           </code>
         </div>

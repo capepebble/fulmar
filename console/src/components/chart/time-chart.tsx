@@ -133,7 +133,7 @@ export function TimeChart({
   return (
     <div className="flex gap-2.5 py-[18px] pr-[18px] pl-3">
       <div
-        className="flex h-[200px] w-[38px] flex-none flex-col justify-between text-right text-[11.5px] text-fg-3"
+        className="flex h-[200px] w-[38px] flex-none flex-col justify-between text-right text-caption text-fg-3"
         aria-hidden="true"
       >
         {[100, 75, 50, 25, 0].map((v) => (
@@ -201,7 +201,7 @@ export function TimeChart({
                 aria-hidden="true"
               />
               <div
-                className="pointer-events-none absolute top-1 z-10 rounded-[10px] border-[0.5px] border-[var(--glass-edge)] bg-[var(--glass-strong)] px-2.5 py-1.5 text-[12.5px] shadow-pop backdrop-blur-xl backdrop-saturate-150"
+                className="pointer-events-none absolute top-1 z-10 rounded-[10px] border-[0.5px] border-[var(--glass-edge)] bg-[var(--glass-strong)] px-2.5 py-1.5 text-small shadow-pop backdrop-blur-xl backdrop-saturate-150"
                 style={
                   x > 60
                     ? { right: `${100 - x}%`, marginRight: 8 }
@@ -235,7 +235,7 @@ export function TimeChart({
           ) : null}
         </div>
         <div
-          className="flex justify-between text-[11.5px] text-fg-3"
+          className="flex justify-between text-caption text-fg-3"
           aria-hidden="true"
         >
           {ticks.map((t, i) => (

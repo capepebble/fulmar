@@ -3,7 +3,8 @@
 // un contrôle d'un NAS, jusqu'à une date, et pour la situation vue à ce moment : l'état du
 // contrôle et les sujets en cause (le volume, le disque, le certificat), sans leurs valeurs, qui
 // bougent à chaque relevé. Un état qui change ou un sujet de plus : la ligne revient tout de
-// suite. Une préférence de la console, jamais une action sur le NAS. La mémoire n'en garde que
+// suite. Jamais une action sur le NAS. Pour un NAS du hub, c'est le hub qui la tient
+// (`nas_agent/aside.py`, 2026-12-22) ; ici, celles des NAS de démonstration. La mémoire n'en garde que
 // l'empreinte (SHA-256) : ni élément ni valeur venus du NAS n'y sont écrits.
 
 import { createHash } from "node:crypto";

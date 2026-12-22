@@ -1,7 +1,8 @@
 import { type Locale, tr } from "@/i18n";
 // Disques lus par l'agent : état, verdict de santé, usure lue dans SMART.
 
-import type { Disk, DiskWear } from "./types";
+import { plural } from "@/lib/format";
+import type { Disk, DiskWear, Nas } from "./types";
 
 /** Verdict d'un disque, d'après l'agent : son contrôle d'usure d'abord, puis l'état de DSM. */
 export function diskVerdict(
@@ -29,6 +30,45 @@ export function diskVerdict(
         tone: "crit",
         label: tr(lang, { en: "In bad health", fr: "En mauvais état" }),
       };
+}
+
+/** Les disques en une phrase : « 4 disques sains », « 8 disques, 1 à surveiller ». */
+export function diskSentence(nas: Nas, lang: Locale): string {
+  const n = nas.disks.length;
+  if (!n) return "";
+  const tones = nas.disks.map((d) => diskVerdict(d, lang).tone);
+  // Le mot de la ligne : un disque qui faiblit n'est pas encore « en mauvais état ».
+  const weak = nas.disks.filter((d) => d.wear?.status === "failed").length;
+  const bad = tones.filter((t) => t === "crit").length - weak;
+  const watch = tones.filter((t) => t === "warn").length;
+  const all = plural(n, "disque", "disques", lang, "disk", "disks");
+  // Un NAS muet : on dit ce qu'il a, pas comment ça va.
+  if (nas.agent.kind !== "ok") return all;
+  if (!bad && !weak && !watch)
+    return tr(lang, {
+      en: `${n} healthy ${n === 1 ? "disk" : "disks"}`,
+      fr: `${all} ${n > 1 ? "sains" : "sain"}`,
+    });
+  return [
+    all,
+    bad
+      ? tr(lang, {
+          en: `${bad} in bad health`,
+          fr: `${bad} en mauvais état`,
+        })
+      : null,
+    weak
+      ? tr(lang, {
+          en: `${weak} weakening`,
+          fr: `${weak} ${weak > 1 ? "faiblissent" : "faiblit"}`,
+        })
+      : null,
+    watch
+      ? tr(lang, { en: `${watch} to watch`, fr: `${watch} à surveiller` })
+      : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 const TEST_RESULT: Record<string, { en: string; fr: string }> = {
@@ -86,7 +126,7 @@ export function wearText(w: DiskWear, lang: Locale): string | null {
   if (w.ssdLife != null)
     parts.push(
       tr(lang, {
-        en: `${w.ssdLife} % life left`,
+        en: `${w.ssdLife}% life left`,
         fr: `${w.ssdLife} % de vie restante`,
       }),
     );

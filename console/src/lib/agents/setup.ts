@@ -257,6 +257,54 @@ export async function saveVolumeLimits(
   return { ok: false, error: refusal(reply) };
 }
 
+/** Ce qui est mis de côté au hub (« Ignorer », « Plus tard »), NAS par NAS et sur tout le parc. */
+export interface HubAside {
+  everywhere: string[];
+  nas: Record<string, { ignored: string[] }>;
+}
+
+export async function readAside(): Promise<HubAside | null> {
+  const reply = await call("/fleet/aside");
+  if ("failure" in reply || reply.status !== 200) return null;
+  const { everywhere, nas } = reply.body as Partial<HubAside>;
+  return { everywhere: everywhere ?? [], nas: nas ?? {} };
+}
+
+async function saved(
+  reply: Reply | { failure: Texts },
+): Promise<{ ok: true } | { ok: false; error: Texts }> {
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status === 200 || reply.status === 204) return { ok: true };
+  return { ok: false, error: refusal(reply) };
+}
+
+export async function saveIgnored(
+  scope: string,
+  checkId: string,
+  ignored: boolean,
+) {
+  const body = { scope, check_id: checkId, ignored };
+  return saved(await call("/fleet/aside/ignored", body, 10_000, "PUT"));
+}
+
+/** La pause vaut pour la situation que le hub lit lui-même au moment de l'écrire. */
+export async function saveLater(
+  id: string,
+  checkId: string,
+  until: string,
+  note: string,
+) {
+  const path = `/fleet/${encodeURIComponent(id)}/aside/later`;
+  return saved(
+    await call(path, { check_id: checkId, until, note }, 30_000, "PUT"),
+  );
+}
+
+export async function endLater(id: string, checkId: string) {
+  const path = `/fleet/${encodeURIComponent(id)}/aside/later/${encodeURIComponent(checkId)}`;
+  return saved(await call(path, undefined, 10_000, "DELETE"));
+}
+
 export async function releveurState(id: string): Promise<DepositState | null> {
   const reply = await call("/fleet");
   if ("failure" in reply || reply.status !== 200) return null;

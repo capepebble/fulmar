@@ -23,7 +23,7 @@ export function AccessForm({
     <form action={run} className="flex flex-col gap-4">
       {children}
       {state.error ? (
-        <p role="alert" className="m-0 text-[14px] text-crit-text">
+        <p role="alert" className="m-0 text-body text-crit-text">
           {state.error[lang]}
         </p>
       ) : null}

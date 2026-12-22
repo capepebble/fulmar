@@ -16,12 +16,7 @@ import {
 } from "lucide-react";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
-import {
-  type CategoryLight,
-  LIGHT_LABEL,
-  LIGHT_WORD,
-  type Light,
-} from "@/lib/fleet/lights";
+import { LIGHT_LABEL, LIGHT_WORD, type Light } from "@/lib/fleet/lights";
 import type { CategoryId } from "@/lib/fleet/types";
 import { cn } from "@/lib/format";
 
@@ -81,32 +76,6 @@ export function LightDot({
         strokeWidth={2}
         aria-hidden="true"
       />
-    </span>
-  );
-}
-
-/** La rangée de voyants d'un NAS, toujours dans le même ordre ; rien pour ce qui n'existe pas. */
-export function LightRow({
-  lights,
-  size = "sm",
-  className,
-}: {
-  lights: CategoryLight[];
-  size?: "sm" | "md";
-  className?: string;
-}) {
-  const lang = useLocale();
-  if (lights.length === 0)
-    return (
-      <span className="meta">
-        {tr(lang, { en: "No check", fr: "Pas de contrôle" })}
-      </span>
-    );
-  return (
-    <span className={cn("inline-flex flex-wrap gap-1", className)}>
-      {lights.map((l) => (
-        <LightDot key={l.id} id={l.id} light={l.light} size={size} />
-      ))}
     </span>
   );
 }

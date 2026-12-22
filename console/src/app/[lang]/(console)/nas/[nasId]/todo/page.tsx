@@ -1,9 +1,10 @@
 import { CircleCheck } from "lucide-react";
 import Link from "next/link";
-import { IssueList } from "@/components/fleet/issue-list";
+import { IssueGroups } from "@/components/fleet/issue-groups";
 import { todoActions } from "@/components/fleet/todo-actions";
 import { OrderOutcomes } from "@/components/nas/order-outcomes";
 import { ReadingLine } from "@/components/nas/reading-line";
+import { SilentNotice } from "@/components/nas/silent-notice";
 import { WithNas } from "@/components/with-nas";
 import { type Locale, tr } from "@/i18n";
 import { loadAgents } from "@/lib/agents/config";
@@ -98,6 +99,9 @@ async function NasTodo({
         </Link>
       </p>
     ) : null;
+  // Muet, il n'a qu'un point, et ce point est ici : la marche à suivre, pas un lien vers elle.
+  if (nas.agent.kind === "down")
+    return <SilentNotice nas={nas} now={now} tz={tz} lang={lang} />;
   return (
     <>
       {state ? (
@@ -111,16 +115,14 @@ async function NasTodo({
       ) : null}
       <OrderOutcomes nas={nas.id} rows={rows} lang={lang} tz={tz} />
       {issues.length ? (
-        <div className="card">
-          <IssueList
-            issues={issues}
-            now={now}
-            tz={tz}
-            lang={lang}
-            showNas={false}
-            actions={actions}
-          />
-        </div>
+        <IssueGroups
+          issues={issues}
+          now={now}
+          tz={tz}
+          lang={lang}
+          showNas={false}
+          actions={actions}
+        />
       ) : (
         <div className="card flex items-center gap-3 px-[18px] py-4 text-fg-2">
           <CircleCheck

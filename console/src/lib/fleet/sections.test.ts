@@ -30,6 +30,17 @@ describe("les sections de la page d'un NAS", () => {
       "storage",
       "system",
     ]));
+
+  test("muet et sans rien de gardé : pas d'onglets vides", () => {
+    const silent = {
+      agent: { kind: "down", reason: "", lastReadAt: null },
+      disks: [],
+      volumes: [],
+    } as const;
+    expect(nasSections(makeNas({ ...silent, disks: [], volumes: [] }))).toEqual(
+      ["vitals", "todo"],
+    );
+  });
 });
 
 test("chaque onglet a son adresse ; les constantes, celle du NAS", () => {

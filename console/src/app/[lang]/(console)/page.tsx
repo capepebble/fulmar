@@ -3,19 +3,19 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { FleetBoard } from "@/components/fleet/fleet-board";
 import { PageHeader } from "@/components/shell/page-header";
-import { Ring } from "@/components/ui/ring";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
 import { localSetupStatus } from "@/lib/agents/setup";
+import { consoleTimeZone } from "@/lib/agents/time";
 import { getFleet, type Nas } from "@/lib/fleet";
 import { boardItem } from "@/lib/fleet/board";
 import { fleetIssues } from "@/lib/fleet/issues";
-import { greenSentence } from "@/lib/fleet/lights";
 import { byState, nasState } from "@/lib/fleet/state";
 import { fleetSentence } from "@/lib/fleet/summary";
+import { plural } from "@/lib/format";
 
-// La vue du parc (conception 2026-11-24, section 4) : l'anneau du parc, puis chaque NAS en
-// une ligne de voyants et de jauges, en liste ou en colonnes, sans texte de plus.
+// Le parc (revue du 2026-12-21) : ce qu'il y a à faire d'un geste, puis chaque NAS dessiné, avec
+// son problème principal en clair et sa place libre.
 
 export default async function FleetPage({
   params,
@@ -62,31 +62,37 @@ async function Fleet({ lang }: { lang: Locale }) {
   const fleet = await getFleet(lang);
   const now = new Date();
   const sorted = [...fleet].sort(byState);
-  const items = sorted.map((nas) => boardItem(nas, lang));
-  // L'anneau du parc : la part de vert sur tout ce qu'on suit, NAS par NAS additionnés.
-  const ok = items.reduce((n, i) => n + i.green.ok, 0);
-  const total = items.reduce((n, i) => n + i.green.total, 0);
+  const tz = consoleTimeZone();
+  const items = sorted.map((nas) => boardItem(nas, lang, now, tz));
   const todo = fleetIssues(fleet, lang).length;
+  // Plusieurs états dans le parc : les pastilles de la liste en donnent le compte, la phrase ne
+  // le répète pas.
+  const sentence = fleetSentence(fleet, lang);
+  const counted = new Set(items.map((i) => i.group)).size > 1;
 
   return (
     <>
       <PageHeader
         lang={lang}
         title={tr(lang, { en: "Fleet", fr: "Le parc" })}
-        sentence={fleetSentence(fleet, lang)}
+        sentence={counted ? sentence.split(" · ")[0] : sentence}
         state={sorted[0] ? nasState(sorted[0]) : undefined}
         readAt={latestRead(fleet)}
         now={now}
         actions={
-          <span className="flex flex-wrap gap-2">
+          <span className="flex flex-wrap items-center gap-2">
             {/* Ce qu'il y a à faire, d'un geste (2026-12-21) ; le bilan du mois, qui n'est plus
                 dans la barre latérale. */}
             {todo ? (
               <Link href="/issues" className="btn btn-primary">
-                {tr(lang, {
-                  en: `See what to do (${todo})`,
-                  fr: `Voir ce qu'il y a à faire (${todo})`,
-                })}
+                {plural(
+                  todo,
+                  "point à faire",
+                  "points à faire",
+                  lang,
+                  "thing to do",
+                  "things to do",
+                )}
               </Link>
             ) : null}
             <Link href="/reports" className="btn">
@@ -102,12 +108,7 @@ async function Fleet({ lang }: { lang: Locale }) {
             ) : null}
           </span>
         }
-      >
-        <span className="flex items-center gap-2.5">
-          <Ring ok={ok} total={total} size={40} />
-          <span className="meta">{greenSentence(ok, total, lang)}</span>
-        </span>
-      </PageHeader>
+      />
       {fleet.length === 0 ? (
         <EmptyFleet lang={lang} />
       ) : (
@@ -125,7 +126,7 @@ function EmptyFleet({ lang }: { lang: Locale }) {
   return (
     <div className="card flex flex-col items-center gap-3 px-6 py-14 text-center">
       <Server className="size-8 text-fg-3" aria-hidden="true" />
-      <p className="m-0 font-semibold text-[17px]">
+      <p className="m-0 font-semibold text-lead">
         {t("No NAS in the fleet yet", "Aucun NAS dans le parc")}
       </p>
       <p className="meta m-0 max-w-[420px]">

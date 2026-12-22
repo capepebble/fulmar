@@ -11,13 +11,14 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from pydantic import BaseModel
 
 from nas_agent import __version__
+from nas_agent.aside import Aside, situation
 from nas_agent.catalog.ops.checks_vitals import SPECS as VITAL_SPECS
 from nas_agent.catalog.ops.checks_vitals import silence
 from nas_agent.config import AuditThresholds
@@ -54,15 +55,24 @@ PHONE_SERIES = frozenset(
 _REACHABLE = next(s for s in VITAL_SPECS if s.id == "system.reachable")
 
 DAY = 86400.0
+# Éléments cités par contrôle dans l'état court (BuiltState.encode_short).
+SHORT_ITEMS = 10
 FORECAST_WINDOW = 30 * DAY
 FORECAST_MIN_HISTORY = 7 * DAY
 FORECAST_HORIZON = 365 * DAY
 
 
 class InternalReader(Protocol):
+    @property
+    def aside(self) -> Aside: ...
+
     def read_internal(
         self, op_id: str, params: Mapping[str, Any] | None = None, principal: Principal = ...
     ) -> Awaitable[tuple[BaseModel, datetime]]: ...
+
+
+def _compact(content: Mapping[str, Any]) -> bytes:
+    return json.dumps(content, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 def iso(at: datetime | None) -> str | None:
@@ -119,9 +129,32 @@ class BuiltState:
     checks: dict[str, tuple[str, str, str]]
     """Contrôles qui alertent : id -> (statut, titre, gravité)."""
     backups: dict[str, dict[str, Any]]
+    muted: frozenset[str] = frozenset()
+    """Contrôles mis de côté dans la console : lus, mais sans alerte."""
+    idle: frozenset[str] = frozenset()
+    """Contrôles sans objet : bons, mais jamais annoncés « rétablis »."""
+    subjects: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    """Ce qui est en cause dans un contrôle : empreinte du disque, du volume… -> gravité."""
 
     def encode(self) -> bytes:
-        return json.dumps(self.content, separators=(",", ":"), ensure_ascii=False).encode()
+        return _compact(self.content)
+
+    def encode_short(self) -> bytes:
+        """L'état tant que personne ne lit ce NAS par le relais : tous les verdicts et les
+        constantes du moment, sans les courbes ni ce qui explique un contrôle bon."""
+        content = dict(self.content)
+        if vitals := content.get("vitals"):
+            content["vitals"] = {**vitals, "series": []}
+        content["checks"] = [
+            {
+                **c,
+                "expected": None,
+                "advice": None if c.get("status") == "ok" else c.get("advice"),
+                "items": [] if c.get("status") == "ok" else c.get("items", [])[:SHORT_ITEMS],
+            }
+            for c in content.get("checks", [])
+        ]
+        return _compact(content)
 
 
 async def _reads(
@@ -162,6 +195,7 @@ def _silence_check(
         "expected": _REACHABLE.expected(limits, lang),
         "advice": None if verdict.status == "ok" else verdict.advice or _REACHABLE.advice(lang),
         "items": [],
+        "aside": None,
     }
 
 
@@ -205,6 +239,9 @@ async def build_state(
     }
     checks = []
     alerting: dict[str, tuple[str, str, str]] = {}
+    muted: set[str] = set()
+    idle: set[str] = set()
+    at_fault: dict[str, dict[str, str]] = {}
     summary = None
     if report is not None:
         summary = report.summary.model_dump(mode="json")
@@ -220,12 +257,34 @@ async def build_state(
                     "expected": c.expected,
                     "advice": c.advice,
                     "items": c.items,
+                    "aside": c.aside.model_dump(mode="json") if c.aside else None,
                 }
             )
+            if c.aside is not None:
+                muted.add(c.id)
             if c.severity != "info":
                 alerting[c.id] = (c.status, c.title, c.observed)
+                at_fault[c.id] = {_print(name): level for name, level in c.subjects().items()}
+                if not c.applies:
+                    idle.add(c.id)
     else:
         silent = _silence_check(history, at, unreachable_minutes, lang)
+        # Trop tôt pour conclure (hub qui redémarre pendant qu'un NAS est muet) : ni alerte, ni
+        # « rétabli », ce qui était connu le reste.
+        if silent["status"] == "ok":
+            idle.add(silent["id"])
+        # Un NAS éteint exprès (« En ligne » ignoré) se tait, même sans rapport pour le dire.
+        mark = engine.aside.of(
+            silent["id"], silent["status"], lambda: situation(silent["status"], ()), at
+        )
+        if mark is not None:
+            muted.add(silent["id"])
+            silent["aside"] = {
+                "kind": mark.kind,
+                "scope": mark.scope,
+                "until": iso(mark.until),
+                "note": mark.note,
+            }
         checks.append(silent)
         alerting[silent["id"]] = (silent["status"], silent["title"], silent["observed"])
 
@@ -326,7 +385,20 @@ async def build_state(
         "vitals": vitals,
         "unavailable": unavailable,
     }
-    return BuiltState(content, _digest(content), alerting, backup_memory)
+    return BuiltState(
+        content,
+        _digest(content),
+        alerting,
+        backup_memory,
+        frozenset(muted),
+        frozenset(idle),
+        at_fault,
+    )
+
+
+def _print(name: str) -> str:
+    """La mémoire des alertes ne garde pas le nom d'un disque ou d'un appareil."""
+    return hashlib.sha256(name.encode()).hexdigest()[:16]
 
 
 def _digest(content: Mapping[str, Any]) -> str:
@@ -336,7 +408,7 @@ def _digest(content: Mapping[str, Any]) -> str:
         "nas": {k: content["nas"].get(k) for k in ("name", "model", "dsm")},
         "updates": content["updates"],
         "summary": content["summary"],
-        "checks": [(c["id"], c["status"], c["items"]) for c in content["checks"]],
+        "checks": [(c["id"], c["status"], c["items"], c.get("aside")) for c in content["checks"]],
         "volumes": [
             (
                 v["id"],

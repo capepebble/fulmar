@@ -127,7 +127,7 @@ export function Tabs({ items, label }: { items: TabItem[]; label: string }) {
             ) : null}
             {item.label}
             {item.count ? (
-              <span className="text-[12.5px] opacity-75">{item.count}</span>
+              <span className="text-small opacity-75">{item.count}</span>
             ) : null}
           </Link>
         ))}

@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from nas_agent.aside import Aside
+
 DEFAULT_DATA_DIR = Path("/data")
 
 
@@ -156,6 +158,8 @@ class Settings:
     trusted_proxies: list[str] = field(default_factory=lambda: ["127.0.0.1", "127.0.0.2", "::1"])
     limits: Limits = field(default_factory=Limits)
     audit: AuditThresholds = field(default_factory=AuditThresholds)
+    # Ce que la console a mis de côté pour ce NAS (« Ignorer », « Plus tard »).
+    aside: Aside = field(default_factory=Aside)
     history: HistorySettings = field(default_factory=HistorySettings)
     synology: SynologySettings = field(default_factory=SynologySettings)
     relay: RelaySettings = field(default_factory=RelaySettings)

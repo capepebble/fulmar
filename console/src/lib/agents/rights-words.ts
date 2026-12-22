@@ -21,7 +21,7 @@ export const MODE_LABEL: Record<NasRights["mode"], Texts> = {
 /** Ce qui manque pour écrire sur un NAS, en une phrase courte. */
 export const MISSING_TEXT: Record<NonNullable<NasRights["missing"]>, Texts> = {
   plan: {
-    en: "Writing comes with Perso or Pro. Reading stays free.",
+    en: "Writing comes with Personal or Pro. Reading stays free.",
     fr: "L'écriture vient avec Perso ou Pro. La lecture reste gratuite.",
   },
   key: {

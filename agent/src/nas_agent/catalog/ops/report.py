@@ -35,6 +35,9 @@ class Failing(BaseModel):
     id: str
     title: str
     status: Literal["warning", "failed"]
+    aside: Literal["ignored", "later"] | None = Field(
+        default=None, description="Set aside by the user in the console: listed, not counted."
+    )
 
 
 class EndState(BaseModel):
@@ -45,6 +48,7 @@ class EndState(BaseModel):
     ok: int
     warning: int
     failed: int
+    aside: int = Field(default=0, description="Failing checks set aside by the user.")
     failing: list[Failing]
 
 
@@ -113,6 +117,10 @@ def _titles(ctx: OpContext) -> dict[str, str]:
     return check_titles(ctx.lang)
 
 
+def _ignored(ctx: OpContext) -> frozenset[str]:
+    return ctx.settings.aside.here | ctx.settings.aside.everywhere
+
+
 def _incidents(ctx: OpContext, start: datetime, end: datetime, titles) -> list[Incident]:
     log = ctx.verdicts
     if log is None:
@@ -154,7 +162,8 @@ def _incidents(ctx: OpContext, start: datetime, end: datetime, titles) -> list[I
         elif inc is not None:
             inc.recovered_at = ev.at
             del open_[ev.check_id]
-    return out
+    # Un contrôle qu'on a choisi de ne pas suivre n'est pas un incident.
+    return [i for i in out if i.check_id not in _ignored(ctx)]
 
 
 def _end_state(ctx: OpContext, month: str, in_progress: bool, titles) -> EndState:
@@ -166,6 +175,10 @@ def _end_state(ctx: OpContext, month: str, in_progress: bool, titles) -> EndStat
         source = "frozen" if data else "none"
     elif log is not None:
         state = log.state()
+        # Les contrôles ignorés se lisent dans les choix d'aujourd'hui, les pauses au dernier
+        # passage du journal (elles dépendent de la situation).
+        aside = {k: v for k, v in log.aside().items() if v == "later"}
+        aside |= dict.fromkeys(_ignored(ctx), "ignored")
         if state:
             data = {
                 **{
@@ -173,22 +186,30 @@ def _end_state(ctx: OpContext, month: str, in_progress: bool, titles) -> EndStat
                     for s in ("ok", "warning", "failed")
                 },
                 "failing": [
-                    {"id": cid, "status": st}
+                    {"id": cid, "status": st, "aside": aside.get(cid)}
                     for cid, (st, _since) in sorted(state.items())
                     if st in BAD
                 ],
             }
             source = "current"
     data = data or {"ok": 0, "warning": 0, "failed": 0, "failing": []}
+    failing = [
+        Failing(
+            id=f["id"],
+            title=titles.get(f["id"], f["id"]),
+            status=f["status"],
+            aside=f.get("aside"),
+        )
+        for f in data["failing"]
+    ]
+    hidden = [f.status for f in failing if f.aside]
     return EndState(
         source=source,
         ok=data["ok"],
-        warning=data["warning"],
-        failed=data["failed"],
-        failing=[
-            Failing(id=f["id"], title=titles.get(f["id"], f["id"]), status=f["status"])
-            for f in data["failing"]
-        ],
+        warning=data["warning"] - hidden.count("warning"),
+        failed=data["failed"] - hidden.count("failed"),
+        aside=len(hidden),
+        failing=failing,
     )
 
 

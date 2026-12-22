@@ -1,44 +1,55 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
+import { tr } from "@/i18n";
+import { useLocale } from "@/i18n/client";
 
 /** Une ligne de « À faire » qui se déplie sur place (retour d'essai du 2026-12-21 : « Tu cliques
  * dessus et d'un coup tu te retrouves sur la liste détaillée [...] on veut pas se retrouver sur une
- * autre page ») : un clic sur la ligne ouvre sa fiche juste en dessous ; ses boutons restent à
- * droite, toujours à portée. */
+ * autre page »). La ligne entière ouvre sa fiche juste en dessous et le dit (« Voir quoi faire ») ;
+ * le bouton qui la règle et le menu « ··· » restent à droite, toujours à portée. */
 export function TodoRow({
   info,
-  actions,
+  act,
+  menu,
   facts,
 }: {
   info: ReactNode;
-  actions?: ReactNode;
+  act?: ReactNode;
+  menu?: ReactNode;
   facts: ReactNode;
 }) {
+  const lang = useLocale();
   const [open, setOpen] = useState(false);
+  const id = useId();
   return (
-    <div className="@container border-border border-t first:border-t-0">
-      <div className="row flex-col items-stretch gap-2.5 @xl:flex-row @xl:items-center @xl:gap-4">
+    <li className="todo">
+      <div className="todo-line">
         <button
           type="button"
           aria-expanded={open}
+          aria-controls={id}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 grow cursor-pointer items-start gap-3 bg-transparent p-0 text-left text-inherit"
+          className="todo-open"
         >
-          <span className="flex min-w-0 grow flex-col gap-1.5 @xl:flex-row @xl:items-center @xl:gap-4">
-            {info}
+          {info}
+          <span className="todo-more">
+            {open
+              ? tr(lang, { en: "Close", fr: "Replier" })
+              : tr(lang, { en: "See what to do", fr: "Voir quoi faire" })}
+            <ChevronDown
+              aria-hidden="true"
+              className={`size-4 flex-none transition-transform duration-200 motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+            />
           </span>
-          <ChevronDown
-            aria-hidden="true"
-            className={`icon mt-0.5 size-4 flex-none text-fg-3 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
-          />
         </button>
-        {actions ? (
-          <span className="flex flex-none items-center">{actions}</span>
-        ) : null}
+        {act ? <span className="todo-act">{act}</span> : null}
+        {menu ? <span className="todo-menu">{menu}</span> : null}
       </div>
-      {open ? facts : null}
-    </div>
+      <div id={id} hidden={!open} className="todo-facts">
+        {open ? facts : null}
+      </div>
+    </li>
   );
 }

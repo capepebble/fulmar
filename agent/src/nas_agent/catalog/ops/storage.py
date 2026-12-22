@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
@@ -227,11 +228,23 @@ def _pool(item) -> Pool:
     )
 
 
+def _rank(name: str | None) -> tuple[bool, int, str]:
+    """« /volume2 » avant « /volume10 » ; ce qui n'a pas de numéro, à la fin."""
+    digits = re.search(r"(\d+)$", name or "")
+    return digits is None, int(digits[1]) if digits else 0, name or ""
+
+
 def _overview(_ctx: OpContext, responses) -> StorageOverview:
     d = as_map(responses[LOAD_INFO.key])
     disks = [_disk(x) for x in as_list(d.get("disks"))]
-    volumes = [_volume(x) for x in as_list(d.get("volumes"))]
-    pools = [_pool(x) for x in as_list(d.get("storagePools"))]
+    # DSM les rend dans le désordre (volume 3, 2, 4, 1) : dans l'ordre de leur numéro.
+    volumes = sorted(
+        (_volume(x) for x in as_list(d.get("volumes"))), key=lambda v: _rank(v.path or v.id)
+    )
+    pools = sorted(
+        (_pool(x) for x in as_list(d.get("storagePools"))),
+        key=lambda p: (p.number is None, p.number or 0),
+    )
     return StorageOverview(
         summary=StorageSummary(
             disks_total=len(disks),

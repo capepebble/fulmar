@@ -61,6 +61,38 @@ describe("parc de démonstration", () => {
     expect(essai("fr")?.volumes[0].total).toBe("10,5 To");
   });
 
+  it("ne garde aucune date figée : les mêmes données six mois plus tard, datées de ce jour-là", () => {
+    const at = (month: number) =>
+      texts(demoFleetAt(new Date(Date.UTC(2027, month, 14, 9, 0)), "fr"))
+        .map(([, text]) => text)
+        .filter((text) => !/^\d{4}-/.test(text));
+    expect(at(5).filter((x) => /\b(nov\.|novembre)/i.test(x))).toEqual([]);
+    expect(at(5).filter((x) => /2026/.test(x) && !/SA/.test(x))).toEqual([]);
+  });
+
+  it("date chaque sauvegarde d'après son journal, à l'heure de son planning", () => {
+    for (const nas of demoFleetAt(NOW, "fr"))
+      for (const task of nas.tasks) {
+        const ok = nas.backupLog.find(
+          (e) => e.task === task.name && e.outcome === "success",
+        );
+        expect(task.lastSuccessAt).toBe(ok?.at ?? null);
+      }
+    const usb = demoFleetAt(NOW, "fr")
+      .find((n) => n.id === "cabinet")
+      ?.tasks.at(-1);
+    expect(usb?.lastSuccess).toBe("dim. 22 nov., 23:10");
+    expect(usb?.nextRun).toBe("dim. 29 nov., 22:00");
+  });
+
+  it("montre un certificat à l'échéance que dit son contrôle", () => {
+    const office = demoFleetAt(NOW, "fr").find((n) => n.id === "cabinet");
+    expect(office?.certificates[0]).toMatchObject({
+      until: "16 déc. 2026",
+      days: 21,
+    });
+  });
+
   it("nomme chaque NAS dans chaque langue, sans lire l'heure", () => {
     expect(DEMO_FLEET.map((n) => n.id)).toContain("essai");
     expect(demoName("essai", "en")).toBe("Test NAS");

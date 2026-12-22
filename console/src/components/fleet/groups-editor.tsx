@@ -82,7 +82,7 @@ export function GroupsEditor({
   return (
     <div className="flex flex-col gap-4">
       {error ? (
-        <p role="alert" className="m-0 text-[14px] text-crit-text">
+        <p role="alert" className="m-0 text-body text-crit-text">
           {error}
         </p>
       ) : null}
@@ -107,7 +107,7 @@ export function GroupsEditor({
         {folders.map((f, i) => (
           <div key={f.id} className="row flex-wrap gap-y-2">
             <input
-              className="field h-[34px] max-w-[280px] flex-1 text-[14px]"
+              className="field h-[34px] max-w-[280px] flex-1 text-body"
               defaultValue={f.name}
               maxLength={40}
               aria-label={t(`Name of ${f.name}`, `Nom de ${f.name}`)}
@@ -205,7 +205,7 @@ export function GroupsEditor({
           }}
         >
           <input
-            className="field h-[34px] max-w-[280px] flex-1 text-[14px]"
+            className="field h-[34px] max-w-[280px] flex-1 text-body"
             placeholder={t("New group", "Nouveau groupe")}
             value={newName}
             maxLength={40}

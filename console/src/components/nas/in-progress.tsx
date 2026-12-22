@@ -41,7 +41,7 @@ export function InProgress({
           >
             <span className="flex min-w-0 grow flex-col gap-0.5">
               <span className="font-semibold">{a.what}</span>
-              <span className="text-[13px] text-fg-2">
+              <span className="text-small text-fg-2">
                 {a.where}
                 {a.since
                   ? t(
@@ -63,7 +63,7 @@ export function InProgress({
                     style={{ width: `${Math.max(0, Math.min(100, a.pct))}%` }}
                   />
                 </span>
-                <span className="w-12 flex-none text-right text-[13px] tabular-nums">
+                <span className="w-12 flex-none text-right text-small tabular-nums">
                   {formatPct(a.pct, lang, 1)}
                 </span>
               </span>

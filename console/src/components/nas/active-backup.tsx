@@ -1,8 +1,10 @@
+import { Fragment } from "react";
 import { type Locale, type Texts, tr } from "@/i18n";
 import { since } from "@/lib/agents/time";
 import type { AbbInfo, Check } from "@/lib/fleet/types";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
+import { DataTable } from "../ui/table";
 import type { Tone } from "../ui/tone";
 
 // Active Backup for Business, appareil par appareil (2026-11-26). Le ton d'un appareil en
@@ -67,40 +69,32 @@ export function ActiveBackupCard({
         }
       />
       {info.devices.length ? (
-        <div className="overflow-x-auto">
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th scope="col">{t("Device", "Appareil")}</th>
-                <th scope="col">{t("Type", "Type")}</th>
-                <th scope="col">{t("State", "État")}</th>
-                <th scope="col">{t("Last success", "Dernière réussite")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {info.devices.map((d) => {
-                const state = stateOf(d, check, lang);
-                return (
-                  <tr key={`${d.task}-${d.name}`}>
-                    <td>
-                      <span className="block font-medium">{d.name}</span>
-                      {d.os ? <span className="meta">{d.os}</span> : null}
-                    </td>
-                    <td>{d.type ? TYPE[d.type]?.[lang] : "–"}</td>
-                    <td>
-                      <ToneBadge tone={state.tone}>{state.label}</ToneBadge>
-                    </td>
-                    <td>
-                      {d.lastSuccessAt
-                        ? since(d.lastSuccessAt, now, lang)
-                        : "–"}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          label={t("Backed-up devices", "Appareils sauvegardés")}
+          columns={[
+            { label: t("Device", "Appareil"), kind: "name" },
+            { label: t("Type", "Type") },
+            { label: t("State", "État"), kind: "state" },
+            { label: t("Last success", "Dernière réussite") },
+          ]}
+          rows={info.devices.map((d) => {
+            const state = stateOf(d, check, lang);
+            return {
+              key: `${d.task}-${d.name}`,
+              cells: [
+                <Fragment key="n">
+                  <span className="block">{d.name}</span>
+                  {d.os ? <span className="meta">{d.os}</span> : null}
+                </Fragment>,
+                d.type ? TYPE[d.type]?.[lang] : null,
+                <ToneBadge key="s" tone={state.tone}>
+                  {state.label}
+                </ToneBadge>,
+                d.lastSuccessAt ? since(d.lastSuccessAt, now, lang) : null,
+              ],
+            };
+          })}
+        />
       ) : (
         <p className="m-0 px-[18px] py-4 text-fg-2">
           {info.activated === false

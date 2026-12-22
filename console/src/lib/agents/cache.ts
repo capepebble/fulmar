@@ -47,6 +47,12 @@ export class ReadCache<T> {
     if (hit?.value === value) hit.at = now - this.limits.ttlMs + ms;
   }
 
+  /** Oublie tout de suite les lectures choisies : ce qu'on vient d'écrire au hub se relit. */
+  drop(choose: (key: string) => boolean): void {
+    for (const key of this.entries.keys())
+      if (choose(key)) this.entries.delete(key);
+  }
+
   /** Oublie les lectures d'au moins `minForgetMs` ; les plus récentes restent. */
   forget(now = Date.now()): void {
     for (const [key, entry] of this.entries) {

@@ -10,8 +10,8 @@ import { tabMetadata } from "@/lib/fleet/page";
 import type { Nas } from "@/lib/fleet/types";
 
 export const generateMetadata = tabMetadata({
-  en: "All checks",
-  fr: "Tous les contrôles",
+  en: "Checks",
+  fr: "Contrôles",
 });
 
 /** Les gestes des points qu'un ordre signé peut régler, pour un NAS relié à ce hub. */

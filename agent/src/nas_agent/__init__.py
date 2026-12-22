@@ -1,3 +1,3 @@
 """Agent NAS : API REST et MCP en lecture sur un NAS Synology."""
 
-__version__ = "0.4.6"
+__version__ = "0.5.0"

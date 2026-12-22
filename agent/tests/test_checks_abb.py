@@ -52,7 +52,7 @@ async def test_tasks_without_activation_fail(audit, settings):
     checks = await audit_of(audit, settings, with_abb(tasks, activated=False))
     found = checks["backup.abb_devices"]
     assert found["status"] == "failed"
-    assert found["observed"] == "Active Backup n'est pas activé : aucune sauvegarde ne part."
+    assert found["observed"] == "Active Backup n'est pas activé. Aucune sauvegarde ne part."
     assert found["advice"].startswith("Ouvrir Active Backup for Business et l'activer")
 
 
@@ -125,7 +125,9 @@ async def test_device_backups_must_be_copied_off_the_nas(audit, settings):
     found = checks["backup.abb_offsite"]
     assert found["status"] == "warning"
     assert found["items"] == ["ActiveBackupforBusiness"]
-    assert found["observed"].startswith("Sauvegardes des appareils dans 1 dossier sans copie")
+    assert found["observed"].startswith(
+        "Hyper Backup ne copie pas les sauvegardes des appareils hors du NAS."
+    )
     # Une copie locale ne compte pas ; une copie distante du dossier @ActiveBackup, si.
     responses["SYNO.Backup.Task.list"] = hyper_backup(
         "/ActiveBackupforBusiness/@ActiveBackup", "image:image_local"

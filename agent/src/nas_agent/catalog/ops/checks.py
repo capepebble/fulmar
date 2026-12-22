@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from typing import Any
 
 from nas_agent.catalog.model import OpContext, Operation, SubResult
@@ -20,6 +22,7 @@ from nas_agent.catalog.ops.checks_base import (
     AuditReport,
     AuditSummary,
     Check,
+    SetAside,
     UnavailableRead,
 )
 from nas_agent.catalog.ops.checks_base import Reads as _Reads
@@ -90,8 +93,8 @@ def _dsm_update(u, r: _Reads) -> _Verdict:
     cur, new = u.current_version, u.update_version
     if u.update_available:
         observed = r.say(
-            fr=f"{cur} ; mise à jour disponible : {new}.{major}",
-            en=f"{cur}; update available: {new}.{major}",
+            fr=f"Mise à jour disponible : {new}. Version installée : {cur}.{major}",
+            en=f"Update available: {new}. Installed version: {cur}.{major}",
         )
         return _Verdict("warning", observed, (new or "?",))
     return _Verdict("ok", r.say(fr=f"{cur}, à jour.{major}", en=f"{cur}, up to date.{major}"))
@@ -138,11 +141,18 @@ def _packages(p, r: _Reads) -> _Verdict:
 # Comptes ------------------------------------------------------------------------------------
 
 _ENFORCED = {
-    "none": Text(fr="à personne", en="nobody"),
-    "admin": Text(fr="aux administrateurs", en="administrators"),
-    "user": Text(fr="à tous", en="everyone"),
-    "custom": Text(fr="à des comptes choisis", en="chosen accounts"),
+    "none": Text(fr="Elle n'est imposée à personne.", en="It is required for nobody."),
+    "admin": Text(
+        fr="Elle est imposée aux administrateurs.", en="It is required for administrators."
+    ),
+    "user": Text(fr="Elle est imposée à tous.", en="It is required for everyone."),
+    "custom": Text(
+        fr="Elle est imposée à des comptes choisis.", en="It is required for chosen accounts."
+    ),
 }
+_ENFORCED_UNKNOWN = Text(
+    fr="À qui elle est imposée ne se lit pas.", en="Who it is required for cannot be read."
+)
 
 
 def _admin_two_factor(a, r: _Reads) -> _Verdict:
@@ -150,17 +160,21 @@ def _admin_two_factor(a, r: _Reads) -> _Verdict:
     missing = [x for x in active_admins if x.two_factor is not True]
     settings = r.get("security.settings")
     enforced = settings.two_factor_enforced if settings else None
-    to = _ENFORCED.get(enforced or "", Text(fr="inconnu", en="unknown"))(r.lang)
+    to = _ENFORCED.get(enforced or "", _ENFORCED_UNKNOWN)(r.lang)
+    if not missing:
+        return _Verdict(
+            "ok",
+            r.say(
+                fr=f"Chaque administrateur actif a la double authentification. {to}",
+                en=f"Every active administrator has two-factor authentication. {to}",
+            ),
+        )
     n = len(missing)
     observed = r.say(
-        fr=f"{_n(n, 'administrateur actif', 'administrateurs actifs')} sans double "
-        f"authentification ; double authentification imposée : {to}.",
-        en=f"{_n(n, 'active administrator', 'active administrators')} without two-factor "
-        f"authentication; two-factor authentication enforced for: {to}.",
+        fr=f"{_n(n, 'administrateur', 'administrateurs')} sans double authentification. {to}",
+        en=f"{_n(n, 'administrator', 'administrators')} without two-factor authentication. {to}",
     )
     items = tuple(x.name for x in missing) if r.personal else ()
-    if not missing:
-        return _Verdict("ok", observed)
     return _Verdict("warning" if enforced in ("admin", "user") else "failed", observed, items)
 
 
@@ -262,8 +276,8 @@ def _quickconnect(s, r: _Reads) -> _Verdict:
         _Verdict(
             "warning",
             r.say(
-                fr="QuickConnect actif : DSM est joignable par les relais de Synology.",
-                en="QuickConnect on: DSM is reachable through Synology’s relays.",
+                fr="QuickConnect actif. DSM est joignable par les relais de Synology.",
+                en="QuickConnect on. DSM is reachable through Synology’s relays.",
             ),
         ),
         _Verdict("ok", r.say(fr="QuickConnect coupé.", en="QuickConnect off.")),
@@ -274,15 +288,45 @@ def _quickconnect(s, r: _Reads) -> _Verdict:
 # Certificats --------------------------------------------------------------------------------
 
 
+def _certificate_headline(r: _Reads, expired: list[int | None], soon: list[int]) -> str:
+    """Le plus pressé, avec son échéance. Sans nom de domaine : la phrase part dans les alertes."""
+    if len(expired) == 1:
+        days = -(expired[0] or 0)
+        return r.say(
+            fr="Un certificat est expiré"
+            + (f" depuis {_n(days, 'jour', 'jours')}." if days else "."),
+            en="A certificate expired" + (f" {_n(days, 'day', 'days')} ago." if days else "."),
+        )
+    if expired:
+        return r.say(
+            fr=f"{len(expired)} certificats sont expirés.",
+            en=f"{len(expired)} certificates have expired.",
+        )
+    first = min(soon)
+    when = r.say(
+        fr=f"dans {_n(first, 'jour', 'jours')}" if first else "aujourd'hui",
+        en=f"in {_n(first, 'day', 'days')}" if first else "today",
+    )
+    if len(soon) == 1:
+        return r.say(fr=f"Un certificat expire {when}.", en=f"A certificate expires {when}.")
+    return r.say(
+        fr=f"{len(soon)} certificats expirent bientôt, le premier {when}.",
+        en=f"{len(soon)} certificates expire soon, the first {when}.",
+    )
+
+
 def _certificates(c, r: _Reads) -> _Verdict:
     limit = r.limits.certificate_min_days
     in_use = [x for x in c.certificates if x.is_default or x.services]
     items, statuses = [], []
+    expired: list[int | None] = []
+    soon: list[int] = []
     for cert in in_use:
         name = cert.common_name or cert.description or cert.id or "?"
         days = cert.expires_in_days
         if cert.expired:
             statuses.append("failed")
+            expired.append(days)
             items.append(
                 r.say(
                     fr=f"{name} : expiré" + (f" depuis {-days} jours" if days else ""),
@@ -291,6 +335,7 @@ def _certificates(c, r: _Reads) -> _Verdict:
             )
         elif days is not None and days < limit:
             statuses.append("warning")
+            soon.append(days)
             items.append(
                 r.say(fr=f"{name} : expire dans {days} jours", en=f"{name}: expires in {days} days")
             )
@@ -302,37 +347,49 @@ def _certificates(c, r: _Reads) -> _Verdict:
             en=f"{_n(count, 'certificate in use', 'certificates in use')}, valid.",
         )
         return _Verdict("ok", observed)
-    n = len(items)
-    observed = r.say(
-        fr=f"{_n(n, 'certificat utilisé', 'certificats utilisés')} à renouveler.",
-        en=f"{_n(n, 'certificate in use', 'certificates in use')} to renew.",
-    )
-    return _Verdict(_worst(statuses), observed, tuple(items))
+    headline = _certificate_headline(r, expired, soon)
+    return _Verdict(_worst(statuses), headline, tuple(items), levels=tuple(statuses))
 
 
 # Hyper Backup -------------------------------------------------------------------------------
 
-_NO_TASK_TEXT = Text(fr="Aucune tâche Hyper Backup.", en="No Hyper Backup task.")
 _OFFSET_UNKNOWN = Text(
     fr="âge inconnu, heure du NAS illisible", en="age unknown, NAS clock unreadable"
 )
 
 
-def _no_task(lang: Lang) -> _Verdict:
+def _tasks(b, r: _Reads) -> _Verdict:
+    """Hyper Backup sauvegarde quelque chose. L'absence de sauvegarde est une seule cause, donc un
+    seul point (elle en comptait trois par NAS), et elle a son contrôle à elle : portée par un
+    autre, elle se tairait quand celui-là est ignoré ou déjà en jaune (2026-12-22)."""
+    n = len(b.tasks)
+    if not n:
+        return _no_backup(r.lang)
     return _Verdict(
-        "warning",
-        _NO_TASK_TEXT(lang),
-        advice=say(
-            lang,
-            fr="Vérifier que le NAS est sauvegardé autrement, ou créer une tâche Hyper Backup.",
-            en="Check that the NAS is backed up another way, or create a Hyper Backup task.",
+        "ok",
+        r.say(
+            fr=f"{_n(n, 'tâche', 'tâches')} Hyper Backup.",
+            en=f"{_n(n, 'Hyper Backup task', 'Hyper Backup tasks')}.",
         ),
     )
 
 
-def _no_task_unknown(lang: Lang) -> _Verdict:
-    # Sans tâche, rien n'est en erreur ni à vérifier : sans objet, pas inconnu (2026-12-21) ;
-    # l'absence de sauvegarde est dite par « Dernière réussite » et « Une copie hors du NAS ».
+def _no_backup(lang: Lang, *, installed: bool = True) -> _Verdict:
+    return _Verdict(
+        "warning",
+        say(
+            lang,
+            fr="Hyper Backup ne sauvegarde rien. "
+            + ("Ce NAS n'a aucune tâche." if installed else "Le paquet est absent ou arrêté."),
+            en="Hyper Backup backs up nothing. "
+            + ("This NAS has no task." if installed else "The package is missing or stopped."),
+        ),
+    )
+
+
+def _no_task(lang: Lang) -> _Verdict:
+    # Sans tâche, rien n'est en erreur ni à vérifier : sans objet, pas inconnu (2026-12-21).
+    # L'absence de sauvegarde est dite une fois, par `backup.tasks`.
     return _Verdict(
         "ok",
         say(
@@ -347,10 +404,33 @@ def _task_name(task, lang: Lang = "fr") -> str:
     return task.name or say(lang, fr=f"tâche {task.id}", en=f"task {task.id}")
 
 
-def _at_fault(r: _Reads, n: int, total: int) -> str:
+def _late_headline(r: _Reads, late: list[float], never: int, unscheduled: int, total: int) -> str:
+    """Ce qui est le plus grave d'abord : rien ne réussit, une partie en retard, sans planning."""
+    failed = len(late) + never
+    if failed == total and not late:
+        return r.say(
+            fr="Aucune sauvegarde Hyper Backup n'a encore réussi.",
+            en="No Hyper Backup backup has succeeded yet.",
+        )
+    if failed == total:
+        ago = _ago(min(late), r.lang)
+        return r.say(
+            fr=f"Aucune sauvegarde Hyper Backup réussie depuis {ago}.",
+            en=f"No successful Hyper Backup backup for {ago}.",
+        )
+    if failed:
+        return r.say(
+            fr=f"{_n(failed, 'sauvegarde', 'sauvegardes')} sur {total} en retard.",
+            en=f"{_n(failed, 'backup', 'backups')} out of {total} overdue.",
+        )
+    if unscheduled:
+        return r.say(
+            fr=f"{_n(unscheduled, 'sauvegarde', 'sauvegardes')} sans planning.",
+            en=f"{_n(unscheduled, 'backup', 'backups')} without a schedule.",
+        )
     return r.say(
-        fr=f"{_n(n, 'tâche', 'tâches')} en cause sur {total}.",
-        en=f"{_n(n, 'task', 'tasks')} at fault out of {total}.",
+        fr="Âge des sauvegardes inconnu, heure du NAS illisible.",
+        en="Age of the backups unknown, NAS clock unreadable.",
     )
 
 
@@ -359,16 +439,20 @@ def _recent_success(b, r: _Reads) -> _Verdict:
         return _no_task(r.lang)
     now = r.read_at("backup.hyperbackup.tasks")
     items, statuses = [], []
+    late: list[float] = []
+    never = unscheduled = 0
     for task in b.tasks:
         name = _task_name(task, r.lang)
         age = _hours(now, r.utc(task.last_success_at))
         schedule = task.schedule
         if task.last_success_at is None:
             status = "failed"
+            never += 1
             text = r.say(fr=f"{name} : jamais réussie", en=f"{name}: never succeeded")
         elif schedule is None or schedule.enabled is not True:
             ago = _ago(age, r.lang) if age is not None else None
             status = "warning"
+            unscheduled += 1
             text = r.say(
                 fr=f"{name} : sans planning" + (f", dernière réussite il y a {ago}" if ago else ""),
                 en=f"{name}: not scheduled" + (f", last success {ago} ago" if ago else ""),
@@ -379,6 +463,8 @@ def _recent_success(b, r: _Reads) -> _Verdict:
         else:
             allowed = max(r.limits.backup_max_age_hours, (schedule.max_gap_hours or 0) + 2)
             status = "failed" if age > allowed else "ok"
+            if status == "failed":
+                late.append(age)
             ago = _ago(age, r.lang)
             text = r.say(
                 fr=f"{name} : dernière réussite il y a {ago}, au plus {allowed} h attendues",
@@ -396,12 +482,14 @@ def _recent_success(b, r: _Reads) -> _Verdict:
                 en=f"{_n(total, 'task', 'tasks')}, succeeded on time.",
             ),
         )
-    return _Verdict(_worst(statuses), _at_fault(r, len(items), total), tuple(items))
+    headline = _late_headline(r, late, never, unscheduled, total)
+    levels = tuple(s for s in statuses if s != "ok")
+    return _Verdict(_worst(statuses), headline, tuple(items), levels=levels)
 
 
 def _last_result(b, r: _Reads) -> _Verdict:
     if not b.tasks:
-        return _no_task_unknown(r.lang)
+        return _no_task(r.lang)
     failed = [t for t in b.tasks if t.failed]
     items = tuple(
         r.say(fr=f"{name} : {t.last_result}", en=f"{name}: {t.last_result}")
@@ -411,9 +499,13 @@ def _last_result(b, r: _Reads) -> _Verdict:
     total = len(b.tasks)
     if failed:
         n = len(failed)
-        observed = r.say(
-            fr=f"{_n(n, 'tâche', 'tâches')} en erreur sur {total}.",
-            en=f"{_n(n, 'task', 'tasks')} in error out of {total}.",
+        observed = (
+            r.say(fr="La dernière sauvegarde a échoué.", en="The last backup failed.")
+            if total == 1
+            else r.say(
+                fr=f"{_n(n, 'sauvegarde', 'sauvegardes')} sur {total} en échec.",
+                en=f"{_n(n, 'backup', 'backups')} out of {total} failed.",
+            )
         )
         return _Verdict("failed", observed, items)
     return _Verdict(
@@ -424,7 +516,7 @@ def _last_result(b, r: _Reads) -> _Verdict:
 
 def _integrity(b, r: _Reads) -> _Verdict:
     if not b.tasks:
-        return _no_task_unknown(r.lang)
+        return _no_task(r.lang)
     limit = r.limits.integrity_max_age_days
     now = r.read_at("backup.hyperbackup.tasks")
     # Seules les sauvegardes multiversion (« image ») ont un contrôle d'intégrité.
@@ -468,7 +560,19 @@ def _integrity(b, r: _Reads) -> _Verdict:
                 en=f"{_n(n, 'task', 'tasks')} checked on time.",
             ),
         )
-    return _Verdict(_worst(statuses), _at_fault(r, len(items), len(tasks)), tuple(items))
+    n = statuses.count("warning")
+    observed = (
+        r.say(
+            fr=f"{_n(n, 'sauvegarde', 'sauvegardes')} sans contrôle d'intégrité récent.",
+            en=f"{_n(n, 'backup', 'backups')} without a recent integrity check.",
+        )
+        if n
+        else r.say(
+            fr="Contrôle d'intégrité des sauvegardes illisible.",
+            en="Integrity check of the backups unreadable.",
+        )
+    )
+    return _Verdict(_worst(statuses), observed, tuple(items))
 
 
 # Stockage -----------------------------------------------------------------------------------
@@ -500,13 +604,26 @@ def _volume_level(volume, lim) -> str | None:
     return None
 
 
+def _volume_headline(volume, r: _Reads) -> str:
+    """« Volume 1 rempli à 84 %, 1,6 To libres. » : assez pour décider sans ouvrir la ligne."""
+    number = re.fullmatch(r"/volume(\d+)", volume.path or "")
+    name = f"Volume {number[1]}" if number else r.say(fr="Un volume", en="A volume")
+    pct = "?" if volume.used_pct is None else f"{round(volume.used_pct)}"
+    fr, en = f"{name} rempli à {pct} %", f"{name} is {pct}% full"
+    if volume.size_total_bytes is not None and volume.size_used_bytes is not None:
+        free = _size(max(0, volume.size_total_bytes - volume.size_used_bytes), r.lang)
+        fr, en = f"{fr}, {free} libres", f"{en}, {free} free"
+    return r.say(fr=f"{fr}.", en=f"{en}.")
+
+
 def _volume_usage(s, r: _Reads) -> _Verdict:
-    items, statuses = [], []
+    items, statuses, short = [], [], []
     for volume in s.volumes:
         level = _volume_level(volume, r.limits)
         if level is None:
             continue
         statuses.append(level)
+        short.append(volume)
         pct = f"{volume.used_pct:g}" if volume.used_pct is not None else "?"
         text = (pct.replace(".", ",") if r.lang == "fr" else pct) + " %"
         if volume.size_total_bytes is not None and volume.size_used_bytes is not None:
@@ -522,12 +639,13 @@ def _volume_usage(s, r: _Reads) -> _Verdict:
                 en=f"{_n(n, 'volume', 'volumes')}, enough free space.",
             ),
         )
-    n = len(items)
-    observed = r.say(
-        fr=f"{_n(n, 'volume', 'volumes')} à court de place.",
-        en=f"{_n(n, 'volume', 'volumes')} running short of space.",
+    n = len(short)
+    observed = (
+        _volume_headline(short[0], r)
+        if n == 1
+        else r.say(fr=f"{n} volumes à court de place.", en=f"{n} volumes running short of space.")
     )
-    return _Verdict(_worst(statuses), observed, tuple(items))
+    return _Verdict(_worst(statuses), observed, tuple(items), levels=tuple(statuses))
 
 
 def _disks(s, r: _Reads) -> _Verdict:
@@ -561,29 +679,31 @@ def _disks(s, r: _Reads) -> _Verdict:
 _HEALTHY = frozenset({"normal", "background_scrubbing"})
 
 
+def _pools_headline(r: _Reads, pools: list[str], volumes: list[str]) -> str:
+    """Le groupe de stockage plutôt que son volume, qui le suit ; et ce que DSM en dit."""
+    states = pools or volumes
+    n = len(states)
+    fr = _n(n, "groupe de stockage", "groupes de stockage") if pools else _n(n, "volume", "volumes")
+    en = _n(n, "storage pool", "storage pools") if pools else _n(n, "volume", "volumes")
+    if all("degrade" in x for x in states):
+        return r.say(fr=f"{fr} {_agree(n, 'dégradé')}.", en=f"{en} degraded.")
+    if all("crash" in x for x in states):
+        return r.say(fr=f"{fr} en panne.", en=f"{en} crashed.")
+    return r.say(fr=f"{fr} à vérifier.", en=f"{en} to check.")
+
+
 def _pools(s, r: _Reads) -> _Verdict:
     # Un « attention » de DSM qui ne tient qu'au remplissage d'un volume n'est pas une
     # dégradation : `storage.volume_usage` le signale déjà, avec ses propres seuils (vu le
     # 2026-12-11 sur un DS1821+ plein à 87,5 %, classé à tort en échec grave ici).
-    bad = [
-        _pair(r, p.id, p.status)
-        for p in s.pools
-        if p.status not in _HEALTHY and not p.status_from_space
-    ]
-    bad += [
-        _pair(r, v.path or v.id, v.status)
-        for v in s.volumes
-        if v.status not in _HEALTHY and not v.status_from_space
-    ]
-    if bad:
-        n = len(bad)
+    pools = [p for p in s.pools if p.status not in _HEALTHY and not p.status_from_space]
+    volumes = [v for v in s.volumes if v.status not in _HEALTHY and not v.status_from_space]
+    if pools or volumes:
         return _Verdict(
             "failed",
-            r.say(
-                fr=f"{_n(n, 'élément', 'éléments')} hors état normal.",
-                en=f"{_n(n, 'item', 'items')} not in normal state.",
-            ),
-            tuple(bad),
+            _pools_headline(r, [str(p.status) for p in pools], [str(v.status) for v in volumes]),
+            tuple(_pair(r, p.id, p.status) for p in pools)
+            + tuple(_pair(r, v.path or v.id, v.status) for v in volumes),
         )
     p, v = len(s.pools), len(s.volumes)
     full = sum(v.status_from_space for v in s.volumes)
@@ -628,13 +748,21 @@ def _ups(u, r: _Reads) -> _Verdict:
             "warning",
             r.say(
                 fr="Onduleur sur batterie" + (f", charge {c} %" if c is not None else "") + ".",
-                en="UPS on battery" + (f", {c} % charge" if c is not None else "") + ".",
+                en="UPS on battery" + (f", {c}% charge" if c is not None else "") + ".",
             ),
         )
     if u.status == "online":
         return _Verdict(
             "ok",
             r.say(fr=f"Onduleur ({u.mode}) sur secteur.", en=f"UPS ({u.mode}) on mains power."),
+        )
+    if u.status in (None, "unknown"):
+        return _Verdict(
+            "warning",
+            r.say(
+                fr="DSM ne connaît pas l'état de l'onduleur.",
+                en="DSM does not know the state of the UPS.",
+            ),
         )
     return _Verdict(
         "warning",
@@ -666,19 +794,41 @@ def _advisor(a, r: _Reads) -> _Verdict:
     critical = [x for x in a.failed_rules if x.severity in _CRITICAL]
     warnings = [x for x in a.failed_rules if x.severity in _WARNING]
     c, w = len(critical), len(warnings)
-    since_fr = f"il y a {days} jours" if days >= 1 else "il y a moins d'un jour"
-    observed = r.say(
-        fr=f"{_n(c, 'point critique', 'points critiques')}, "
-        f"{_n(w, 'avertissement', 'avertissements')} ; dernière analyse {since_fr}, "
-        f"groupe de règles « {a.group} ».",
-        en=f"{_n(c, 'critical issue', 'critical issues')}, {_n(w, 'warning', 'warnings')}; "
-        f"last scan {f'{days} days ago' if days >= 1 else 'less than a day ago'}, "
-        f"rule set “{a.group}”.",
+    stale = hours / 24 > r.limits.advisor_max_age_days
+    if critical:
+        headline = r.say(
+            fr=f"{_n(c, 'point critique', 'points critiques')} dans Security Advisor.",
+            en=f"{_n(c, 'critical issue', 'critical issues')} in Security Advisor.",
+        )
+        if warnings:
+            headline += r.say(
+                fr=f" {_n(w, 'avertissement', 'avertissements')} aussi.",
+                en=f" {_n(w, 'warning', 'warnings')} too.",
+            )
+    elif warnings:
+        headline = r.say(
+            fr=f"{_n(w, 'avertissement', 'avertissements')} dans Security Advisor.",
+            en=f"{_n(w, 'warning', 'warnings')} in Security Advisor.",
+        )
+    elif stale:
+        headline = r.say(
+            fr=f"Security Advisor n'a rien analysé depuis {days} jours.",
+            en=f"Security Advisor has not scanned for {days} days.",
+        )
+    else:
+        headline = r.say(
+            fr="Rien à signaler dans Security Advisor.", en="Nothing to report in Security Advisor."
+        )
+    since_fr = f"il y a {_n(days, 'jour', 'jours')}" if days >= 1 else "il y a moins d'un jour"
+    since_en = f"{_n(days, 'day', 'days')} ago" if days >= 1 else "less than a day ago"
+    observed = headline + r.say(
+        fr=f" Dernière analyse {since_fr}, groupe de règles « {a.group} ».",
+        en=f" Last scan {since_en}, rule set “{a.group}”.",
     )
     items = tuple(f"{x.id} ({x.severity})" for x in critical + warnings)
     if critical:
         return _Verdict("failed", observed, items)
-    if warnings or hours / 24 > r.limits.advisor_max_age_days:
+    if warnings or stale:
         return _Verdict("warning", observed, items)
     return _Verdict("ok", observed)
 
@@ -968,6 +1118,25 @@ _BASE_SPECS = (
         _certificates,
     ),
     _Spec(
+        "backup.tasks",
+        Text(fr="Hyper Backup : au moins une tâche", en="Hyper Backup: at least one task"),
+        "high",
+        ("backup.hyperbackup.tasks",),
+        lambda _t, lang: say(
+            lang,
+            fr="Au moins une tâche Hyper Backup sauvegarde ce NAS.",
+            en="At least one Hyper Backup task backs up this NAS.",
+        ),
+        Text(
+            fr="Créer une tâche Hyper Backup vers un autre NAS, Synology C2 ou un stockage en "
+            "ligne. Si ce NAS est sauvegardé autrement, ignorer ce contrôle.",
+            en="Create a Hyper Backup task to another NAS, Synology C2 or cloud storage. If this "
+            "NAS is backed up another way, ignore this check.",
+        ),
+        _tasks,
+        when_unsupported=lambda lang: _no_backup(lang, installed=False),
+    ),
+    _Spec(
         "backup.recent_success",
         Text(fr="Hyper Backup : dernière réussite", en="Hyper Backup: last success"),
         "high",
@@ -988,7 +1157,7 @@ _BASE_SPECS = (
             "settings.",
         ),
         _recent_success,
-        when_unsupported=_no_task,
+        when_unsupported=checks_backup.no_hyper_backup,
     ),
     _Spec(
         "backup.last_result",
@@ -1003,6 +1172,7 @@ _BASE_SPECS = (
             "disconnected or write-protected), then run the backup again.",
         ),
         _last_result,
+        when_unsupported=checks_backup.no_hyper_backup,
     ),
     _Spec(
         "backup.integrity",
@@ -1023,6 +1193,7 @@ _BASE_SPECS = (
             "one now.",
         ),
         _integrity,
+        when_unsupported=checks_backup.no_hyper_backup,
     ),
     _Spec(
         "storage.volume_usage",
@@ -1035,9 +1206,9 @@ _BASE_SPECS = (
             f"{_size(t.volume_warning_free_gb * _GB, 'fr')} libres ; échec à "
             f"{t.volume_failure_pct} % avec moins de {_size(t.volume_failure_free_gb * _GB, 'fr')} "
             "libres. Un volume peut avoir ses propres seuils (réglages du NAS).",
-            en=f"Volumes less than {t.volume_warning_pct} % full, or with more than "
+            en=f"Volumes less than {t.volume_warning_pct}% full, or with more than "
             f"{_size(t.volume_warning_free_gb * _GB, 'en')} free; failure at "
-            f"{t.volume_failure_pct} % with less than "
+            f"{t.volume_failure_pct}% with less than "
             f"{_size(t.volume_failure_free_gb * _GB, 'en')} free. A volume can have its own "
             "limits (NAS settings).",
         ),
@@ -1286,7 +1457,7 @@ def _check(spec: _Spec, reads: _Reads) -> Check:
         verdict = spec.when_unsupported(lang)
     else:
         verdict = _Verdict("unknown", _unreadable(source, sub, lang), advice=_UNKNOWN_ADVICE(lang))
-    return Check(
+    check = Check(
         id=spec.id,
         category=spec.id.split(".")[0],
         title=spec.title(lang),
@@ -1301,6 +1472,23 @@ def _check(spec: _Spec, reads: _Reads) -> Check:
         items=list(verdict.items),
         sources=list(spec.sources),
     )
+    check._levels = verdict.levels
+    return check
+
+
+def _set_aside(spec: _Spec, check: Check, ctx: OpContext, reads: _Reads) -> Check:
+    """La marque de ce que la console a mis de côté. La situation se compare toujours en anglais
+    et avec les noms, quels que soient la langue et les droits de celui qui lit."""
+
+    def key() -> str:
+        return _check(spec, replace(reads, lang="en", personal=True)).situation()
+
+    mark = ctx.settings.aside.of(check.id, check.status, key, reads.now or datetime.now(UTC))
+    if mark is None:
+        return check
+    until = mark.until.astimezone(UTC).isoformat(timespec="seconds") if mark.until else None
+    aside = SetAside(kind=mark.kind, scope=mark.scope, until=until, note=mark.note)
+    return check.model_copy(update={"aside": aside})
 
 
 def _report(ctx: OpContext, subs: Mapping[str, SubResult]) -> AuditReport:
@@ -1313,16 +1501,17 @@ def _report(ctx: OpContext, subs: Mapping[str, SubResult]) -> AuditReport:
         # L'heure du calcul, pas celle de la plus ancienne lecture en cache (vu le 2026-12-01).
         now=ctx.now or ctx.fetched_at,
     )
-    checks = [_check(spec, reads) for spec in _SPECS]
-    counted = [c.status for c in checks]
+    checks = [_set_aside(spec, _check(spec, reads), ctx, reads) for spec in _SPECS]
+    counted = [c.status for c in checks if c.aside is None or c.status == "ok"]
     return AuditReport(
         summary=AuditSummary(
-            status=_worst(c.status for c in checks if c.severity != "info"),
+            status=_worst(c.status for c in checks if c.severity != "info" and c.aside is None),
             total=len(checks),
             ok=counted.count("ok"),
             warning=counted.count("warning"),
             failed=counted.count("failed"),
             unknown=counted.count("unknown"),
+            aside=len(checks) - len(counted),
         ),
         thresholds=asdict(ctx.settings.audit),
         checks=checks,

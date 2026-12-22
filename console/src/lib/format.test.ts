@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { ago, formatPct, formatRate, formatTemp, plural } from "./format";
+import {
+  ago,
+  formatPct,
+  formatRate,
+  formatTemp,
+  frenchSpaces,
+  plural,
+} from "./format";
 
 describe("nombres à la française", () => {
   test("pourcentages, espace fine insécable", () => {
@@ -50,5 +57,16 @@ describe("numbers in English", () => {
     expect(plural(0, "check", "checks", "en")).toBe("0 checks");
     expect(plural(1, "check", "checks", "en")).toBe("1 check");
     expect(plural(1200, "check", "checks", "en")).toBe("1,200 checks");
+  });
+});
+
+describe("espaces du français", () => {
+  test("une ligne ne commence jamais par une ponctuation double", () => {
+    expect(
+      frenchSpaces("Fulmar n'a pas de compte : rien « ici » à 83 %", "fr"),
+    ).toBe(
+      "Fulmar n'a pas de compte\u00a0: rien «\u00a0ici\u00a0» à 83\u00a0%",
+    );
+    expect(frenchSpaces("at 83 %: fine", "en")).toBe("at 83 %: fine");
   });
 });

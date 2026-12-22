@@ -100,6 +100,11 @@ export function loadNas(agent: AgentConfig, lang: Locale): Promise<Nas> {
   return nas;
 }
 
+/** Oublie la lecture de ces NAS, ou de tous (`null`), après un choix écrit au hub. */
+export function dropReads(nasIds: string[] | null): void {
+  cache.drop((key) => !nasIds || nasIds.some((id) => key.endsWith(`:${id}`)));
+}
+
 /** « Relire » : oublie les lectures assez anciennes, historiques compris ; la prochaine page
  * relit ces agents. */
 export function forgetReads(): void {

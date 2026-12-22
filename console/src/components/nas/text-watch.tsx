@@ -76,7 +76,7 @@ export function ReplaceProgress({ nasId }: { nasId: string }) {
   return (
     <p
       role="status"
-      className={`m-0 rounded-[10px] px-3 py-2.5 text-[14px] ${arrived ? "bg-ok-bg text-ok-text" : "bg-warn-bg"}`}
+      className={`m-0 rounded-[10px] px-3 py-2.5 text-body ${arrived ? "bg-ok-bg text-ok-text" : "bg-warn-bg"}`}
     >
       {arrived
         ? t(

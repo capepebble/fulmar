@@ -27,16 +27,27 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.routing import BaseRoute, Match, Mount, NoMatchFound, get_route_path
 from starlette.types import Receive, Scope, Send
 
+from nas_agent.aside import (
+    ASIDE_FILE,
+    LATER_MAX,
+    Aside,
+    Later,
+    clean_note,
+    dump,
+    read_ignored,
+    read_later,
+)
 from nas_agent.audit import AuditLog
 from nas_agent.auth import Authenticator, client_ip
 from nas_agent.config import NotifySettings, Settings, VolumeLimit
 from nas_agent.db import transaction
 from nas_agent.deposit.caller import DepositCaller
 from nas_agent.deposit.store import DepositStore
+from nas_agent.dsm.gateway import DsmGatewayError
 from nas_agent.engine import OpError
 from nas_agent.history import HistoryStore
 from nas_agent.licence import Licence, LicenceError
@@ -127,6 +138,36 @@ def read_volume_limits(directory: Path) -> dict[str, VolumeLimit]:
         return {}
     return {p: VolumeLimit(**v.model_dump()) for p, v in body.volumes.items()}
 
+
+def read_aside(hub_dir: Path, directory: Path) -> Aside:
+    """Ce qui est mis de côté sur un NAS : ses propres choix, et ceux de tout le parc."""
+    return Aside(read_ignored(hub_dir), read_ignored(directory), read_later(directory))
+
+
+class IgnoredBody(BaseModel):
+    """« Ignorer » un contrôle, ou le suivre à nouveau ; « * » vaut pour tout le parc."""
+
+    model_config = ConfigDict(extra="forbid")
+    scope: str = Field(pattern=r"^(\*|[0-9a-f]{8})$")
+    check_id: str = Field(max_length=81)
+    ignored: bool
+
+
+class LaterBody(BaseModel):
+    """« Plus tard » : une pause d'un an au plus, avec sa note."""
+
+    model_config = ConfigDict(extra="forbid")
+    check_id: str = Field(max_length=81)
+    until: AwareDatetime
+    note: str = Field("", max_length=1000)
+
+
+# Lit un contrôle avec les noms en cause, pour en garder l'empreinte seulement.
+ASIDE_READER = Principal(
+    token_id="aside",  # noqa: S106 - un nom, pas un secret
+    label="situation set aside",
+    scopes=frozenset({"audit:checks", "personal:read"}),
+)
 
 # Le jeton d'une IA ou d'un outil (2026-12-21) : la lecture d'un NAS, sans ses données
 # personnelles (comptes, connexions, fichiers), ni la gestion du parc ; un an.
@@ -257,6 +298,7 @@ def member_settings(hub: Settings, directory: Path, member_id: str) -> Settings:
         hub=False,
         data_dir=directory,
         audit=replace(hub.audit, volume_limits=read_volume_limits(directory)),
+        aside=read_aside(hub.data_dir, directory),
         console_token_file=None,
         notify=_hub_notify(hub),
         relay=replace(
@@ -512,7 +554,7 @@ class Fleet:
             raise OpError(
                 "licence_required",
                 402,
-                "Actions come with Perso or Pro: add your licence to this hub first.",
+                "Actions come with Personal or Pro: add your licence to this hub first.",
             )
         await self.refresh_licence((member_id,))
         current = licence.current_program()
@@ -565,7 +607,7 @@ class Fleet:
         from nas_agent.licence import LicenceError
 
         if self.licence is None:
-            raise OpError("licence_required", 402, "The relay comes with Perso or Pro.")
+            raise OpError("licence_required", 402, "The relay comes with Personal or Pro.")
         try:
             return await self.licence.drop_box()
         except LicenceError as err:
@@ -759,6 +801,102 @@ class Fleet:
             params={"id": member.id, "volumes": len(body.volumes)},
         )
         return self.volume_limits(member.id)
+
+    def aside(self) -> dict[str, Any]:
+        """Ce qui est mis de côté, par NAS et sur tout le parc ; jamais les empreintes."""
+        now = datetime.now(UTC)
+        nas: dict[str, Any] = {}
+        for member_id in self.members:
+            rules = read_aside(self.hub.data_dir, self._dir(member_id))
+            later = {
+                k: {"until": v.until.astimezone(UTC).isoformat(timespec="seconds"), "note": v.note}
+                for k, v in sorted(rules.later.items())
+                if v.until > now
+            }
+            if rules.here or later:
+                nas[member_id] = {"ignored": sorted(rules.here), "later": later}
+        return {"everywhere": sorted(read_ignored(self.hub.data_dir)), "nas": nas}
+
+    def _write_aside(
+        self, directory: Path, ignored: frozenset[str], later: dict[str, Later]
+    ) -> None:
+        write_private(directory / ASIDE_FILE, dump(ignored, later, datetime.now(UTC)))
+        for member_id, runtime in self._runtimes.items():
+            runtime.engine.set_aside(read_aside(self.hub.data_dir, self._dir(member_id)))
+
+    def _known_check(self, check_id: str) -> None:
+        from nas_agent.catalog.ops.checks import check_titles
+
+        if check_id not in check_titles("en"):
+            raise OpError("not_found", 404, "No such check.")
+
+    def set_ignored(self, body: IgnoredBody, principal: Principal, ip: str) -> dict[str, Any]:
+        """Revue du 2026-12-21 : « Ignorer » vaut pour la console, les téléphones et les alertes.
+        Un réglage du hub, jamais une écriture sur le NAS."""
+        self._known_check(body.check_id)
+        directory = (
+            self.hub.data_dir if body.scope == "*" else self._dir(self._member(body.scope).id)
+        )
+        ids = read_ignored(directory)
+        ids = ids | {body.check_id} if body.ignored else ids - {body.check_id}
+        self._write_aside(directory, ids, read_later(directory))
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.ignored",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params=body.model_dump(),
+        )
+        return self.aside()
+
+    async def set_later(
+        self, member_id: str, body: LaterBody, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        """« Plus tard » : la situation se relit ici, jamais prise de l'appelant."""
+        self._known_check(body.check_id)
+        member, runtime = self._tokens_of(member_id)
+        now = datetime.now(UTC)
+        if not now < body.until <= now + LATER_MAX:
+            raise OpError("invalid_params", 422, "Choose a date after now, within a year.")
+        try:
+            report, _at = await runtime.engine.read_internal(
+                "audit.checks", None, ASIDE_READER, "en"
+            )
+        except (DsmGatewayError, TimeoutError):
+            raise OpError("dsm_unreachable", 503, "This NAS has no reading yet.") from None
+        check = next(c for c in report.checks if c.id == body.check_id)
+        if check.status not in ("warning", "failed"):
+            raise OpError("nothing_to_pause", 409, "This check is no longer failed or to watch.")
+        directory = self._dir(member.id)
+        rule = Later(body.until, clean_note(body.note), check.situation())
+        self._write_aside(
+            directory, read_ignored(directory), {**read_later(directory), body.check_id: rule}
+        )
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.later",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, "check_id": body.check_id, "until": body.until.isoformat()},
+        )
+        return self.aside()
+
+    def clear_later(self, member_id: str, check_id: str, principal: Principal, ip: str) -> None:
+        member = self._member(member_id)
+        directory = self._dir(member.id)
+        later = read_later(directory)
+        later.pop(check_id, None)
+        self._write_aside(directory, read_ignored(directory), later)
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.later_end",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, "check_id": check_id},
+        )
 
     async def replace_text(
         self, member_id: str, body: TextBody, principal: Principal, ip: str
@@ -1138,6 +1276,29 @@ def add_fleet_routes(
     ) -> dict[str, Any]:
         principal, ip = manager(request, "agent.fleet.volume_limits")
         return fleet.set_volume_limits(member_id, body, principal, ip)
+
+    @app.get("/v1/fleet/aside", include_in_schema=False)
+    async def get_aside(request: Request) -> dict[str, Any]:
+        manager(request, "agent.fleet.aside")
+        return fleet.aside()
+
+    @app.put("/v1/fleet/aside/ignored", include_in_schema=False)
+    async def put_ignored(request: Request, body: IgnoredBody) -> dict[str, Any]:
+        principal, ip = manager(request, "agent.fleet.ignored")
+        return fleet.set_ignored(body, principal, ip)
+
+    @app.put("/v1/fleet/{member_id}/aside/later", include_in_schema=False)
+    async def put_later(request: Request, member_id: str, body: LaterBody) -> dict[str, Any]:
+        principal, ip = manager(request, "agent.fleet.later")
+        return await fleet.set_later(member_id, body, principal, ip)
+
+    @app.delete(
+        "/v1/fleet/{member_id}/aside/later/{check_id}", status_code=204, include_in_schema=False
+    )
+    async def delete_later(request: Request, member_id: str, check_id: str) -> Response:
+        principal, ip = manager(request, "agent.fleet.later_end")
+        fleet.clear_later(member_id, check_id, principal, ip)
+        return Response(status_code=204)
 
     @app.delete("/v1/fleet/{member_id}", status_code=204, include_in_schema=False)
     async def remove(request: Request, member_id: str) -> Response:

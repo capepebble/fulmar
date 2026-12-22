@@ -115,7 +115,6 @@ export function ActivityJournal({
                 type="button"
                 className="chip"
                 aria-pressed={shown.has(s.value)}
-                aria-current={shown.has(s.value) ? "page" : undefined}
                 disabled={disabled}
                 onClick={() => toggle(s.value)}
                 title={disabled ? (note ?? undefined) : undefined}
@@ -137,7 +136,7 @@ export function ActivityJournal({
       ) : (
         days.map((day) => (
           <section key={day} className="card" aria-label={day}>
-            <h3 className="m-0 px-[18px] pt-3 pb-2 font-semibold text-[13.5px]">
+            <h3 className="m-0 px-[18px] pt-3 pb-2 font-semibold text-small">
               {day}
             </h3>
             <ol className="m-0 list-none p-0">
@@ -146,7 +145,7 @@ export function ActivityJournal({
                   <li
                     // biome-ignore lint/suspicious/noArrayIndexKey: DSM note parfois la même ligne plusieurs fois dans la même minute ; la liste n'est jamais réordonnée.
                     key={`${i}-${e.time}-${e.who}-${e.text}`}
-                    className="flex items-start gap-3.5 border-border border-t px-[18px] py-2.5 text-[13.5px]"
+                    className="flex items-start gap-3.5 border-border border-t px-[18px] py-2.5 text-small"
                   >
                     <span
                       className={`flex-none text-fg-3 ${lang === "en" ? "w-[4.5rem]" : "w-11"}`}
@@ -163,7 +162,9 @@ export function ActivityJournal({
                       }
                     />
                     <span className="min-w-0 grow">
-                      <span className="font-semibold">{e.who}</span> {e.text}
+                      <span className="font-semibold">{e.who}</span>
+                      <span className="text-fg-3"> · </span>
+                      {e.text}
                     </span>
                     {e.count > 1 ? (
                       <span className="meta whitespace-nowrap">

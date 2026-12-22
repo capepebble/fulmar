@@ -3,6 +3,7 @@
 import copy
 
 from nas_agent.catalog.ops import build_catalog
+from nas_agent.catalog.ops.checks_base import size_text
 from nas_agent.dsm.gateway import DsmError, DsmUnsupported
 from nas_agent.engine import Engine
 from tests.conftest import FakeDsm, load_fixture, principal
@@ -178,3 +179,22 @@ async def test_overview_pool_says_what_it_is_doing(audit, settings):
     data, _ = await run({LOAD: busy}, audit, settings, op="storage.overview")
     (pool,) = data["pools"]
     assert (pool["activity"], pool["activity_pct"]) == ("repairing", None)
+
+
+async def test_volumes_and_pools_come_in_their_own_order(audit, settings):
+    """DSM les rend dans le désordre (vu le 2026-12-22 : volume 3, 2, 4, 1)."""
+    responses = real()
+    load = copy.deepcopy(responses[LOAD])
+    volume, pool = load["volumes"][0], load["storagePools"][0]
+    order = (3, 10, 2, 1)
+    load["volumes"] = [{**volume, "id": f"volume_{n}", "vol_path": f"/volume{n}"} for n in order]
+    load["storagePools"] = [{**pool, "id": f"reuse_{n}", "num_id": n} for n in order]
+    responses[LOAD] = load
+    data, _ = await run(responses, audit, settings, "storage.overview")
+    assert [v["path"] for v in data["volumes"]] == ["/volume1", "/volume2", "/volume3", "/volume10"]
+    assert [p["number"] for p in data["pools"]] == [1, 2, 3, 10]
+
+
+def test_a_size_never_shows_a_thousand():
+    assert size_text(1004 * 1024**3) == "1 To"
+    assert size_text(999 * 1024**3, "en") == "999 GB"

@@ -3,15 +3,16 @@ import { bytes } from "@/lib/agents/time";
 import type { Nas } from "@/lib/fleet/types";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
+import { DataTable } from "../ui/table";
 import { ContainersCard } from "./containers";
 
 function Facts({ rows }: { rows: [string, React.ReactNode][] }) {
   return (
-    <dl className="m-0 grid grid-cols-[minmax(120px,200px)_1fr] gap-x-6 gap-y-2.5 px-[18px] py-4 text-[13.5px]">
+    <dl className="m-0 grid grid-cols-[minmax(96px,34%)_1fr] md:grid-cols-[200px_1fr] gap-x-6 gap-y-2.5 px-[18px] py-4 text-small">
       {rows.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-fg-3">{k}</dt>
-          <dd className="m-0">{v}</dd>
+          <dd className="m-0 min-w-0">{v}</dd>
         </div>
       ))}
     </dl>
@@ -57,7 +58,14 @@ export function SystemSection({
           rows={[
             [t("Model", "Modèle"), nas.model],
             [t("Memory", "Mémoire"), ram],
-            [t("Up for", "Allumé depuis"), nas.vitals.uptime],
+            ...(nas.agent.kind === "ok"
+              ? [
+                  [t("Up for", "Allumé depuis"), nas.vitals.uptime] as [
+                    string,
+                    string,
+                  ],
+                ]
+              : []),
           ]}
         />
       </Card>
@@ -91,41 +99,29 @@ export function SystemSection({
               `${nas.packages.length} installés · ${nas.packages.filter((p) => p.update).length} à mettre à jour`,
             )}
           />
-          <div className="overflow-x-auto">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th scope="col">{t("Package", "Paquet")}</th>
-                  <th scope="col">Version</th>
-                  <th scope="col">{t("State", "État")}</th>
-                  <th scope="col">{t("Update", "Mise à jour")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {nas.packages.map((p) => (
-                  <tr key={p.name}>
-                    <td className="font-medium">{p.name}</td>
-                    <td>{p.version}</td>
-                    <td>
-                      {p.running
-                        ? t("Running", "En marche")
-                        : t("Stopped", "Arrêté")}
-                    </td>
-                    <td>
-                      {p.update ? (
-                        <ToneBadge tone={p.security ? "crit" : "warn"}>
-                          {p.update}
-                          {p.security ? t(" · security", " · sécurité") : ""}
-                        </ToneBadge>
-                      ) : (
-                        <span className="text-fg-3">–</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label={t("Packages", "Paquets")}
+            columns={[
+              { label: t("Package", "Paquet"), kind: "name" },
+              { label: "Version" },
+              { label: t("State", "État"), kind: "state" },
+              { label: t("Update", "Mise à jour") },
+            ]}
+            rows={nas.packages.map((p) => ({
+              key: p.name,
+              cells: [
+                p.name,
+                p.version,
+                p.running ? t("Running", "En marche") : t("Stopped", "Arrêté"),
+                p.update ? (
+                  <ToneBadge key="u" tone={p.security ? "crit" : "warn"}>
+                    {p.update}
+                    {p.security ? t(" · security", " · sécurité") : ""}
+                  </ToneBadge>
+                ) : null,
+              ],
+            }))}
+          />
         </Card>
       ) : null}
       {nas.network ? (
@@ -137,31 +133,29 @@ export function SystemSection({
               ["DNS", nas.network.dns.join(", ") || "–"],
             ]}
           />
-          <div className="overflow-x-auto border-border border-t">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th scope="col">Interface</th>
-                  <th scope="col">{t("Address", "Adresse")}</th>
-                  <th scope="col">{t("Link", "Lien")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {nas.network.interfaces.map((i) => (
-                  <tr key={i.name}>
-                    <td className="font-medium">{i.name}</td>
-                    <td>{i.address ?? "–"}</td>
-                    <td>
-                      {i.connected === false
-                        ? t("Disconnected", "Déconnectée")
-                        : i.speedMbps
-                          ? `${i.speedMbps >= 1000 ? `${i.speedMbps / 1000} Gb/s` : `${i.speedMbps} Mb/s`}`
-                          : "–"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="border-border border-t">
+            <DataTable
+              label={t("Interfaces", "Prises réseau")}
+              columns={[
+                { label: "Interface", kind: "name" },
+                { label: t("Address", "Adresse") },
+                { label: t("Link", "Lien"), kind: "state" },
+              ]}
+              rows={nas.network.interfaces.map((i) => ({
+                key: i.name,
+                cells: [
+                  i.name,
+                  i.address,
+                  i.connected === false
+                    ? t("Disconnected", "Déconnectée")
+                    : i.speedMbps
+                      ? i.speedMbps >= 1000
+                        ? `${i.speedMbps / 1000} Gb/s`
+                        : `${i.speedMbps} Mb/s`
+                      : null,
+                ],
+              }))}
+            />
           </div>
         </Card>
       ) : null}

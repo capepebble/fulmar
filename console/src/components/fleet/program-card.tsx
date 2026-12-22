@@ -174,10 +174,10 @@ export function ProgramCard({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 id="releveur" className="m-0 text-[17px] font-semibold">
+          <h2 id="releveur" className="m-0 text-lead font-semibold">
             {t("Fulmar on your NAS", "Fulmar sur vos NAS")}
           </h2>
-          <p className="m-0 text-[13.5px] text-fg-2">
+          <p className="m-0 text-small text-fg-2">
             {programSentence(rows, lang)}
           </p>
         </div>
@@ -197,7 +197,7 @@ export function ProgramCard({
         ) : null}
       </div>
       {version.newer && version.latest ? (
-        <div className="flex flex-col gap-1.5 rounded-[10px] bg-accent-bg p-3 text-[13.5px]">
+        <div className="flex flex-col gap-1.5 rounded-[10px] bg-accent-bg p-3 text-small">
           <span className="font-semibold">
             {t(
               `Fulmar ${version.latest} is available (this hub: ${version.current ?? "?"}).`,
@@ -209,11 +209,9 @@ export function ProgramCard({
               "1. Update the hub, in its folder: ",
               "1. Mettez à jour le hub, dans son dossier : ",
             )}
-            <code className="font-mono text-[12.5px]">docker compose pull</code>
+            <code className="font-mono text-small">docker compose pull</code>
             {t(" then ", " puis ")}
-            <code className="font-mono text-[12.5px]">
-              docker compose up -d
-            </code>
+            <code className="font-mono text-small">docker compose up -d</code>
             {t(
               ". Your NAS, settings and certificates are kept.",
               ". Vos NAS, réglages et certificats sont gardés.",
@@ -238,10 +236,7 @@ export function ProgramCard({
       {rows.length ? (
         <ul className="m-0 flex list-none flex-col divide-y divide-[var(--border)] p-0">
           {rows.map((r) => (
-            <li
-              key={r.nas}
-              className="flex items-center gap-3 py-2 text-[13.5px]"
-            >
+            <li key={r.nas} className="flex items-center gap-3 py-2 text-small">
               <span
                 className={`size-2 shrink-0 rounded-full ${DOT[r.state]}`}
                 aria-hidden="true"
@@ -255,12 +250,12 @@ export function ProgramCard({
         </ul>
       ) : null}
       {said ? (
-        <p className="m-0 text-[13.5px]" role="status">
+        <p className="m-0 text-small" role="status">
           {said}
         </p>
       ) : null}
       {error ? (
-        <p className="m-0 text-[13.5px] text-crit-text" role="alert">
+        <p className="m-0 text-small text-crit-text" role="alert">
           {error}
         </p>
       ) : null}

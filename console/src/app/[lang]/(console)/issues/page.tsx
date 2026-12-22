@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { IssueList } from "@/components/fleet/issue-list";
+import { IssueGroups } from "@/components/fleet/issue-groups";
 import { ProgramCard } from "@/components/fleet/program-card";
 import { todoActions } from "@/components/fleet/todo-actions";
 import {
@@ -21,8 +21,10 @@ import { hubReadiness } from "@/lib/agents/rights";
 import { licenceStatus, programUpdates } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { getFleet } from "@/lib/fleet";
+import { ignoredRules } from "@/lib/fleet/aside";
 import { fillDates } from "@/lib/fleet/curves";
-import { fleetIssues, type IssueLevel } from "@/lib/fleet/issues";
+import { todoSentence } from "@/lib/fleet/headline";
+import { fleetIssues } from "@/lib/fleet/issues";
 import { type IgnoredRow, type LaterRow, parked } from "@/lib/fleet/parked";
 import {
   ISSUE_LEVEL_TONE,
@@ -31,7 +33,6 @@ import {
 } from "@/lib/fleet/present";
 import { todoBatches } from "@/lib/fleet/todo";
 import { plural } from "@/lib/format";
-import { memory } from "@/lib/store/memory";
 
 export async function generateMetadata({
   params,
@@ -41,21 +42,6 @@ export async function generateMetadata({
   const lang = await pageLocale(params);
   return { title: tr(lang, { en: "To do", fr: "À faire" }) };
 }
-
-const LEVELS: IssueLevel[] = [
-  "offline",
-  "denied",
-  "agent_down",
-  "failed",
-  "warning",
-];
-const LEVEL_STATE = {
-  offline: "offline",
-  denied: "denied",
-  agent_down: "agent_down",
-  failed: "failed",
-  warning: "warning",
-} as const;
 
 type Show = "todo" | "later" | "ignored";
 
@@ -88,8 +74,9 @@ export default async function IssuesPage({
   );
 }
 
-/** « À faire » (2026-12-21) : tous les points du parc, groupés par état, le plus urgent d'abord ;
- * chacun mène au contrôle sur la page du NAS et porte, quand il y en a un, le bouton qui le règle. */
+/** « À faire » (2026-12-21) : tous les points du parc en deux temps, ce qui ne peut pas attendre
+ * (un NAS muet, un échec) puis ce qui le peut ; chacun nomme son problème, se déplie sur place et
+ * porte, quand il y en a un, le bouton qui le règle. */
 async function Issues({
   lang,
   search,
@@ -111,9 +98,8 @@ async function Issues({
     tz,
     lang,
   );
-  const nasCount = new Set(issues.map((i) => i.nas.id)).size;
   const ready = await hubReadiness();
-  const { later, ignored } = parked(fleet, memory().unfollowed());
+  const { later, ignored } = parked(fleet, await ignoredRules());
   // Fulmar sur les NAS (conception 2026-12-13-mise-a-jour-signee) : sa mise à jour se fait ici,
   // en tête, dès qu'un NAS a du retard (avant le 2026-12-21, sur la page Mises à jour).
   const program = isHub() ? await programUpdates() : null;
@@ -150,18 +136,7 @@ async function Issues({
       <PageHeader
         lang={lang}
         title={t("To do", "À faire")}
-        sentence={
-          issues.length
-            ? t(
-                `${plural(issues.length, "item", "items", lang)} on ${plural(nasCount, "NAS", "NAS", lang)} · most urgent first, each with the button that settles it`,
-                `${plural(issues.length, "point", "points", lang)} sur ${plural(nasCount, "NAS", "NAS", lang)} · le plus urgent d'abord, chacun avec le bouton qui le règle`,
-              )
-            : t(
-                "Nothing to do · every check read is fine and every NAS answers",
-                "Rien à faire · tous les contrôles lus sont bons et chaque NAS répond",
-              )
-        }
-        state={issues.length ? LEVEL_STATE[issues[0].level] : "ok"}
+        sentence={todoSentence(issues, lang)}
         readAt={readAt}
         now={now}
       />
@@ -251,30 +226,13 @@ async function Issues({
               </div>
             </Card>
           ) : null}
-          {LEVELS.map((level) => {
-            const group = issues.filter((i) => i.level === level);
-            if (!group.length) return null;
-            return (
-              <Card key={level} labelledBy={`niveau-${level}`}>
-                <CardHeader
-                  id={`niveau-${level}`}
-                  title={issueLevelLabel(level, lang)}
-                  meta={
-                    lang === "en"
-                      ? plural(group.length, "item", "items", lang)
-                      : plural(group.length, "point", "points", lang)
-                  }
-                />
-                <IssueList
-                  issues={group}
-                  now={now}
-                  tz={tz}
-                  lang={lang}
-                  actions={actions}
-                />
-              </Card>
-            );
-          })}
+          <IssueGroups
+            issues={issues}
+            now={now}
+            tz={tz}
+            lang={lang}
+            actions={actions}
+          />
         </>
       )}
     </>
@@ -322,7 +280,7 @@ function LaterList({
             href={issueHref(r.nas.id, r.checkId)}
             className="flex min-w-[200px] flex-1 flex-col gap-0.5"
           >
-            <span className="font-semibold text-[14px] text-fg">{r.title}</span>
+            <span className="font-semibold text-body text-fg">{r.title}</span>
             <span className="meta">
               {[
                 r.nas.name,
@@ -364,7 +322,7 @@ function IgnoredList({ rows, lang }: { rows: IgnoredRow[]; lang: Locale }) {
           className="row flex-wrap items-center gap-x-4 gap-y-2"
         >
           <span className="flex min-w-[200px] flex-1 flex-col gap-0.5">
-            <span className="font-semibold text-[14px] text-fg">{r.title}</span>
+            <span className="font-semibold text-body text-fg">{r.title}</span>
             <span className="meta">
               {[
                 r.nasName

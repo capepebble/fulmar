@@ -2,6 +2,7 @@
 // réseau ni horloge cachée, l'heure courante est passée en paramètre.
 
 import { type Locale, type Texts, tr } from "@/i18n";
+import { LAST_RESULT, ruleTitle } from "@/lib/fleet/items";
 import { specs } from "@/lib/fleet/specs";
 import type {
   AbbInfo,
@@ -13,6 +14,7 @@ import type {
   CategoryId,
   Check,
   CloudBackupsInfo,
+  Disk,
   FileLogState,
   Nas,
   SecuritySetting,
@@ -113,6 +115,15 @@ function checksFrom(reads: AgentReads, lang: Locale): Check[] {
       advice: c.advice,
       why: c.why ?? null,
       caution: c.caution ?? null,
+      // Mis de côté au hub (« Ignorer », « Plus tard ») : lu, mais il ne compte plus.
+      ...(c.aside
+        ? {
+            followed: false,
+            ...(c.aside.kind === "later" && c.aside.until
+              ? { snoozed: { until: c.aside.until, note: c.aside.note ?? "" } }
+              : {}),
+          }
+        : {}),
       items: c.items ?? [],
       sources: c.sources?.length ? c.sources : spec.sources,
     };
@@ -228,19 +239,6 @@ function scheduleLabel(
     });
   return `${days.map((d) => names[d] ?? "?").join(", ")}${atText}`;
 }
-
-// Derniers résultats de Hyper Backup, tels que DSM les code.
-const LAST_RESULT: Record<string, Texts> = {
-  failed: { en: "backup failed", fr: "échec de la sauvegarde" },
-  failed_checking: {
-    en: "check before backup failed (destination missing, full or write-protected)",
-    fr: "échec de la vérification avant sauvegarde (destination absente, pleine ou protégée en écriture)",
-  },
-  partial: { en: "partial backup", fr: "sauvegarde partielle" },
-  canceled: { en: "backup canceled", fr: "sauvegarde annulée" },
-  cancelled: { en: "backup canceled", fr: "sauvegarde annulée" },
-  suspended: { en: "backup suspended", fr: "sauvegarde suspendue" },
-};
 
 function lastResultText(code: string | null | undefined, lang: Locale): string {
   const what = code
@@ -549,24 +547,6 @@ const ADVISOR_AREA: Record<string, Texts> = {
   updates: { en: "Updates", fr: "Mises à jour" },
   accounts: { en: "Accounts", fr: "Comptes" },
 };
-const ADVISOR_RULE: [RegExp, Texts][] = [
-  [
-    /sshPortCheck/i,
-    { en: "Default SSH port (22)", fr: "Port SSH par défaut (22)" },
-  ],
-  [
-    /enable_notification/i,
-    {
-      en: "DSM update notifications",
-      fr: "Notifications de mise à jour de DSM",
-    },
-  ],
-  [/telnet/i, { en: "Telnet open", fr: "Telnet ouvert" }],
-  [/firewall/i, { en: "Firewall", fr: "Pare-feu" }],
-  [/autoblock/i, { en: "Auto block", fr: "Blocage automatique" }],
-  [/admin/i, { en: "Administrator account", fr: "Compte administrateur" }],
-];
-
 // Verbes du journal de transfert de DSM ; un verbe inconnu reste tel quel.
 const FILE_VERBS: Record<string, Texts> = {
   create: { en: "Created", fr: "A créé" },
@@ -605,11 +585,6 @@ function fileEventText(
       })
     : "";
   return `${verb} ${what}${to}${e.protocol ? ` (${e.protocol})` : ""}.`;
-}
-
-function ruleTitle(id: string, lang: Locale): string {
-  for (const [re, label] of ADVISOR_RULE) if (re.test(id)) return label[lang];
-  return id.split(".").pop() ?? id;
 }
 
 // Assemblage --------------------------------------------------------------------------------
@@ -779,6 +754,23 @@ export function offlineNas(
   };
 }
 
+/** Où est un disque, d'après son nom chez DSM : « Drive 3 » dans une baie, « M.2 Drive 1 » ou
+ * « Cache device 1 » pour le cache, « Drive 2 (DX517-1) » dans une unité d'extension. */
+export function diskPlace(
+  name: string | null | undefined,
+  id: string | null | undefined,
+  index: number,
+): Pick<Disk, "bay" | "slot"> {
+  const text = name ?? "";
+  const unit = /\([^)]*\)\s*$/.test(text);
+  const bay = Number(
+    /(\d+)\s*$/.exec(text.replace(/\([^)]*\)\s*$/, ""))?.[1] ?? index + 1,
+  );
+  if (/nvme/i.test(id ?? "") || /m\.2|cache/i.test(text))
+    return { bay, slot: "m2" };
+  return unit ? { bay, slot: "unit" } : { bay };
+}
+
 /** Ce que SMART dit d'un disque, par son identifiant DSM (« sata1 »). */
 function smartOf(reads: AgentReads, id: string | null | undefined) {
   if (!id) return null;
@@ -943,14 +935,18 @@ export function mapNas(
     if (!denied && arriving && !arriving.ok)
       return pendingNas(agent, arriving.reason[lang], lang);
     const first = denied ?? failed[0];
-    return offlineNas(
-      agent,
-      first && !first.ok
-        ? first.reason[lang]
-        : tr(lang, { en: "agent unreachable", fr: "agent injoignable" }),
-      denied ? "denied" : "down",
-      lang,
-    );
+    return {
+      ...offlineNas(
+        agent,
+        first && !first.ok
+          ? first.reason[lang]
+          : tr(lang, { en: "agent unreachable", fr: "agent injoignable" }),
+        denied ? "denied" : "down",
+        lang,
+      ),
+      // Ses courbes jusqu'au silence, que le hub garde : c'est là qu'on lit s'il chauffait.
+      agentHistory: keepsHistory(get(reads, "metrics.history")),
+    };
   }
 
   const checks = checksFrom(reads, lang);
@@ -1113,7 +1109,7 @@ export function mapNas(
         pct: v.used_pct ?? 0,
         used: bytes(v.size_used_bytes, lang),
         total: bytes(v.size_total_bytes, lang),
-        status: v.status ?? unknownWord,
+        status: v.status_from_space ? "almost_full" : (v.status ?? unknownWord),
         totalBytes: v.size_total_bytes ?? null,
         usedBytes: v.size_used_bytes ?? null,
       };
@@ -1124,7 +1120,7 @@ export function mapNas(
         fr: `Groupe de stockage ${p.number ?? i + 1}`,
       }),
       raid: raid(p.raid),
-      status: p.status ?? unknownWord,
+      status: p.status_from_space ? "almost_full" : (p.status ?? unknownWord),
       ...(p.activity
         ? {
             activity: {
@@ -1138,7 +1134,7 @@ export function mapNas(
     disks: (storage?.disks ?? []).map((d, i) => {
       const sm = smartOf(reads, d.id);
       return {
-        bay: Number(/(\d+)\s*$/.exec(d.name ?? "")?.[1] ?? i + 1),
+        ...diskPlace(d.name, d.id, i),
         size: bytes(d.size_bytes, lang),
         temp: d.temperature_c ?? 0,
         smart: d.smart_status ?? unknownWord,

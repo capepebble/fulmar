@@ -60,7 +60,7 @@ export function ReadingLine({
       {canRecheck ? (
         <button
           type="button"
-          className="btn h-8 px-3 text-[13px]"
+          className="btn h-8 px-3 text-small"
           disabled={busy || waiting}
           onClick={() => {
             setError(null);
@@ -91,7 +91,7 @@ export function ReadingLine({
         </span>
       )}
       {error ? (
-        <span role="alert" className="text-[12.5px] text-crit-text">
+        <span role="alert" className="text-small text-crit-text">
           {error}
         </span>
       ) : null}

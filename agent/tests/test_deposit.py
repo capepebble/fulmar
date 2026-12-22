@@ -775,8 +775,10 @@ async def test_a_silent_releveur_is_an_unreachable_nas(store, clock):
     clock.t += 290
     assert await caller.call("SYNO.Core.System", "info", max_version=3) == {}
     clock.t += 20
-    with pytest.raises(DsmUnreachable):
+    with pytest.raises(DsmUnreachable) as mute:
         await caller.call("SYNO.Core.System", "info", max_version=3)
+    # Muet depuis son dernier dépôt, pas depuis que le hub s'en aperçoit.
+    assert mute.value.since == datetime.fromtimestamp(clock.t - 310, UTC)
     # Des constantes arrivent : il répond de nouveau, sur le même relevé.
     store.accept("nas00001", parse_vitals(vitals_body(seq=1)))
     assert await caller.call("SYNO.Core.System", "info", max_version=3) == {}

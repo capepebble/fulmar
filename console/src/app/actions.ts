@@ -45,13 +45,14 @@ import { requireSession } from "@/lib/auth/guard";
 import type { AssertionInput } from "@/lib/auth/webauthn";
 import { rawKey, writerKeys } from "@/lib/auth/writer-keys";
 import { getFleet, listNasIds } from "@/lib/fleet";
+import { ignoreCheck, postponeCheck, resumeCheck } from "@/lib/fleet/aside";
 import {
   cleanFolderName,
   FOLDER_ID,
   FOLDER_KINDS,
   type FolderKind,
 } from "@/lib/fleet/folders";
-import { cleanNote, situationKey, untilFrom } from "@/lib/fleet/snooze";
+import { untilFrom } from "@/lib/fleet/snooze";
 import { memory } from "@/lib/store/memory";
 
 // Toute action passe par le contrôle d'accès de src/proxy.ts, comme les pages, et vérifie en plus
@@ -123,11 +124,9 @@ export async function forgetPhone(
   return revokePhone(nasId, deviceId, lang);
 }
 
-/** Suivre ou ne plus suivre un contrôle, sur un NAS ou sur tout le parc (« * ») : une
- * préférence de la console, jamais une action sur le NAS. */
 /** « Plus tard » (2026-12-21) : met en pause un contrôle d'un NAS jusqu'à l'échéance choisie,
- * pour la situation lue maintenant (relue ici, jamais prise du navigateur). Une préférence de la
- * console, jamais une action sur le NAS. */
+ * pour la situation lue maintenant (relue ici, jamais prise du navigateur). Un réglage du hub,
+ * que les téléphones et les alertes suivent, jamais une action sur le NAS. */
 export async function snoozeCheck(
   nasId: string,
   checkId: string,
@@ -159,14 +158,6 @@ export async function snoozeCheck(
         fr: "Choisissez une date après aujourd'hui, dans l'année.",
       }),
     };
-  if (!memory().persistent)
-    return {
-      ok: false,
-      reason: tr(lang, {
-        en: "The console has no memory (NAS_CONSOLE_MEMORY_FILE): the choice cannot be kept.",
-        fr: "La console n'a pas de mémoire (NAS_CONSOLE_MEMORY_FILE) : le choix ne peut pas être retenu.",
-      }),
-    };
   const nas = (await getFleet(lang)).find((n) => n.id === nasId);
   const check = nas?.checks.find((c) => c.id === checkId);
   if (!check || (check.status !== "failed" && check.status !== "warning"))
@@ -177,13 +168,8 @@ export async function snoozeCheck(
         fr: "Rien à mettre en pause : ce contrôle n'est plus en échec ni à surveiller.",
       }),
     };
-  memory().setSnooze({
-    nasId,
-    checkId,
-    until,
-    note: cleanNote(note),
-    key: situationKey(check),
-  });
+  const kept = await postponeCheck(nasId, check, until, note);
+  if (!kept.ok) return { ok: false, reason: kept.reason[lang] };
   revalidatePath("/", "layout");
   return { ok: true };
 }
@@ -192,7 +178,8 @@ export async function snoozeCheck(
 export async function wakeCheck(
   nasId: string,
   checkId: string,
-): Promise<{ ok: boolean }> {
+  locale?: string,
+): Promise<{ ok: boolean; reason?: string }> {
   await requireSession();
   if (
     typeof nasId !== "string" ||
@@ -200,11 +187,14 @@ export async function wakeCheck(
     !/^[a-z_]+\.[a-z_]+$/.test(checkId)
   )
     return { ok: false };
-  memory().clearSnooze(nasId, checkId);
+  const kept = await resumeCheck(nasId, checkId);
   revalidatePath("/", "layout");
-  return { ok: true };
+  if (kept.ok) return { ok: true };
+  return { ok: false, reason: kept.reason[isLocale(locale) ? locale : "en"] };
 }
 
+/** Suivre ou ne plus suivre un contrôle, sur un NAS ou sur tout le parc (« * ») : un réglage du
+ * hub, jamais une action sur le NAS. */
 export async function setFollow(
   scope: string,
   checkId: string,
@@ -224,15 +214,8 @@ export async function setFollow(
       ok: false,
       reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
     };
-  if (!memory().persistent)
-    return {
-      ok: false,
-      reason: tr(lang, {
-        en: "The console has no memory (NAS_CONSOLE_MEMORY_FILE): the choice cannot be kept.",
-        fr: "La console n'a pas de mémoire (NAS_CONSOLE_MEMORY_FILE) : le choix ne peut pas être retenu.",
-      }),
-    };
-  memory().setFollow(scope, checkId, follow);
+  const kept = await ignoreCheck(scope, checkId, !follow);
+  if (!kept.ok) return { ok: false, reason: kept.reason[lang] };
   revalidatePath("/", "layout");
   return { ok: true };
 }

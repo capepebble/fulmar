@@ -17,10 +17,10 @@ export default async function Welcome({ params }: Props) {
   return (
     <>
       <div className="flex flex-col gap-2">
-        <h1 className="m-0 font-bold text-[28px] tracking-[-0.02em]">
+        <h1 className="m-0 font-bold text-title tracking-[-0.02em]">
           {t("Welcome", "Bienvenue")}
         </h1>
-        <p className="m-0 text-[15px] text-fg-2">
+        <p className="m-0 text-body text-fg-2">
           {t(
             "Choose this console's password. To prove you administer the machine it runs on, first enter the install code: it is in the console log (Container Manager, Project, Log; or docker compose logs console).",
             "Choisissez le mot de passe de cette console. Pour prouver que vous administrez la machine où elle tourne, saisissez d'abord le code d'installation : il est dans le journal de la console (Container Manager, Projet, Journal ; ou docker compose logs console).",

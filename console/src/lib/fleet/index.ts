@@ -7,10 +7,9 @@ import { knownName } from "@/lib/agents/names";
 import { loadNas } from "@/lib/agents/read";
 import type { AgentConfig } from "@/lib/agents/types";
 import { memory } from "@/lib/store/memory";
+import { applyAside } from "./aside";
 import { composeFleet } from "./compose";
 import { DEMO_FLEET, demoFleetAt, demoName } from "./demo";
-import { applyFollow } from "./follow";
-import { applySnooze } from "./snooze";
 import type { Nas } from "./types";
 
 export { categoryLabel, specs } from "./specs";
@@ -51,21 +50,18 @@ async function readFleet(agents: AgentConfig[], lang: Locale): Promise<Nas[]> {
   });
 }
 
-/** Le suivi choisi et les pauses (« Plus tard »), appliqués dès la lecture : toutes les vues en
- * tiennent compte ; puis le groupe de chaque NAS, tels que la mémoire de la console les garde. */
-function followed(list: Nas[]): Nas[] {
+/** Ce qui est mis de côté (« Ignorer », « Plus tard »), appliqué dès la lecture : toutes les vues
+ * en tiennent compte ; puis le groupe de chaque NAS, tel que la mémoire de la console le garde. */
+async function followed(list: Nas[]): Promise<Nas[]> {
   const m = memory();
-  const rules = m.unfollowed();
-  const snoozes = m.snoozes();
-  const now = new Date();
   const folders = new Map(
     m
       .folders()
       .map((f, rank) => [f.id, { id: f.id, name: f.name, kind: f.kind, rank }]),
   );
   const placed = m.nasFolders();
-  return list.map((nas) => ({
-    ...applySnooze(applyFollow(nas, rules), snoozes, now),
+  return (await applyAside(list, new Date())).map((nas) => ({
+    ...nas,
     folder: folders.get(placed[nas.id] ?? "") ?? null,
   }));
 }
@@ -109,7 +105,7 @@ export async function getNas(
   lang: Locale,
 ): Promise<Nas | undefined> {
   const nas = await readNas(id, lang);
-  return nas ? followed([nas])[0] : undefined;
+  return nas ? (await followed([nas]))[0] : undefined;
 }
 
 async function readNas(id: string, lang: Locale): Promise<Nas | undefined> {

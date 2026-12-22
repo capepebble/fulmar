@@ -58,7 +58,7 @@ export function VaultCard({
               </span>
             </span>
             {v.running ? (
-              <span className="flex items-center gap-2 text-[13px]">
+              <span className="flex items-center gap-2 text-small">
                 {v.pct !== null ? (
                   <span className="bar w-24">
                     <span

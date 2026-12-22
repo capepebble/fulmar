@@ -164,10 +164,10 @@ def _lifecycle(s, r: Reads) -> Verdict:
         return Verdict(
             "failed",
             r.say(
-                fr=f"Fin de vie : Synology ne publie plus aucune mise à jour pour le "
-                f"{life.model}, même de sécurité.",
-                en=f"End of life: Synology no longer publishes any update for the "
-                f"{life.model}, not even security ones.",
+                fr=f"Synology ne publie plus aucune mise à jour pour le {life.model}. C'est sa "
+                "fin de vie, correctifs de sécurité compris.",
+                en=f"Synology no longer publishes any update for the {life.model}. This is its "
+                "end of life, security fixes included.",
             ),
         )
     if life.updates == "limited":

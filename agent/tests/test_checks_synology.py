@@ -61,7 +61,8 @@ async def test_a_ds215_plus_is_at_end_of_life_and_waits_for_a_fix(audit, setting
     life = checks["updates.lifecycle"]
     assert life["status"] == "failed"
     assert life["observed"] == (
-        "Fin de vie : Synology ne publie plus aucune mise à jour pour le DS215+, même de sécurité."
+        "Synology ne publie plus aucune mise à jour pour le DS215+. C'est sa fin de vie, "
+        "correctifs de sécurité compris."
     )
     assert life["advice"].startswith("Remplacer ce NAS ; d'ici là, le couper d'Internet")
     flaws = checks["updates.advisories"]

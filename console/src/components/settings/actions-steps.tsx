@@ -64,7 +64,7 @@ function Step({
       <StepMark n={n} done={done} next={ready.next === step} />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <h3 className="m-0 font-semibold text-[15px] tracking-[-0.012em]">
+          <h3 className="m-0 font-semibold text-body tracking-[-0.012em]">
             {title}
           </h3>
           <span className="srow-d">{state}</span>
@@ -91,10 +91,14 @@ export function ActionsSteps({
         n={1}
         step="plan"
         ready={ready}
-        title={t("A Perso or Pro plan", "Un abonnement Perso ou Pro")}
+        title={t("A Personal or Pro plan", "Un abonnement Perso ou Pro")}
         state={
           ready.plan.done ? (
-            <ToneBadge tone="ok">{ready.plan.name}</ToneBadge>
+            <ToneBadge tone="ok">
+              {ready.plan.name === "Perso"
+                ? t("Personal", "Perso")
+                : ready.plan.name}
+            </ToneBadge>
           ) : (
             t("to add", "à ajouter")
           )
@@ -137,7 +141,7 @@ export function ActionsSteps({
             href={`${settingsHref("security")}#cles`}
             className={
               ready.next === "key"
-                ? "btn btn-primary h-8 px-3.5 text-[13px]"
+                ? "btn btn-primary h-8 px-3.5 text-small"
                 : "btn"
             }
           >
@@ -175,7 +179,7 @@ export function ActionsSteps({
                 key={nas.id}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-[var(--border-2)] border-t-[0.5px] py-2.5 first:border-t-0"
               >
-                <span className="min-w-[120px] flex-1 truncate font-medium text-[14px]">
+                <span className="min-w-[120px] flex-1 truncate font-medium text-body">
                   {nas.name}
                 </span>
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

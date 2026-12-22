@@ -353,7 +353,8 @@ export function bytes(n: number | null | undefined, locale: Locale): string {
   let value = n;
   let unit = 0;
   const units = SIZE_UNITS[locale];
-  while (value >= 1024 && unit < units.length - 1) {
+  // À mille, l'unité suivante : « 1 To », jamais « 1 004 Go ».
+  while (value >= 999.5 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }

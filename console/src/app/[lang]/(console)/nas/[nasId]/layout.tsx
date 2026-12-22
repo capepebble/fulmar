@@ -18,6 +18,7 @@ import { textWaiting } from "@/lib/agents/releveur";
 import { hubReadiness } from "@/lib/agents/rights";
 import { releveurState } from "@/lib/agents/setup";
 import { listNasIds, nasName } from "@/lib/fleet";
+import { fleetIssues } from "@/lib/fleet/issues";
 import { nasFromParams } from "@/lib/fleet/page";
 import { nasSections, sectionHref } from "@/lib/fleet/sections";
 import { checkCounts, nasState } from "@/lib/fleet/state";
@@ -54,7 +55,9 @@ export default function NasLayout({
 /** Les onglets du NAS (2026-12-21) : les constantes d'abord, puis ce qu'il y a à faire, avec ce
  * qui attend en pastille ; ses réglages à part, à droite. */
 function tabsFor(nas: Nas, lang: Locale): TabItem[] {
-  const { failed, warning } = checkCounts(nas);
+  // Le même compte que la page : muet, un NAS n'a qu'un point, son silence.
+  const todo = fleetIssues([nas], lang);
+  const urgent = todo.some((i) => i.level !== "warning");
   const failedTasks = nas.tasks.filter(
     (t) => t.result.status === "failed",
   ).length;
@@ -62,13 +65,13 @@ function tabsFor(nas: Nas, lang: Locale): TabItem[] {
     href: sectionHref(nas.id, section),
     label: NAS_SECTIONS.find((s) => s.slug === section)?.label[lang] ?? section,
     exact: section === "vitals",
-    ...(section === "todo" && failed + warning
+    ...(section === "todo" && todo.length
       ? {
-          count: failed + warning,
-          tone: failed ? ("crit" as const) : ("warn" as const),
+          count: todo.length,
+          tone: urgent ? ("crit" as const) : ("warn" as const),
         }
       : {}),
-    ...(section === "backups" && failedTasks
+    ...(section === "backups" && failedTasks && nas.agent.kind === "ok"
       ? { count: failedTasks, tone: "crit" as const }
       : {}),
   }));
@@ -118,13 +121,13 @@ async function TaskNotice({
           className="size-2.5 flex-none animate-pulse rounded-full bg-ok motion-reduce:animate-none"
         />
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="m-0 font-semibold text-[14px]">
+          <p className="m-0 font-semibold text-body">
             {t(
               `${name} answers: its first full reading is on its way`,
               `${name} répond : son premier relevé complet arrive`,
             )}
           </p>
-          <p className="m-0 text-[13.5px] text-fg-2">
+          <p className="m-0 text-small text-fg-2">
             {t(
               "About a minute. Nothing to do: this page fills in by itself.",
               "Une minute environ. Rien à faire : cette page se remplit d'elle-même.",
@@ -198,8 +201,8 @@ async function TaskNotice({
     >
       <TextWatch nasId={nasId} />
       <div className="flex min-w-0 flex-col gap-0.5">
-        <p className="m-0 font-semibold text-[14px]">{title}</p>
-        <p className="m-0 text-[13.5px] text-fg-2">{text}</p>
+        <p className="m-0 font-semibold text-body">{title}</p>
+        <p className="m-0 text-small text-fg-2">{text}</p>
       </div>
       <Link
         href={`${nasSettingsHref(nasId)}#remplacer`}
@@ -230,7 +233,12 @@ async function NasHeader({ params }: { params: NasParams }) {
   ]
     .filter((x) => x && x !== "–")
     .join(" · ");
-  const readAt = nas.agent.kind === "ok" ? nas.agent.readAt : null;
+  const readAt =
+    nas.agent.kind === "ok"
+      ? nas.agent.readAt
+      : nas.agent.kind === "down"
+        ? nas.agent.lastReadAt
+        : null;
   // Ce que Fulmar peut sur ce NAS, en vue sur chaque onglet (2026-12-17).
   const ready = nas.live ? await hubReadiness() : null;
   const rights = ready ? nasRights(ready, nas.id) : null;
@@ -283,7 +291,7 @@ async function NasHeader({ params }: { params: NasParams }) {
         now={now}
       >
         {context || nas.folder ? (
-          <div className="text-[13.5px] text-fg-2">
+          <div className="text-small text-fg-2">
             {nas.folder ? (
               <>
                 <Link

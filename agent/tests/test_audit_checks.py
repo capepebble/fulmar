@@ -4,12 +4,15 @@ from datetime import UTC, datetime
 
 import pytest
 
+from nas_agent.aside import Aside
 from nas_agent.catalog.ops import build_catalog
 from nas_agent.catalog.ops.checks import _ago
 from nas_agent.catalog.ops.checks_help import CAUTION, WHY
 from nas_agent.config import AuditThresholds
 from nas_agent.dsm.gateway import DsmError, DsmNoAnswer, DsmUnreachable, DsmUnsupported
 from nas_agent.engine import Engine, OpError
+from nas_agent.relay.alerts import Memory, detect
+from nas_agent.relay.state import BuiltState
 from tests.conftest import FakeDsm, load_fixture, principal
 from tests.real_nas import SynologyPages, nas_responses, real
 
@@ -71,6 +74,7 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "access.https": "warning",
         "access.logins": "ok",
         "certificates.validity": "ok",
+        "backup.tasks": "ok",
         "backup.recent_success": "failed",
         "backup.last_result": "failed",
         "backup.integrity": "warning",
@@ -98,11 +102,12 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
     }
     assert data["summary"] == {
         "status": "failed",
-        "total": 50,
-        "ok": 32,
+        "total": 51,
+        "ok": 33,
         "warning": 12,
         "failed": 6,
         "unknown": 0,
+        "aside": 0,
     }
     # Active Backup for Business n'était pas installé lors de ces lectures.
     assert data["unavailable"] == [
@@ -146,8 +151,8 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "title": "Double authentification des administrateurs",
         "severity": "high",
         "status": "failed",
-        "observed": "2 administrateurs actifs sans double authentification ; double "
-        "authentification imposée : à personne.",
+        "observed": "2 administrateurs sans double authentification. Elle n'est imposée à "
+        "personne.",
         "expected": "Tous les administrateurs actifs ont la double authentification.",
         "advice": "Activer la double authentification sur chaque compte administrateur, puis "
         "l'imposer aux administrateurs (Panneau de configuration, Sécurité, Compte). Fulmar n'a "
@@ -156,6 +161,7 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "caution": CAUTION["accounts.admin_two_factor"]("fr"),
         "items": [],
         "sources": ["users.list", "security.settings"],
+        "aside": None,
     }
     # « Essai local » : planifiée chaque jour, dernière réussite le 6 à 16 h 15 (heure du NAS).
     assert checks["backup.recent_success"]["items"] == [
@@ -252,16 +258,27 @@ async def test_audit_without_hyper_backup(audit, settings):
     responses = nas_responses()
     responses["SYNO.Backup.Task.list"] = DsmUnsupported("SYNO.Backup.Task")
     checks = by_id(await run(audit, settings, responses))
-    assert checks["backup.recent_success"]["status"] == "warning"
-    assert checks["backup.recent_success"]["observed"] == "Aucune tâche Hyper Backup."
-    assert checks["backup.last_result"]["status"] == "unknown"
-    assert checks["backup.integrity"]["status"] == "unknown"
+    # Une seule cause, un seul point (2026-12-22, trois par NAS sur un vrai parc) : son propre
+    # contrôle le dit, les autres sont sans objet.
+    assert checks["backup.tasks"]["status"] == "warning"
+    assert checks["backup.tasks"]["observed"] == (
+        "Hyper Backup ne sauvegarde rien. Le paquet est absent ou arrêté."
+    )
+    for check in (
+        "backup.recent_success",
+        "backup.offsite",
+        "backup.coverage",
+        "backup.last_result",
+        "backup.integrity",
+    ):
+        assert checks[check]["status"] == "ok"
+        assert checks[check]["observed"] == "Sans objet : Hyper Backup est absent ou arrêté."
 
 
 async def test_audit_with_hyper_backup_but_no_task(audit, settings):
     """Retour d'essai du 2026-12-21 : Hyper Backup installé sans tâche, « tâches en erreur » et
     « vérification d'intégrité » disaient « inconnu ». Sans objet : l'absence de sauvegarde est
-    dite par « Dernière réussite » et « Une copie hors du NAS »."""
+    dite une fois, par `backup.tasks` (2026-12-22)."""
     responses = nas_responses()
     responses["SYNO.Backup.Task.list"] = {
         **responses["SYNO.Backup.Task.list"],
@@ -269,8 +286,17 @@ async def test_audit_with_hyper_backup_but_no_task(audit, settings):
         "total": 0,
     }
     checks = by_id(await run(audit, settings, responses))
-    assert checks["backup.recent_success"]["status"] == "warning"
-    for check in ("backup.last_result", "backup.integrity"):
+    assert checks["backup.tasks"]["status"] == "warning"
+    assert checks["backup.tasks"]["observed"] == (
+        "Hyper Backup ne sauvegarde rien. Ce NAS n'a aucune tâche."
+    )
+    for check in (
+        "backup.recent_success",
+        "backup.offsite",
+        "backup.coverage",
+        "backup.last_result",
+        "backup.integrity",
+    ):
         assert checks[check]["status"] == "ok", check
         assert checks[check]["observed"].startswith("Sans objet"), check
 
@@ -438,7 +464,7 @@ async def test_two_factor_enforced_is_only_a_warning(audit, settings):
     responses["SYNO.Core.OTP.EnforcePolicy.get"] = {"otp_enforce_option": "admin"}
     check = by_id(await run(audit, settings, responses))["accounts.admin_two_factor"]
     assert check["status"] == "warning"
-    assert check["observed"].endswith("double authentification imposée : aux administrateurs.")
+    assert check["observed"].endswith("Elle est imposée aux administrateurs.")
 
 
 def with_shares(*extra):
@@ -570,3 +596,63 @@ def test_audit_checks_scope_and_composition():
 def test_ago_reads_hours_then_days(hours, text):
     # Au-delà de deux jours, « il y a 387 h » se lit mal : on passe en jours.
     assert _ago(hours) == text
+
+
+async def test_audit_ups_whose_state_dsm_does_not_know(audit, settings):
+    """Onduleur suivi par le réseau, état « unknown » (vu le 2026-12-22) : une phrase, pas un code
+    de DSM entre guillemets."""
+    responses = nas_responses()
+    ups = responses["SYNO.Core.ExternalDevice.UPS.get"]
+    responses["SYNO.Core.ExternalDevice.UPS.get"] = {
+        **ups,
+        "enable": True,
+        "mode": "SLAVE",
+        "status": "usb_ups_status_unknown",
+    }
+    found = by_id(await run(audit, settings, responses))["ups.configured"]
+    assert found["status"] == "warning"
+    assert found["observed"] == "DSM ne connaît pas l'état de l'onduleur."
+
+
+def without_backup(gone):
+    responses = nas_responses()
+    responses["SYNO.Backup.Task.list"] = (
+        DsmUnsupported("SYNO.Backup.Task")
+        if gone == "package"
+        else {**responses["SYNO.Backup.Task.list"], "task_list": [], "total": 0}
+    )
+    return responses
+
+
+OTHER_BACKUP_CHECKS = ("recent_success", "last_result", "integrity", "offsite", "coverage")
+
+
+@pytest.mark.parametrize("gone", ["tasks", "package"])
+async def test_audit_ignoring_other_checks_never_hides_that_backups_stopped(audit, settings, gone):
+    """« Ignorer » est définitif, et chacun de ces contrôles s'ignore pour une autre raison (une
+    tâche sans planning, une copie sur le NAS même). Des tâches qui disparaissent restent dites
+    (relectures de sécurité du 2026-12-22)."""
+    here = frozenset(f"backup.{c}" for c in OTHER_BACKUP_CHECKS)
+    ignoring = replace(settings, aside=Aside(here=here))
+    found = by_id(await run(audit, ignoring, without_backup(gone)))["backup.tasks"]
+    assert (found["status"], found["aside"]) == ("warning", None)
+
+
+@pytest.mark.parametrize("gone", ["tasks", "package"])
+async def test_backups_that_stop_always_ring(audit, settings, gone):
+    """Une alerte part d'un état qui change. « Dernière réussite » et « Une copie hors du NAS »
+    peuvent être déjà en jaune ou en rouge quand les tâches disparaissent ; ce contrôle-ci part
+    toujours du vert."""
+    before = by_id(await run(audit, settings))["backup.tasks"]
+    assert before["status"] == "ok"
+    memory = Memory()
+    for responses, rings in ((None, []), (without_backup(gone), ["backup.tasks"])):
+        checks = by_id(await run(audit, settings, responses))
+        state = BuiltState(
+            content={"checks": []},
+            digest="",
+            checks={i: (c["status"], c["title"], c["observed"]) for i, c in checks.items()},
+            backups={},
+        )
+        events = detect(state, memory, READ_AT)
+        assert [e["id"] for e in events if e["level"] != "recovered"] == rings

@@ -36,13 +36,13 @@ import { Dot } from "./ui/dot";
 import { STATE_TONE } from "./ui/tone";
 
 const ITEM = cn(
-  "flex min-h-10 cursor-pointer items-center gap-3 rounded-[8px] px-3 py-2 text-[13.5px] text-fg-2",
+  "flex min-h-10 cursor-pointer items-center gap-3 rounded-[8px] px-3 py-2 text-small text-fg-2",
   "data-[selected=true]:bg-hover data-[selected=true]:text-fg",
 );
 
 const GROUP = cn(
   "px-2 pb-1 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1.5",
-  "[&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[12px] [&_[cmdk-group-heading]]:text-fg-3",
+  "[&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-small [&_[cmdk-group-heading]]:text-fg-3",
 );
 
 /** Palette (⌘K ou /) : pages, NAS, sections du NAS ouvert, points à traiter, affichage. */
@@ -87,7 +87,7 @@ export function CommandPalette() {
             "Go to a NAS, a page, an item…",
             "Aller à un NAS, une page, un point…",
           )}
-          className="h-13 w-full bg-transparent text-[15px] text-fg outline-none placeholder:text-fg-3"
+          className="h-13 w-full bg-transparent text-body text-fg outline-none placeholder:text-fg-3"
         />
         <span className="kbd">{t("Esc", "Échap")}</span>
       </div>
@@ -154,7 +154,7 @@ export function CommandPalette() {
               <span className="min-w-0 flex-1 truncate font-medium text-fg">
                 {nas.name}
               </span>
-              <span className={`text-[12.5px] t-${STATE_TONE[nas.status]}`}>
+              <span className={`text-small t-${STATE_TONE[nas.status]}`}>
                 {NAS_STATE_LABEL[nas.status][lang]}
               </span>
               {i < 9 ? <span className="kbd">{i + 1}</span> : null}

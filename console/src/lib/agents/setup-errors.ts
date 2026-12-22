@@ -33,11 +33,16 @@ export function setupProblem(reply: SetupReply): Texts {
         en: "This hub does not follow this NAS.",
         fr: "Ce hub ne suit pas ce NAS.",
       };
+    case "nothing_to_pause":
+      return {
+        en: "Nothing to postpone: this check is no longer failed or to watch.",
+        fr: "Rien à mettre en pause : ce contrôle n'est plus en échec ni à surveiller.",
+      };
     // La licence des actions (conception 2026-12-12-actions-payantes).
     case "licence_required":
     case "plan_required":
       return {
-        en: "Actions come with Perso or Pro. Reading stays free, forever.",
+        en: "Actions come with Personal or Pro. Reading stays free, forever.",
         fr: "Les actions viennent avec Perso ou Pro. La lecture reste gratuite, pour toujours.",
       };
     case "licence_full":

@@ -218,7 +218,7 @@ function Journal({
             className="row justify-between py-2.5"
           >
             <div className="flex min-w-0 flex-col">
-              <span className="truncate font-mono text-[13px]">
+              <span className="truncate font-mono text-small">
                 {line.op ?? "–"}
               </span>
               <span className="meta">

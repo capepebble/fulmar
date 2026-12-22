@@ -70,7 +70,7 @@ async function PlanGroup({ lang }: { lang: Locale }) {
         detail={hubLine(ready)[lang]}
         value={
           ready.tier === "free"
-            ? t("Switch to Perso or Pro", "Passer à Perso ou Pro")
+            ? t("Switch to Personal or Pro", "Passer à Perso ou Pro")
             : null
         }
         href="/settings/actions"
@@ -126,6 +126,7 @@ export default async function GeneralSettings({ params }: Props) {
 
       <Group
         id="raccourcis"
+        className="max-md:hidden"
         label={t("Keyboard shortcuts", "Raccourcis clavier")}
       >
         <div className="srow">
@@ -136,7 +137,7 @@ export default async function GeneralSettings({ params }: Props) {
                 <dt>
                   <span className="kbd">{key}</span>
                 </dt>
-                <dd className="m-0 text-[13.5px] text-fg-2">{what}</dd>
+                <dd className="m-0 text-small text-fg-2">{what}</dd>
               </div>
             ))}
           </dl>

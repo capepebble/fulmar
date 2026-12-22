@@ -117,10 +117,10 @@ function GestureDialog({
         }}
       >
         <div className="flex flex-col gap-1">
-          <h2 id={titleId} className="m-0 font-semibold text-[17px]">
+          <h2 id={titleId} className="m-0 font-semibold text-lead">
             {t("Confirm it's you", "Confirmez que c'est bien vous")}
           </h2>
-          <p className="meta m-0 text-[14px]">{asking.label}</p>
+          <p className="meta m-0 text-body">{asking.label}</p>
         </div>
         {canTouch ? (
           <button
@@ -136,7 +136,7 @@ function GestureDialog({
           </button>
         ) : null}
         <label className="flex flex-col gap-1.5">
-          <span className="text-[13px] text-fg-2">
+          <span className="text-small text-fg-2">
             {canTouch
               ? t(
                   "Or the console's password",

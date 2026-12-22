@@ -258,7 +258,7 @@ class Licence:
     async def _keyed(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
         key = self._key()
         if key is None:
-            raise LicenceError(402, "licence_required", "This hub has no Perso or Pro licence.")
+            raise LicenceError(402, "licence_required", "This hub has no Personal or Pro licence.")
         return await self._call(method, path, body, key=key["key"])
 
     async def drop_box(self) -> str:

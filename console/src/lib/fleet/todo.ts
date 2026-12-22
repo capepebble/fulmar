@@ -65,7 +65,7 @@ export function todoButton(
     return {
       kind: "link",
       href: settingsHref("actions"),
-      label: { en: "Switch to Perso or Pro…", fr: "Passer à Perso ou Pro…" },
+      label: { en: "Switch to Personal or Pro…", fr: "Passer à Perso ou Pro…" },
     };
   if (!rights.allow.includes(act.act))
     return {

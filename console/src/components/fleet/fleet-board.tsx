@@ -24,27 +24,29 @@ import {
 import { folderSections } from "@/lib/fleet/folders";
 import { LIGHT_LABEL, LIGHT_ORDER } from "@/lib/fleet/lights";
 import type { CategoryId } from "@/lib/fleet/types";
-import { ago, cn, duration } from "@/lib/format";
+import { cn, formatPct, formatTemp } from "@/lib/format";
 import { nasHref } from "../shell/nav";
-import { LightDot, LightRow } from "../ui/lights";
-import { Meter } from "../ui/meter";
-import { Ring } from "../ui/ring";
+import { LightDot } from "../ui/lights";
+import { NasFront } from "../ui/nas-front";
 
-// La vue du parc (conception 2026-11-24, section 4) : liste ou colonnes, recherche, tri,
-// filtres cumulables, regroupement par groupe ou par lieu ; tout est gardé dans l'adresse, sous
-// des noms neutres (view, sort, order, state, cause, place, folder, group, q), les mêmes dans
-// toutes les langues.
+// La vue du parc : un NAS par ligne, avec sa façade dessinée, son problème principal en clair et
+// sa place libre (revue du 2026-12-21 : les onze voyants sans légende ne disaient rien). Un petit
+// parc se lit d'un coup d'œil : seuls ses états se filtrent. À partir de `LARGE` NAS viennent la
+// recherche, le tri, les colonnes et les autres filtres (conception 2026-11-24, section 4) ; tout
+// est gardé dans l'adresse, sous des noms neutres (view, sort, order, state, cause, place,
+// folder, group, q), les mêmes dans toutes les langues.
+
+/** À partir de combien de NAS chercher et trier sert à quelque chose. */
+const LARGE = 8;
 
 type View = "list" | "columns";
-type SortKey = "state" | "name" | "cpu" | "memory" | "volume" | "read";
+type SortKey = "state" | "name" | "volume" | "cpu";
 
 const SORTS: { id: SortKey; label: Texts }[] = [
   { id: "state", label: { en: "State", fr: "État" } },
   { id: "name", label: { en: "Name", fr: "Nom" } },
-  { id: "cpu", label: { en: "Processor", fr: "Processeur" } },
-  { id: "memory", label: { en: "Memory", fr: "Mémoire" } },
   { id: "volume", label: { en: "Usage", fr: "Remplissage" } },
-  { id: "read", label: { en: "Last read", fr: "Dernière lecture" } },
+  { id: "cpu", label: { en: "Processor", fr: "Processeur" } },
 ];
 
 const GROUP_DOT: Record<StateGroup, string> = {
@@ -58,10 +60,8 @@ const GROUP_DOT: Record<StateGroup, string> = {
 const NATURAL_DESC: Record<SortKey, boolean> = {
   state: false,
   name: false,
-  cpu: true,
-  memory: true,
   volume: true,
-  read: true,
+  cpu: true,
 };
 
 function list(value: string | null): string[] {
@@ -75,20 +75,11 @@ function compare(a: BoardItem, b: BoardItem, key: SortKey): number {
       return a.rank - b.rank || a.name.localeCompare(b.name);
     case "name":
       return a.name.localeCompare(b.name);
-    case "cpu":
-      return num(a.cpu) - num(b.cpu);
-    case "memory":
-      return num(a.ram) - num(b.ram);
     case "volume":
       return num(a.volume) - num(b.volume);
-    case "read":
-      return (a.readAt ?? "").localeCompare(b.readAt ?? "");
+    case "cpu":
+      return num(a.cpu) - num(b.cpu);
   }
-}
-
-function minutesSince(at: string | null, now: number): number | null {
-  if (!at) return null;
-  return Math.max(0, Math.round((now - Date.parse(at)) / 60_000));
 }
 
 export function FleetBoard({ items }: { items: BoardItem[] }) {
@@ -99,7 +90,9 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
   const lang = useLocale();
   const t = (en: string, fr: string) => tr(lang, { en, fr });
 
-  const view: View = params.get("view") === "columns" ? "columns" : "list";
+  const large = items.length >= LARGE;
+  const view: View =
+    large && params.get("view") === "columns" ? "columns" : "list";
   const sort = (SORTS.find((s) => s.id === params.get("sort"))?.id ??
     "state") as SortKey;
   const desc =
@@ -227,7 +220,6 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
     causes.length > 0 ||
     places.length > 0 ||
     folders.length > 0;
-  const now = Date.now();
 
   const stateChips = STATE_GROUPS.filter((g) => groupCounts.has(g.id)).map(
     (g) => (
@@ -238,7 +230,7 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
       >
         <span className={cn("dot", GROUP_DOT[g.id])} aria-hidden="true" />
         {g.label[lang]}
-        <span className="text-fg-3 tabular-nums">{groupCounts.get(g.id)}</span>
+        <span className="chip-n tabular-nums">{groupCounts.get(g.id)}</span>
       </FilterChip>
     ),
   );
@@ -254,7 +246,7 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
     >
       <LightDot id={c.id} light="warning" />
       <span className="max-md:hidden">{LIGHT_LABEL[c.id][lang]}</span>
-      <span className="text-fg-3 tabular-nums">{c.count}</span>
+      <span className="chip-n tabular-nums">{c.count}</span>
     </FilterChip>
   ));
   const folderChips = allFolders.length
@@ -285,6 +277,18 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
           </FilterChip>
         ))
       : [];
+  // Un seul état dans le parc : rien à trier, la phrase de la page suffit.
+  const allChip =
+    stateChips.length > 1 ? (
+      <FilterChip
+        key="state-all"
+        on={groups.length === 0}
+        onClick={() => update({ state: null })}
+      >
+        {t("All", "Tous")}
+        <span className="chip-n tabular-nums">{items.length}</span>
+      </FilterChip>
+    ) : null;
   // Les familles rangées derrière « Filtres », séparées d'un filet.
   const families = [causeChips, folderChips, placeChips].filter(
     (f) => f.length,
@@ -307,179 +311,160 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
     ...folderChips,
     ...placeChips,
   ].filter((chip) => chip.props.on);
-  // Ce que cache le bouton : au téléphone, les états aussi.
-  const hiddenCount = (phone: boolean) =>
-    causes.length +
-    folders.length +
-    places.length +
-    (phone ? groups.length : 0);
+  const hidden = causes.length + folders.length + places.length;
+  const grouping = allFolders.length > 0 || (large && allPlaces.length > 1);
 
   return (
     <section aria-label={t("Fleet", "Le parc")} className="flex flex-col gap-3">
-      {/* Barre d'outils : recherche, présentation, tri, regroupement. */}
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative flex h-[30px] min-w-[200px] flex-1 items-center md:max-w-[320px]">
-          <Search
-            className="icon pointer-events-none absolute left-2.5 size-3.5 text-fg-3"
-            aria-hidden="true"
-          />
-          <span className="sr-only">
-            {t("Search for a NAS", "Rechercher un NAS")}
-          </span>
-          <input
-            ref={search}
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setQuery("");
-            }}
-            placeholder={t(
-              "Search for a NAS, a place, a model",
-              "Rechercher un NAS, un lieu, un modèle",
-            )}
-            className="h-full w-full rounded-[8px] bg-surface pr-8 pl-8 text-[13px] shadow-[var(--control)] outline-none placeholder:text-fg-3 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)] max-md:text-[15px]"
-          />
-          {query ? null : (
-            <span className="kbd pointer-events-none absolute right-2 max-md:hidden">
-              /
-            </span>
-          )}
-        </label>
-        <fieldset className="seg m-0">
-          <legend className="sr-only">{t("Layout", "Présentation")}</legend>
-          <button
-            type="button"
-            className="seg-b gap-1.5"
-            aria-current={view === "list"}
-            onClick={() => update({ view: null })}
-          >
-            <LayoutList className="size-3.5" aria-hidden="true" />
-            {t("List", "Liste")}
-          </button>
-          <button
-            type="button"
-            className="seg-b gap-1.5"
-            aria-current={view === "columns"}
-            onClick={() => update({ view: "columns" })}
-          >
-            <Columns3 className="size-3.5" aria-hidden="true" />
-            {t("Columns", "Colonnes")}
-          </button>
-        </fieldset>
-        <label className="flex items-center gap-1.5 text-[13px] text-fg-2">
-          <ArrowDownUp
-            className="size-4 text-fg-3 md:hidden"
-            aria-hidden="true"
-          />
-          <span className="max-md:sr-only">{t("Sort by", "Trier par")}</span>
-          <select
-            value={sort}
-            onChange={(e) =>
-              update({
-                sort: e.target.value === "state" ? null : e.target.value,
-                order: null,
-              })
-            }
-            className="btn h-[30px] appearance-none pr-3 font-normal max-md:h-9"
-          >
-            {SORTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label[lang]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {allFolders.length ? (
-          <button
-            type="button"
-            className="btn"
-            aria-pressed={byFolder}
-            onClick={() => update({ group: byFolder ? null : "folder" })}
-          >
-            <Folder
-              className={cn("size-3.5", byFolder ? "text-[var(--accent)]" : "")}
+      {large ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="relative flex h-[34px] min-w-[200px] flex-1 items-center md:max-w-[320px]">
+            <Search
+              className="icon pointer-events-none absolute left-2.5 size-3.5 text-fg-3"
               aria-hidden="true"
             />
-            {t("By group", "Par groupe")}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="btn"
-          aria-pressed={byPlace}
-          onClick={() => update({ group: byPlace ? null : "place" })}
-        >
-          <MapPin
-            className={cn("size-3.5", byPlace ? "text-[var(--accent)]" : "")}
-            aria-hidden="true"
-          />
-          {t("By place", "Par lieu")}
-        </button>
-      </div>
+            <span className="sr-only">
+              {t("Search for a NAS", "Rechercher un NAS")}
+            </span>
+            <input
+              ref={search}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQuery("");
+              }}
+              placeholder={t(
+                "Search for a NAS, a place, a model",
+                "Rechercher un NAS, un lieu, un modèle",
+              )}
+              className="h-full w-full rounded-[8px] bg-surface pr-8 pl-8 text-small shadow-[var(--control)] outline-none placeholder:text-fg-3 focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)] max-md:text-lead"
+            />
+            {query ? null : (
+              <span className="kbd pointer-events-none absolute right-2 max-md:hidden">
+                /
+              </span>
+            )}
+          </label>
+          <fieldset className="seg m-0">
+            <legend className="sr-only">{t("Layout", "Présentation")}</legend>
+            <button
+              type="button"
+              className="seg-b gap-1.5"
+              aria-current={view === "list"}
+              onClick={() => update({ view: null })}
+            >
+              <LayoutList className="size-3.5" aria-hidden="true" />
+              {t("List", "Liste")}
+            </button>
+            <button
+              type="button"
+              className="seg-b gap-1.5"
+              aria-current={view === "columns"}
+              onClick={() => update({ view: "columns" })}
+            >
+              <Columns3 className="size-3.5" aria-hidden="true" />
+              {t("Columns", "Colonnes")}
+            </button>
+          </fieldset>
+          <label className="flex items-center gap-1.5 text-small text-fg-2">
+            <ArrowDownUp
+              className="size-4 text-fg-3 md:hidden"
+              aria-hidden="true"
+            />
+            <span className="max-md:sr-only">{t("Sort by", "Trier par")}</span>
+            <select
+              value={sort}
+              onChange={(e) =>
+                update({
+                  sort: e.target.value === "state" ? null : e.target.value,
+                  order: null,
+                })
+              }
+              className="btn appearance-none pr-3 font-normal"
+            >
+              {SORTS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label[lang]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : null}
 
-      {/* Filtres : des pastilles qui se cumulent. Sur Mac, les états restent à vue ; le reste
-          (voyant en cause, groupe, lieu) se range derrière « Filtres », comme au téléphone, où
-          les états y vont aussi. Un filtre actif reste toujours à vue, panneau fermé ou non. */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          className="btn"
-          aria-expanded={showFilters}
-          aria-controls="fleet-filters"
-          onClick={() => setShowFilters((v) => !v)}
-        >
-          <ListFilter className="size-4" aria-hidden="true" />
-          {t("Filters", "Filtres")}
-          {hiddenCount(true) ? (
-            <span className="pill b-off md:hidden">{hiddenCount(true)}</span>
+      {/* Les états du parc, qui se cumulent ; le reste (cause, groupe, lieu) se range derrière
+          « Filtres » dans un grand parc. Un filtre actif reste toujours à vue. */}
+      {allChip || large || grouping ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {allChip}
+          {allChip ? stateChips : null}
+          {large && extraChips.length ? (
+            <button
+              type="button"
+              className="btn"
+              aria-expanded={showFilters}
+              aria-controls="fleet-filters"
+              onClick={() => setShowFilters((v) => !v)}
+            >
+              <ListFilter className="size-4" aria-hidden="true" />
+              {t("Filters", "Filtres")}
+              {hidden ? <span className="pill b-off">{hidden}</span> : null}
+            </button>
           ) : null}
-          {hiddenCount(false) ? (
-            <span className="pill b-off max-md:hidden">
-              {hiddenCount(false)}
+          {showFilters ? null : activeExtraChips}
+          {grouping ? (
+            <span className="ml-auto flex gap-2">
+              {allFolders.length ? (
+                <button
+                  type="button"
+                  className="btn"
+                  aria-pressed={byFolder}
+                  onClick={() => update({ group: byFolder ? null : "folder" })}
+                >
+                  <Folder className="size-3.5" aria-hidden="true" />
+                  {t("By group", "Par groupe")}
+                </button>
+              ) : null}
+              {large && allPlaces.length > 1 ? (
+                <button
+                  type="button"
+                  className="btn"
+                  aria-pressed={byPlace}
+                  onClick={() => update({ group: byPlace ? null : "place" })}
+                >
+                  <MapPin className="size-3.5" aria-hidden="true" />
+                  {t("By place", "Par lieu")}
+                </button>
+              ) : null}
             </span>
           ) : null}
-        </button>
-        <span className="contents max-md:hidden">{stateChips}</span>
-        {showFilters ? null : (
-          <span className="contents max-md:hidden">{activeExtraChips}</span>
-        )}
-        <span className="meta ml-auto tabular-nums">
-          {filtered
-            ? t(
-                `${shown.length} of ${items.length} NAS`,
-                `${shown.length} sur ${items.length} NAS`,
-              )
-            : `${items.length} NAS`}
-        </span>
-        {filtered ? (
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-[12px] text-[var(--accent)]"
-            onClick={() => {
-              setQuery("");
-              update({
-                q: null,
-                state: null,
-                cause: null,
-                place: null,
-                folder: null,
-              });
-            }}
-          >
-            <X className="size-3" aria-hidden="true" />
-            {t("Show all", "Tout afficher")}
-          </button>
-        ) : null}
-      </div>
-      {showFilters ? (
-        <div id="fleet-filters" className="flex flex-wrap items-center gap-1.5">
-          <span className="contents md:hidden">
-            {stateChips}
-            {extraChips.length ? (
-              <span className="mx-1 h-4 w-px bg-border-2" aria-hidden="true" />
-            ) : null}
-          </span>
+          {filtered ? (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-small text-[var(--accent-text)]"
+              onClick={() => {
+                setQuery("");
+                update({
+                  q: null,
+                  state: null,
+                  cause: null,
+                  place: null,
+                  folder: null,
+                });
+              }}
+            >
+              <X className="size-3" aria-hidden="true" />
+              {t(
+                `${shown.length} of ${items.length}, show all`,
+                `${shown.length} sur ${items.length}, tout afficher`,
+              )}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {large && showFilters ? (
+        <div id="fleet-filters" className="flex flex-wrap items-center gap-2">
           {extraChips}
         </div>
       ) : null}
@@ -497,35 +482,20 @@ export function FleetBoard({ items }: { items: BoardItem[] }) {
           </p>
         </div>
       ) : view === "columns" ? (
-        <Columns items={shown} now={now} />
+        <Columns items={shown} />
       ) : byPlace || byFolder ? (
         <Grouped
           sections={
             byFolder ? folderGroups(shown, lang) : placeGroups(shown, lang)
           }
-          items={shown}
-          now={now}
-          sort={sort}
-          desc={desc}
-          onSort={(k) => sortBy(k)}
         />
       ) : (
-        <ListCard
-          items={shown}
-          now={now}
-          sort={sort}
-          desc={desc}
-          onSort={(k) => sortBy(k)}
-        />
+        <div className="card overflow-clip">
+          <Rows items={shown} />
+        </div>
       )}
     </section>
   );
-
-  function sortBy(key: SortKey) {
-    if (key === sort)
-      update({ order: params.get("order") === "reverse" ? null : "reverse" });
-    else update({ sort: key === "state" ? null : key, order: null });
-  }
 }
 
 function FilterChip({
@@ -542,179 +512,52 @@ function FilterChip({
   return (
     <button
       type="button"
+      className="chip"
       aria-pressed={on}
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] transition-[background-color,transform] duration-100 active:scale-[0.96] max-md:h-8 max-md:text-[14px]",
-        on
-          ? "bg-[var(--accent-bg)] font-semibold text-fg shadow-[inset_0_0_0_1px_var(--accent)]"
-          : "bg-surface text-fg-2 shadow-[var(--control)] hover:text-fg",
-      )}
     >
       {children}
     </button>
   );
 }
 
-const COLS =
-  "md:grid-cols-[minmax(170px,1.5fr)_minmax(120px,auto)_minmax(84px,1fr)_minmax(84px,1fr)_minmax(84px,1fr)_52px_88px]";
-
-function ListCard(props: ListProps) {
-  return (
-    <div className="card overflow-clip">
-      <ListHeader {...props} />
-      <Rows items={props.items} now={props.now} />
-    </div>
-  );
-}
-
-interface ListProps {
-  items: BoardItem[];
-  now: number;
-  sort: SortKey;
-  desc: boolean;
-  onSort: (key: SortKey) => void;
-}
-
-/** L'en-tête de la liste, collé en haut au défilement ; chaque colonne se trie d'un clic. */
-function ListHeader({ sort, desc, onSort }: ListProps) {
+/** Un NAS par ligne : sa façade, son problème principal, sa place libre, ses deux constantes. */
+function Rows({ items }: { items: BoardItem[] }) {
   const lang = useLocale();
-  const t = (en: string, fr: string) => tr(lang, { en, fr });
-  const head = (key: SortKey | null, label: string, right = false) =>
-    key ? (
-      <button
-        type="button"
-        onClick={() => onSort(key)}
-        aria-label={
-          sort === key
-            ? t(
-                `${label}, sorted ${desc ? "from highest to lowest" : "from lowest to highest"}`,
-                `${label}, trié ${desc ? "du plus grand au plus petit" : "du plus petit au plus grand"}`,
-              )
-            : t(
-                `Sort by ${label.toLocaleLowerCase()}`,
-                `Trier par ${label.toLocaleLowerCase()}`,
-              )
-        }
-        className={cn(
-          "flex items-center gap-1 text-left hover:text-fg",
-          right && "justify-end",
-          sort === key && "font-semibold text-fg",
-        )}
-      >
-        {label}
-        {sort === key ? (
-          <ChevronDown
-            className={cn("size-3 transition-transform", !desc && "rotate-180")}
-            aria-hidden="true"
-          />
-        ) : null}
-      </button>
-    ) : (
-      <span className={cn(right && "text-right")}>{label}</span>
-    );
-  return (
-    <div
-      className={cn(
-        "sticky top-0 z-10 hidden items-center gap-4 border-border-2 border-b-[0.5px] bg-surface/90 px-[18px] py-2 text-[12px] text-fg-3 backdrop-blur-md md:grid",
-        COLS,
-      )}
-    >
-      {head("state", "NAS")}
-      {head(null, t("Lights", "Voyants"))}
-      {head("cpu", t("Processor", "Processeur"))}
-      {head("memory", t("Memory", "Mémoire"))}
-      {head("volume", "Volume")}
-      {head(null, "Temp.", true)}
-      {head("read", t("Read", "Lu"), true)}
-    </div>
-  );
-}
-
-function Rows({ items, now }: { items: BoardItem[]; now: number }) {
-  const lang = useLocale();
-  const t = (en: string, fr: string) => tr(lang, { en, fr });
   return (
     <ul className="m-0 list-none p-0">
       {items.map((i) => (
         <li
           key={i.id}
-          className="row !p-0 [contain-intrinsic-size:auto_56px] [content-visibility:auto]"
+          className="row !p-0 [contain-intrinsic-size:auto_104px] [content-visibility:auto]"
         >
           <Link
             href={nasHref(i.id)}
-            className={cn(
-              "grid w-full grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-[18px] py-3 text-fg hover:bg-[var(--hover)] hover:no-underline active:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] md:gap-y-0 md:py-2.5",
-              COLS,
-            )}
+            className="grid w-full grid-cols-[72px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-[18px] py-4 text-fg hover:bg-[var(--hover)] hover:no-underline active:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] md:grid-cols-[96px_minmax(0,1fr)_minmax(150px,220px)] md:gap-x-6 md:px-6 md:py-5 xl:grid-cols-[96px_minmax(0,1fr)_240px_112px]"
           >
-            <span className="flex min-w-0 items-center gap-2.5 max-md:col-span-2">
-              <span
-                className={cn("dot", GROUP_DOT[i.group])}
-                role="img"
-                aria-label={i.stateLabel}
-                title={i.stateLabel}
-              />
-              <span className="min-w-0">
-                <span className="block truncate font-semibold">{i.name}</span>
-                <span className="meta block truncate">
-                  {[i.place, i.fictive ? t("fictitious", "fictif") : null]
-                    .filter(Boolean)
-                    .join(" · ") || " "}
-                </span>
-                {i.busy ? (
-                  <span className="meta block truncate text-[var(--accent)]">
-                    {i.busy}
-                  </span>
-                ) : null}
-              </span>
-            </span>
-            {/* Un NAS injoignable montre sa dernière lecture, estompée : elle n'est plus sûre. */}
-            <span
-              className={cn(
-                "flex items-center gap-2 max-md:col-span-2",
-                i.group === "unreachable" && "opacity-45",
+            <Drawing item={i} />
+            <Story item={i} />
+            <Space item={i} className="max-md:col-start-2" />
+            <span className="hidden flex-col gap-1 text-right text-small text-fg-3 xl:flex">
+              {i.group === "unreachable" ? null : (
+                <>
+                  {i.cpu === null ? null : (
+                    <span>
+                      <span className="text-fg-2 tabular-nums">
+                        {formatPct(i.cpu, lang)}
+                      </span>{" "}
+                      {tr(lang, { en: "processor", fr: "processeur" })}
+                    </span>
+                  )}
+                  {i.temp === null ? null : (
+                    <span className="text-fg-2 tabular-nums">
+                      {formatTemp(i.temp, lang)}
+                    </span>
+                  )}
+                </>
               )}
-            >
-              <Ring
-                ok={i.green.ok}
-                total={i.green.total}
-                size={26}
-                className="md:hidden"
-              />
-              <LightRow lights={i.lights} />
-            </span>
-            <span
-              className={cn(
-                "col-span-2 grid grid-cols-3 gap-3 md:contents",
-                i.group === "unreachable" && "opacity-45",
-              )}
-            >
-              <MeterCell
-                value={i.cpu}
-                label={t("Processor", "Processeur")}
-                short="CPU"
-              />
-              <MeterCell
-                value={i.ram}
-                label={t("Memory", "Mémoire")}
-                short={t("Mem.", "Mém.")}
-              />
-              <MeterCell
-                value={i.volume}
-                label={t("Fullest volume", "Volume le plus rempli")}
-                short="Vol."
-                warn={i.volumeTone === "ok" ? 101 : 0}
-                crit={i.volumeTone === "crit" ? 0 : 101}
-              />
-            </span>
-            <span className="text-right text-[12.5px] text-fg-2 tabular-nums max-md:hidden">
-              {i.temp === null ? "–" : `${Math.round(i.temp)}°`}
-            </span>
-            <span className="meta text-right max-md:hidden">
-              {readLabel(i.readAt, now, lang)}
             </span>
           </Link>
         </li>
@@ -723,33 +566,94 @@ function Rows({ items, now }: { items: BoardItem[]; now: number }) {
   );
 }
 
-function MeterCell({
-  value,
-  label,
-  short,
-  warn,
-  crit,
-  labelled = false,
-}: {
-  value: number | null;
-  label: string;
-  short: string;
-  warn?: number;
-  crit?: number;
-  /** Toujours étiquetée (cartes des colonnes) ; sinon seulement au téléphone. */
-  labelled?: boolean;
-}) {
+/** La façade, à sa taille : un NAS à deux baies est plus étroit qu'un NAS à huit. */
+function Drawing({ item: i }: { item: BoardItem }) {
   return (
-    <span className="flex min-w-0 flex-col gap-0.5">
-      <span className={cn("meta", !labelled && "md:hidden")}>{short}</span>
-      <Meter value={value} label={label} warn={warn} crit={crit} />
+    <span className="grid place-items-center self-center">
+      <NasFront
+        front={i.front}
+        label={i.frontLabel}
+        className={cn(
+          "h-auto max-h-[56px] max-w-full",
+          i.front.rack ? "w-full" : "w-auto md:max-h-[64px]",
+          i.group === "unreachable" && "opacity-55",
+        )}
+      />
     </span>
   );
 }
 
-function readLabel(at: string | null, now: number, lang: Locale): string {
-  const m = minutesSince(at, now);
-  return m === null ? "–" : m < 1 ? ago(m, lang) : duration(m, lang);
+function Story({ item: i }: { item: BoardItem }) {
+  const lang = useLocale();
+  const aside = [
+    i.place,
+    i.fictive ? tr(lang, { en: "fictitious", fr: "fictif" }) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <span className="flex min-w-0 flex-col gap-1">
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span className="font-semibold text-lead tracking-[-0.01em] md:text-head">
+          {i.name}
+        </span>
+        {aside ? <span className="meta">{aside}</span> : null}
+      </span>
+      <span className="flex items-baseline gap-2 text-body">
+        <span
+          className={cn("dot flex-none -translate-y-px", GROUP_DOT[i.group])}
+          role="img"
+          aria-label={i.stateLabel}
+          title={i.stateLabel}
+        />
+        <span className="min-w-0">{i.trouble}</span>
+      </span>
+      {i.more || i.busy ? (
+        <span className="meta">
+          {i.more}
+          {i.more && i.busy ? " · " : null}
+          {i.busy ? (
+            <span className="text-[var(--accent-text)]">{i.busy}</span>
+          ) : null}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** Le volume le plus rempli : la place qui reste, la jauge, le pourcentage. */
+function Space({
+  item: i,
+  className,
+}: {
+  item: BoardItem;
+  className?: string;
+}) {
+  const lang = useLocale();
+  if (i.volume === null)
+    return (
+      <span className={cn("meta", className)}>
+        {i.group === "unreachable"
+          ? null
+          : tr(lang, { en: "No volume read", fr: "Aucun volume lu" })}
+      </span>
+    );
+  return (
+    <span className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+      <span className="flex items-baseline justify-between gap-3 text-small text-fg-2">
+        <span className="font-semibold text-fg">
+          {i.free || tr(lang, { en: "Fullest volume", fr: "Volume" })}
+        </span>
+        <span className="tabular-nums">{formatPct(i.volume, lang)}</span>
+      </span>
+      <span className="bar h-2" aria-hidden="true">
+        <span
+          className={`fill-${i.group === "unreachable" ? "ok" : i.volumeTone}`}
+          style={{ width: `${Math.max(1, Math.min(100, i.volume))}%` }}
+        />
+      </span>
+    </span>
+  );
 }
 
 type Section = [title: string, items: BoardItem[]];
@@ -777,32 +681,31 @@ function folderGroups(items: BoardItem[], lang: Locale): Section[] {
 }
 
 /** Regroupé par groupe ou par lieu : les groupes tout verts se replient d'eux-mêmes. */
-function Grouped({ sections, ...props }: ListProps & { sections: Section[] }) {
+function Grouped({ sections }: { sections: Section[] }) {
   const lang = useLocale();
-  const groups = sections;
   return (
     <div className="flex flex-col gap-3">
-      {groups.map(([place, items]) => {
+      {sections.map(([title, items]) => {
         const allGreen = items.every((i) => i.group === "ok");
         return (
           <details
-            key={place}
-            open={!allGreen || groups.length === 1}
+            key={title}
+            open={!allGreen || sections.length === 1}
             className="card group overflow-clip"
           >
-            <summary className="flex cursor-pointer list-none items-center gap-3 px-[18px] py-3 [&::-webkit-details-marker]:hidden">
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-[18px] py-3 md:px-6 [&::-webkit-details-marker]:hidden">
               <ChevronDown
                 className="size-4 -rotate-90 text-fg-3 transition-transform duration-200 group-open:rotate-0"
                 aria-hidden="true"
               />
-              <span className="font-semibold">{place}</span>
+              <span className="font-semibold">{title}</span>
               <span className="meta">
                 {items.length} NAS
                 {allGreen
                   ? tr(lang, { en: ", all green", fr: ", tous verts" })
                   : ""}
               </span>
-              <span className="ml-auto flex gap-1">
+              <span className="ml-auto flex gap-2">
                 {STATE_GROUPS.map((g) => {
                   const n = items.filter((i) => i.group === g.id).length;
                   return n ? (
@@ -827,8 +730,7 @@ function Grouped({ sections, ...props }: ListProps & { sections: Section[] }) {
               </span>
             </summary>
             <div className="border-border-2 border-t-[0.5px]">
-              <ListHeader {...props} />
-              <Rows items={items} now={props.now} />
+              <Rows items={items} />
             </div>
           </details>
         );
@@ -837,8 +739,8 @@ function Grouped({ sections, ...props }: ListProps & { sections: Section[] }) {
   );
 }
 
-/** Les colonnes (le « kanban ») : une par groupe d'état, une carte par NAS. */
-function Columns({ items, now }: { items: BoardItem[]; now: number }) {
+/** Les colonnes (le « kanban ») d'un grand parc : une par groupe d'état, une carte par NAS. */
+function Columns({ items }: { items: BoardItem[] }) {
   const lang = useLocale();
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   return (
@@ -852,9 +754,9 @@ function Columns({ items, now }: { items: BoardItem[]; now: number }) {
               `${g.label.en}: ${col.length} NAS`,
               `${g.label.fr} : ${col.length} NAS`,
             )}
-            className="flex min-w-0 flex-col gap-2 rounded-[12px] bg-[var(--segmented)] p-2"
+            className="flex min-w-0 flex-col gap-2 rounded-[14px] bg-[var(--segmented)] p-2"
           >
-            <h3 className="m-0 flex items-center gap-2 px-1.5 pt-1 text-[13px] font-semibold">
+            <h3 className="m-0 flex items-center gap-2 px-1.5 pt-1 font-semibold text-small">
               <span className={cn("dot", GROUP_DOT[g.id])} aria-hidden="true" />
               {g.label[lang]}
               <span className="meta font-normal tabular-nums">
@@ -870,66 +772,10 @@ function Columns({ items, now }: { items: BoardItem[]; now: number }) {
                 <Link
                   key={i.id}
                   href={nasHref(i.id)}
-                  className="card flex flex-col gap-2.5 p-3 text-fg transition-transform duration-100 hover:no-underline active:scale-[0.98] [contain-intrinsic-size:auto_132px] [content-visibility:auto]"
+                  className="card flex flex-col gap-3 p-4 text-fg transition-transform duration-100 hover:no-underline active:scale-[0.98] [contain-intrinsic-size:auto_150px] [content-visibility:auto]"
                 >
-                  <span className="flex items-start justify-between gap-2">
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold">
-                        {i.name}
-                      </span>
-                      <span className="meta block truncate">
-                        {[i.place, readLabel(i.readAt, now, lang)]
-                          .filter((x) => x && x !== "–")
-                          .join(" · ") || " "}
-                      </span>
-                      {i.busy ? (
-                        <span className="meta block truncate text-[var(--accent)]">
-                          {i.busy}
-                        </span>
-                      ) : null}
-                    </span>
-                    <Ring
-                      ok={i.green.ok}
-                      total={i.green.total}
-                      size={30}
-                      className={
-                        i.group === "unreachable" ? "opacity-45" : undefined
-                      }
-                    />
-                  </span>
-                  <LightRow
-                    lights={i.lights}
-                    className={
-                      i.group === "unreachable" ? "opacity-45" : undefined
-                    }
-                  />
-                  <span
-                    className={cn(
-                      "grid grid-cols-3 gap-2",
-                      i.group === "unreachable" && "opacity-45",
-                    )}
-                  >
-                    <MeterCell
-                      value={i.cpu}
-                      label={t("Processor", "Processeur")}
-                      short="CPU"
-                      labelled
-                    />
-                    <MeterCell
-                      value={i.ram}
-                      label={t("Memory", "Mémoire")}
-                      short={t("Mem.", "Mém.")}
-                      labelled
-                    />
-                    <MeterCell
-                      value={i.volume}
-                      label={t("Fullest volume", "Volume le plus rempli")}
-                      short="Vol."
-                      warn={i.volumeTone === "ok" ? 101 : 0}
-                      crit={i.volumeTone === "crit" ? 0 : 101}
-                      labelled
-                    />
-                  </span>
+                  <Story item={i} />
+                  <Space item={i} />
                 </Link>
               ))
             )}

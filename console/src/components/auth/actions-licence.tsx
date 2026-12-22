@@ -80,7 +80,7 @@ export function PlanStep({
   }
 
   const errorLine = error ? (
-    <p role="alert" className="m-0 text-[13.5px] text-crit-text">
+    <p role="alert" className="m-0 text-small text-crit-text">
       {error}
     </p>
   ) : null;
@@ -90,7 +90,7 @@ export function PlanStep({
       <div className="flex flex-col gap-2">
         <p className="srow-d m-0">
           {t(
-            `${licence.plan === "perso" ? "Perso" : "Pro"}, on this hub (${licence.label ?? "Fulmar"}): ${licence.granted.length} of ${licence.nasLimit ?? 0} places used.`,
+            `${licence.plan === "perso" ? "Personal" : "Pro"}, on this hub (${licence.label ?? "Fulmar"}): ${licence.granted.length} of ${licence.nasLimit ?? 0} places used.`,
             `${licence.plan === "perso" ? "Perso" : "Pro"}, sur ce hub (${licence.label ?? "Fulmar"}) : ${licence.granted.length} place${licence.granted.length > 1 ? "s" : ""} prise${licence.granted.length > 1 ? "s" : ""} sur ${licence.nasLimit ?? 0}.`,
           )}{" "}
           {licence.valid && until
@@ -104,7 +104,7 @@ export function PlanStep({
               )}
         </p>
         {licence.waiting.length ? (
-          <p className="m-0 text-[13px] text-warn-text">
+          <p className="m-0 text-small text-warn-text">
             {t(
               `${licence.waiting.length} NAS wait for a place: a NAS you remove frees its place after fourteen days.`,
               `${licence.waiting.length} NAS attendent une place : un NAS retiré libère la sienne au bout de quatorze jours.`,
@@ -142,7 +142,7 @@ export function PlanStep({
     <div className="flex flex-col gap-3">
       <p className="srow-d m-0">
         {t(
-          "Seeing is free, forever. Acting from here comes with Perso or Pro.",
+          "Seeing is free, forever. Acting from here comes with Personal or Pro.",
           "Voir est gratuit, pour toujours. Agir d'ici vient avec Perso ou Pro.",
         )}
       </p>
@@ -183,7 +183,7 @@ export function PlanStep({
           <div className="flex gap-2">
             <button
               type="submit"
-              className="btn btn-primary h-9 px-4 text-[13.5px]"
+              className="btn btn-primary h-9 px-4 text-small"
               disabled={busy}
             >
               {t("Send the code", "Envoyer le code")}
@@ -232,7 +232,7 @@ export function PlanStep({
           <div className="flex gap-2">
             <button
               type="submit"
-              className="btn btn-primary h-9 px-4 text-[13.5px]"
+              className="btn btn-primary h-9 px-4 text-small"
               disabled={busy}
             >
               {t("Add the plan", "Ajouter l'abonnement")}

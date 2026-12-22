@@ -319,7 +319,7 @@ def reason_text(reason: str, lang: Lang) -> str:
             arg,
             (
                 "aucun jeton valable : les actions viennent avec Perso ou Pro",
-                "no valid token: actions come with Perso or Pro",
+                "no valid token: actions come with Personal or Pro",
             ),
         )
         return say(lang, fr=fr, en=en)

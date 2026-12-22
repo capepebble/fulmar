@@ -1,10 +1,12 @@
 """Le bilan du mois (conception 2026-11-26-bilan-du-mois) : le journal des verdicts, puis
 `report.month` sur un historique, un journal et des mises à jour construits."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from nas_agent.aside import Aside
 from nas_agent.catalog.ops import build_catalog
 from nas_agent.engine import Engine, OpError
 from nas_agent.history import HistoryStore
@@ -192,3 +194,34 @@ async def test_a_first_reading_is_not_an_incident_the_next_month_either(audit, s
     assert incidents == [("backup.task_result", None)]
     # access.ssh reste visible, dans l'état de fin.
     assert "access.ssh" in {f["id"] for f in env.data["end_state"]["failing"]}
+
+
+async def test_what_is_set_aside_leaves_the_report_counts(audit, settings, conn):
+    """Un contrôle ignoré n'est ni un incident ni un échec du mois ; un contrôle remis à plus tard
+    reste un incident, sans compter dans l'état de fin."""
+    log = VerdictLog(conn)
+    checks = ("access.ssh", "access.telnet", "ups.configured")
+    log.observe([(c, "ok") for c in checks], NOV + timedelta(days=2))
+    aside = {"access.ssh": "ignored", "ups.configured": "later"}
+    log.observe([(c, "failed") for c in checks], NOV + timedelta(days=20), aside)
+    ignoring = replace(settings, aside=Aside(here=frozenset({"access.ssh"})))
+    params = {"month": "2026-11"}
+    seen = []
+    for source, day in (("current", 26), ("frozen", 32)):
+        at = NOV + timedelta(days=day)
+        if source == "frozen":
+            log.observe([(c, "ok") for c in checks], at)
+        engine = Engine(build_catalog(), FakeDsm({}), audit, ignoring, wall_clock=lambda at=at: at)
+        engine.verdicts = log
+        env = await engine.run(
+            "report.month", params, principal("audit:checks"), channel="rest", client_ip=None
+        )
+        end = env.data["end_state"]
+        assert (end["source"], end["failed"], end["aside"]) == (source, 1, 2)
+        assert {f["id"]: f["aside"] for f in end["failing"]} == {
+            "access.ssh": "ignored",
+            "access.telnet": None,
+            "ups.configured": "later",
+        }
+        seen.append([i["check_id"] for i in env.data["incidents"]])
+    assert seen == [["access.telnet", "ups.configured"]] * 2

@@ -1,11 +1,14 @@
 """DSM muet : l'état des alertes sonne même quand plus rien ne se lit (2026-11-26)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from nas_agent.aside import Aside
 from nas_agent.catalog.ops import build_catalog
 from nas_agent.dsm.gateway import DsmUnreachable
 from nas_agent.engine import Engine
 from nas_agent.history import FailingRead, HistoryStore
+from nas_agent.relay.alerts import Memory, detect
 from nas_agent.relay.state import build_state
 
 T = datetime(2026, 11, 26, 14, 0, tzinfo=UTC)
@@ -46,3 +49,35 @@ async def test_silent_dsm_rings_without_the_audit(audit, settings, tmp_path):
 async def test_a_short_silence_does_not_ring(audit, settings, tmp_path):
     state = await state_with(audit, settings, tmp_path, 2)
     assert state.checks["system.reachable"][0] == "ok"
+
+
+async def test_a_nas_switched_off_on_purpose_stays_quiet(audit, settings, tmp_path):
+    """« En ligne » ignoré (un NAS éteint la nuit) : son silence ne sonne pas, son retour non plus."""
+    ignored = replace(settings, aside=Aside(here=frozenset({"system.reachable"})))
+    memory = Memory()
+    memory.started, memory.checks = True, {"system.reachable": "ok"}
+    silent = await state_with(audit, ignored, tmp_path, 12)
+    assert silent.checks["system.reachable"][0] == "failed"
+    assert detect(silent, memory, T, "fr") == []
+    (check,) = [c for c in silent.content["checks"] if c["id"] == "system.reachable"]
+    assert check["aside"] is not None
+    # Sans rien d'ignoré, il sonne.
+    memory.checks = {"system.reachable": "ok"}
+    (event,) = detect(await state_with(audit, settings, tmp_path, 12), memory, T, "fr")
+    assert (event["level"], event["ring"]) == ("critical", True)
+
+
+async def test_a_hub_restart_does_not_call_a_silent_nas_back(audit, settings, tmp_path):
+    """Hub redémarré (mise à jour) pendant qu'un NAS est muet : son délai de grâce ne dit pas
+    « rétabli », et l'alerte déjà donnée ne retombe pas cinq minutes plus tard (2026-12-22)."""
+    memory = Memory()
+    memory.started, memory.checks = True, {"system.reachable": "failed"}
+    assert detect(await state_with(audit, settings, tmp_path, 1), memory, T, "fr") == []
+    assert detect(await state_with(audit, settings, tmp_path, 6), memory, T, "fr") == []
+    assert memory.checks["system.reachable"] == "failed"
+    # Un NAS dont le hub ne savait encore rien sonne toujours s'il reste muet.
+    memory = Memory()
+    memory.started = True
+    detect(await state_with(audit, settings, tmp_path, 1), memory, T, "fr")
+    (event,) = detect(await state_with(audit, settings, tmp_path, 6), memory, T, "fr")
+    assert event["level"] == "critical"

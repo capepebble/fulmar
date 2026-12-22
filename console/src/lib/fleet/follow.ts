@@ -20,15 +20,15 @@ export function isFollowed(
   );
 }
 
-/** Le NAS avec ses contrôles marqués suivis ou non ; le même objet s'il n'y a rien à marquer. */
+/** Le NAS avec les contrôles qu'on ne suit plus marqués ; le même objet s'il n'y a rien à marquer. */
 export function applyFollow(nas: Nas, rules: readonly FollowRule[]): Nas {
   if (rules.length === 0) return nas;
   let changed = false;
   const checks = nas.checks.map((c) => {
-    const followed = isFollowed(rules, nas.id, c.id);
-    if (followed === (c.followed !== false)) return c;
+    // Ce que le hub a mis de côté le reste : une règle d'ici retire, elle ne reprend jamais.
+    if (c.followed === false || isFollowed(rules, nas.id, c.id)) return c;
     changed = true;
-    return { ...c, followed };
+    return { ...c, followed: false };
   });
   return changed ? { ...nas, checks } : nas;
 }

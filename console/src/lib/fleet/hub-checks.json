@@ -1,0 +1,1196 @@
+[
+  {
+    "id": "system.reachable",
+    "severity": "high",
+    "sources": ["system.info"],
+    "title": {
+      "en": "NAS reachable",
+      "fr": "NAS joignable"
+    },
+    "expected": {
+      "en": "The NAS sends its readings to the engine; an alert after 5 min of silence.",
+      "fr": "Le NAS envoie ses relevés au moteur ; une alerte au bout de 5 min de silence."
+    },
+    "advice": {
+      "en": "Check that the NAS is on and connected (cable, router, power cut); in DSM, that the “Fulmar” task exists, is enabled, runs as root and has been run (Control Panel, Task Scheduler); that the NAS reaches the engine's deposit address (firewall, published port). If the NAS is in another tailnet than the engine, also share the engine's machine with the NAS's account and allow autogroup:shared to it on the deposit port only.",
+      "fr": "Vérifier que le NAS est allumé et sur le réseau (câble, box, coupure de courant) ; dans DSM, que la tâche « Fulmar » existe, activée, avec l'utilisateur root, et a été exécutée (Panneau de configuration, Planificateur de tâches) ; que le NAS joint l'adresse de dépôt du moteur (pare-feu, port publié). Si le NAS est dans un autre tailnet que le moteur, partager aussi la machine du moteur avec le compte du NAS et autoriser autogroup:shared vers elle sur le seul port de dépôt."
+    },
+    "why": {
+      "en": "A silent NAS is no longer watched: an outage or a failing disk goes unnoticed.",
+      "fr": "Un NAS muet n'est plus surveillé : une panne ou un disque qui lâche passent inaperçus."
+    },
+    "caution": null
+  },
+  {
+    "id": "system.releveur",
+    "severity": "medium",
+    "sources": ["agent.releveur"],
+    "title": {
+      "en": "Fulmar task",
+      "fr": "Tâche Fulmar"
+    },
+    "expected": {
+      "en": "The NAS's “Fulmar” task runs this version's program.",
+      "fr": "La tâche « Fulmar » du NAS fait tourner le programme de cette version."
+    },
+    "advice": {
+      "en": "Replace the task's text, once: in this NAS's Settings, “Replace the text…”; then in DSM (Control Panel, Task Scheduler), paste it in place of the old one in the “Fulmar” task, OK, and Run the task. The old text keeps working until then; the NAS stays in the fleet.",
+      "fr": "Remplacer le texte de la tâche, une seule fois : dans les Réglages de ce NAS, « Remplacer le texte… » ; puis dans DSM (Panneau de configuration, Planificateur de tâches), le coller à la place de l'ancien dans la tâche « Fulmar », OK, et exécuter la tâche. L'ancien texte vaut jusque-là ; le NAS reste dans le parc."
+    },
+    "why": {
+      "en": "A task from an earlier version works, but misses Fulmar's new features and fixes.",
+      "fr": "Une tâche d'une version précédente fonctionne, mais ne reçoit pas les nouveautés de Fulmar, ni ses corrections."
+    },
+    "caution": null
+  },
+  {
+    "id": "system.cpu",
+    "severity": "medium",
+    "sources": ["system.utilization"],
+    "title": {
+      "en": "Processor",
+      "fr": "Processeur"
+    },
+    "expected": {
+      "en": "Processor below 90% on average over 15 min.",
+      "fr": "Processeur sous 90 % en moyenne sur 15 min."
+    },
+    "advice": {
+      "en": "Open Resource Monitor (DSM main menu) to see what keeps the processor busy: a container, photo or media indexing, a backup. Stop it, or reschedule it at night.",
+      "fr": "Ouvrir le Moniteur de ressources (menu principal de DSM) pour voir ce qui occupe le processeur : un conteneur, l'indexation des photos ou des médias, une sauvegarde. L'arrêter, ou le replanifier la nuit."
+    },
+    "why": {
+      "en": "A saturated processor slows everything down: shares, backups, apps.",
+      "fr": "Un processeur saturé ralentit tout : partages, sauvegardes, applications."
+    },
+    "caution": null
+  },
+  {
+    "id": "system.memory",
+    "severity": "medium",
+    "sources": ["system.utilization"],
+    "title": {
+      "en": "Memory",
+      "fr": "Mémoire"
+    },
+    "expected": {
+      "en": "Memory below 90% on average over 15 min.",
+      "fr": "Mémoire sous 90 % en moyenne sur 15 min."
+    },
+    "advice": {
+      "en": "Stop what is not needed (packages, containers) or add memory: a NAS short of memory swaps to its disks and slows down.",
+      "fr": "Arrêter ce qui ne sert pas (paquets, conteneurs) ou ajouter de la mémoire : un NAS à court de mémoire écrit sur ses disques et ralentit."
+    },
+    "why": {
+      "en": "Short of memory, the NAS swaps to its disks: everything slows down and the disks wear.",
+      "fr": "Sans mémoire libre, le NAS écrit sur ses disques pour compenser : tout ralentit et les disques s'usent."
+    },
+    "caution": null
+  },
+  {
+    "id": "system.temperature",
+    "severity": "high",
+    "sources": ["system.info", "storage.overview"],
+    "title": {
+      "en": "Temperatures",
+      "fr": "Températures"
+    },
+    "expected": {
+      "en": "Disks below 50 °C (failure at 60 °C), system below 70 °C.",
+      "fr": "Disques sous 50 °C (échec à 60 °C), système sous 70 °C."
+    },
+    "advice": {
+      "en": "Clear the vents, dust the NAS, check the fans and the room: heat wears disks out.",
+      "fr": "Dégager les aérations, dépoussiérer, vérifier les ventilateurs et la pièce : la chaleur use les disques."
+    },
+    "why": {
+      "en": "Heat wears disks out much faster and can force an emergency shutdown.",
+      "fr": "La chaleur use les disques bien plus vite et peut forcer un arrêt d'urgence."
+    },
+    "caution": null
+  },
+  {
+    "id": "system.ntp",
+    "severity": "medium",
+    "sources": ["system.time"],
+    "title": {
+      "en": "NAS clock",
+      "fr": "Heure du NAS"
+    },
+    "expected": {
+      "en": "Clock synchronized with an NTP server.",
+      "fr": "Heure synchronisée avec un serveur NTP."
+    },
+    "advice": {
+      "en": "Turn on synchronization with an NTP server (Control Panel, Regional Options, Time).",
+      "fr": "Activer la synchronisation avec un serveur NTP (Panneau de configuration, Options régionales, Heure)."
+    },
+    "why": {
+      "en": "A wrong clock garbles logs, schedules and certificates.",
+      "fr": "Une horloge fausse brouille les journaux, les planifications et les certificats."
+    },
+    "caution": null
+  },
+  {
+    "id": "updates.dsm",
+    "severity": "high",
+    "sources": ["dsm.update"],
+    "title": {
+      "en": "DSM up to date",
+      "fr": "DSM à jour"
+    },
+    "expected": {
+      "en": "DSM up to date within its major version.",
+      "fr": "DSM à jour dans sa version majeure."
+    },
+    "advice": {
+      "en": "Install the DSM update after a backup (Control Panel, Update & Restore).",
+      "fr": "Installer la mise à jour de DSM après une sauvegarde (Panneau de configuration, Mise à jour et restauration)."
+    },
+    "why": {
+      "en": "DSM updates close known flaws, which attackers exploit.",
+      "fr": "Les mises à jour de DSM ferment des failles connues, que les attaquants exploitent."
+    },
+    "caution": {
+      "en": "The NAS restarts: about ten minutes without shares or services. Back up first, at a quiet time.",
+      "fr": "Le NAS redémarre : une dizaine de minutes sans partages ni services. Sauvegarde d'abord, à une heure calme."
+    }
+  },
+  {
+    "id": "updates.packages",
+    "severity": "medium",
+    "sources": ["packages.list"],
+    "title": {
+      "en": "Packages up to date",
+      "fr": "Paquets à jour"
+    },
+    "expected": {
+      "en": "Packages up to date.",
+      "fr": "Paquets à jour."
+    },
+    "advice": {
+      "en": "Update the packages in Package Center, or turn on their automatic updates.",
+      "fr": "Mettre à jour les paquets dans le Centre de paquets, ou activer leur mise à jour automatique."
+    },
+    "why": {
+      "en": "An outdated package keeps flaws and bugs that have since been fixed.",
+      "fr": "Un paquet en retard garde ses failles et ses bogues corrigés depuis."
+    },
+    "caution": {
+      "en": "Each updated package restarts: a short break in its service.",
+      "fr": "Chaque paquet mis à jour redémarre : une brève coupure de son service."
+    }
+  },
+  {
+    "id": "updates.reboot",
+    "severity": "medium",
+    "sources": ["dsm.update"],
+    "title": {
+      "en": "Restart pending",
+      "fr": "Redémarrage en attente"
+    },
+    "expected": {
+      "en": "No update waiting for a restart.",
+      "fr": "Aucune mise à jour n'attend de redémarrage."
+    },
+    "advice": {
+      "en": "Restart the NAS at a quiet time, after a backup.",
+      "fr": "Redémarrer le NAS à un moment calme, après une sauvegarde."
+    },
+    "why": {
+      "en": "An installed update only protects once the NAS has restarted.",
+      "fr": "Une mise à jour installée ne protège qu'après le redémarrage."
+    },
+    "caution": {
+      "en": "During the restart, no shares or services for a few minutes.",
+      "fr": "Pendant le redémarrage, plus de partages ni de services pendant quelques minutes."
+    }
+  },
+  {
+    "id": "updates.advisories",
+    "severity": "high",
+    "sources": ["updates.synology", "dsm.update"],
+    "title": {
+      "en": "Known Synology flaws",
+      "fr": "Failles connues de Synology"
+    },
+    "expected": {
+      "en": "No flaw published by Synology affects the DSM version or the installed packages.",
+      "fr": "Aucune faille publiée par Synology ne touche la version de DSM ni les paquets installés."
+    },
+    "advice": {
+      "en": "Install the update that fixes it (Control Panel, Update & Restore; Package Center for a package), critical flaws first.",
+      "fr": "Installer la mise à jour qui corrige (Panneau de configuration, Mise à jour et restauration ; Centre de paquets pour un paquet), en commençant par les failles critiques."
+    },
+    "why": {
+      "en": "Synology has published these flaws: everyone knows them, attackers included.",
+      "fr": "Synology a publié ces failles : elles sont connues de tous, attaquants compris."
+    },
+    "caution": {
+      "en": "A DSM update restarts the NAS: about ten minutes without service.",
+      "fr": "Une mise à jour de DSM redémarre le NAS : une dizaine de minutes sans service."
+    }
+  },
+  {
+    "id": "updates.lifecycle",
+    "severity": "high",
+    "sources": ["updates.synology"],
+    "title": {
+      "en": "Model support by Synology",
+      "fr": "Suivi du modèle par Synology"
+    },
+    "expected": {
+      "en": "Synology still publishes updates for this model.",
+      "fr": "Synology publie encore des mises à jour pour ce modèle."
+    },
+    "advice": {
+      "en": "Replace this NAS; until then, cut it off from the Internet (QuickConnect, ports open on the router) and keep a backup off it.",
+      "fr": "Remplacer ce NAS ; d'ici là, le couper d'Internet (QuickConnect, ports ouverts sur la box) et garder une sauvegarde hors de lui."
+    },
+    "why": {
+      "en": "A model Synology no longer supports gets no more security fixes.",
+      "fr": "Un modèle que Synology ne suit plus ne reçoit plus de correctifs de sécurité."
+    },
+    "caution": null
+  },
+  {
+    "id": "accounts.admin_two_factor",
+    "severity": "high",
+    "sources": ["users.list", "security.settings"],
+    "title": {
+      "en": "Two-factor authentication for administrators",
+      "fr": "Double authentification des administrateurs"
+    },
+    "expected": {
+      "en": "Every active administrator has two-factor authentication.",
+      "fr": "Tous les administrateurs actifs ont la double authentification."
+    },
+    "advice": {
+      "en": "Turn on two-factor authentication for each administrator account, then enforce it for administrators (Control Panel, Security, Account). Fulmar has no account: nothing on its side gets locked out.",
+      "fr": "Activer la double authentification sur chaque compte administrateur, puis l'imposer aux administrateurs (Panneau de configuration, Sécurité, Compte). Fulmar n'a pas de compte : rien de son côté ne s'en trouve bloqué."
+    },
+    "why": {
+      "en": "A stolen administrator password is enough to wipe everything; two-factor authentication stops that.",
+      "fr": "Un mot de passe d'administrateur volé suffit à tout effacer ; la double authentification l'en empêche."
+    },
+    "caution": {
+      "en": "Before enforcing it, each administrator must have set it up on their phone, or they can no longer sign in to DSM.",
+      "fr": "Avant d'imposer la double authentification, chaque administrateur doit l'avoir configurée sur son téléphone, sinon il ne pourra plus ouvrir DSM."
+    }
+  },
+  {
+    "id": "accounts.builtin_admin",
+    "severity": "high",
+    "sources": ["users.list"],
+    "title": {
+      "en": "Built-in “admin” account",
+      "fr": "Compte « admin » d'origine"
+    },
+    "expected": {
+      "en": "Built-in “admin” account disabled.",
+      "fr": "Compte « admin » d'origine désactivé."
+    },
+    "advice": {
+      "en": "Disable the built-in “admin” account, after checking that another administrator exists (Control Panel, User & Group).",
+      "fr": "Désactiver le compte « admin » d'origine, après avoir vérifié qu'un autre administrateur existe (Panneau de configuration, Utilisateur et groupe)."
+    },
+    "why": {
+      "en": "“admin” is the first name robots try: disabling it closes one door.",
+      "fr": "« admin » est le premier nom que les robots essaient : le désactiver leur retire une porte."
+    },
+    "caution": {
+      "en": "First check that another administrator account works, by signing in with it.",
+      "fr": "Vérifier d'abord qu'un autre compte administrateur fonctionne, en vous y connectant."
+    }
+  },
+  {
+    "id": "accounts.guest",
+    "severity": "medium",
+    "sources": ["users.list"],
+    "title": {
+      "en": "“guest” account",
+      "fr": "Compte « guest »"
+    },
+    "expected": {
+      "en": "“guest” account disabled.",
+      "fr": "Compte « guest » désactivé."
+    },
+    "advice": {
+      "en": "Disable the “guest” account (Control Panel, User & Group).",
+      "fr": "Désactiver le compte « guest » (Panneau de configuration, Utilisateur et groupe)."
+    },
+    "why": {
+      "en": "The “guest” account opens folders without a password.",
+      "fr": "Le compte « guest » ouvre des dossiers sans mot de passe."
+    },
+    "caution": null
+  },
+  {
+    "id": "accounts.password_policy",
+    "severity": "medium",
+    "sources": ["security.settings"],
+    "title": {
+      "en": "Passwords",
+      "fr": "Mots de passe"
+    },
+    "expected": {
+      "en": "At least 10 characters, common passwords refused.",
+      "fr": "Au moins 10 caractères, mots de passe courants refusés."
+    },
+    "advice": {
+      "en": "Harden the policy (Control Panel, User & Group, Advanced): at least 12 characters, and refuse common passwords.",
+      "fr": "Durcir la politique (Panneau de configuration, Utilisateur et groupe, Avancé) : au moins 12 caractères, et refuser les mots de passe courants."
+    },
+    "why": {
+      "en": "Short or common passwords are guessed within hours.",
+      "fr": "Des mots de passe courts ou courants se devinent en quelques heures."
+    },
+    "caution": {
+      "en": "The rule applies at the next password change: current passwords keep working.",
+      "fr": "La règle vaut au prochain changement de mot de passe : les mots de passe actuels restent valables."
+    }
+  },
+  {
+    "id": "accounts.protection",
+    "severity": "medium",
+    "sources": ["security.settings"],
+    "title": {
+      "en": "Account protection",
+      "fr": "Protection des comptes"
+    },
+    "expected": {
+      "en": "An account is blocked after repeated failures.",
+      "fr": "Un compte se bloque après des échecs répétés."
+    },
+    "advice": {
+      "en": "Turn account protection on (Control Panel, Security, Account).",
+      "fr": "Activer la protection des comptes (Panneau de configuration, Sécurité, Compte)."
+    },
+    "why": {
+      "en": "Account protection locks an account under a flood of wrong passwords.",
+      "fr": "La protection des comptes bloque un compte assailli de mauvais mots de passe."
+    },
+    "caution": null
+  },
+  {
+    "id": "access.ssh",
+    "severity": "medium",
+    "sources": ["security.settings"],
+    "title": {
+      "en": "SSH",
+      "fr": "SSH"
+    },
+    "expected": {
+      "en": "SSH off when not in use.",
+      "fr": "SSH coupé quand il ne sert pas."
+    },
+    "advice": {
+      "en": "Turn SSH off if you don’t use it (Control Panel, Terminal & SNMP); otherwise allow keys only, change port 22 and filter it with the firewall.",
+      "fr": "Couper SSH s'il ne sert pas (Panneau de configuration, Terminal et SNMP) ; sinon le réserver aux clés, changer le port 22 et le filtrer par le pare-feu."
+    },
+    "why": {
+      "en": "SSH gives control of the system: open without need, it is one more door.",
+      "fr": "SSH donne la main sur le système : ouvert sans besoin, c'est une porte de plus."
+    },
+    "caution": {
+      "en": "Whatever goes through SSH stops: rsync backups, scripts, your own command-line access.",
+      "fr": "Ce qui passe par SSH s'arrête : sauvegardes rsync, scripts, votre propre accès en ligne de commande."
+    }
+  },
+  {
+    "id": "access.telnet",
+    "severity": "high",
+    "sources": ["security.settings"],
+    "title": {
+      "en": "Telnet",
+      "fr": "Telnet"
+    },
+    "expected": {
+      "en": "Telnet off.",
+      "fr": "Telnet coupé."
+    },
+    "advice": {
+      "en": "Turn Telnet off: it sends passwords in clear text (Control Panel, Terminal & SNMP).",
+      "fr": "Couper Telnet, qui transmet les mots de passe en clair (Panneau de configuration, Terminal et SNMP)."
+    },
+    "why": {
+      "en": "Telnet sends passwords in clear text, readable by anyone listening on the network.",
+      "fr": "Telnet transmet les mots de passe en clair, lisibles par quiconque écoute le réseau."
+    },
+    "caution": null
+  },
+  {
+    "id": "access.firewall",
+    "severity": "medium",
+    "sources": ["security.settings"],
+    "title": {
+      "en": "Firewall",
+      "fr": "Pare-feu"
+    },
+    "expected": {
+      "en": "Firewall on.",
+      "fr": "Pare-feu actif."
+    },
+    "advice": {
+      "en": "1. Control Panel, Security, Firewall: edit the profile's rules. 2. First allow your local network and the ports in use (DSM 5000 and 5001, SMB shares, the hub's deposit address if it lives elsewhere), then deny the rest. 3. Tick “Enable firewall”, apply, and check from another device.",
+      "fr": "1. Panneau de configuration, Sécurité, Pare-feu : modifier les règles du profil. 2. Autoriser d'abord votre réseau local et les ports utilisés (DSM 5000 et 5001, partages SMB, adresse de dépôt du hub s'il est ailleurs), puis refuser le reste. 3. Cocher « Activer le pare-feu », appliquer, et vérifier depuis un autre appareil."
+    },
+    "why": {
+      "en": "Without a firewall, every open service answers whoever asks.",
+      "fr": "Sans pare-feu, chaque service ouvert répond à qui le demande."
+    },
+    "caution": {
+      "en": "A wrong profile locks you out: allow your own network and DSM's ports first, and test from another device before closing your session.",
+      "fr": "Un profil mal fait vous enferme dehors : autorisez d'abord votre réseau et les ports de DSM, et testez depuis un autre appareil avant de fermer votre session."
+    }
+  },
+  {
+    "id": "access.auto_block",
+    "severity": "medium",
+    "sources": ["security.settings"],
+    "title": {
+      "en": "Auto block",
+      "fr": "Blocage automatique"
+    },
+    "expected": {
+      "en": "Automatic blocking of addresses on.",
+      "fr": "Blocage automatique des adresses actif."
+    },
+    "advice": {
+      "en": "Turn on auto block (Control Panel, Security, Protection).",
+      "fr": "Activer le blocage automatique (Panneau de configuration, Sécurité, Protection)."
+    },
+    "why": {
+      "en": "Auto block stops robots that try passwords one after another.",
+      "fr": "Le blocage automatique arrête les robots qui essaient des mots de passe à la chaîne."
+    },
+    "caution": {
+      "en": "A user who mistypes a password can be blocked: add your trusted networks to the allow list.",
+      "fr": "Un utilisateur qui se trompe de mot de passe peut être bloqué : ajoutez vos réseaux de confiance à la liste d'autorisation."
+    }
+  },
+  {
+    "id": "access.quickconnect",
+    "severity": "info",
+    "sources": ["security.settings"],
+    "title": {
+      "en": "QuickConnect",
+      "fr": "QuickConnect"
+    },
+    "expected": {
+      "en": "QuickConnect off when not in use.",
+      "fr": "QuickConnect coupé s'il ne sert pas."
+    },
+    "advice": {
+      "en": "If unused: Control Panel, External Access, QuickConnect, untick “Enable QuickConnect”. If used: in the advanced settings, keep only the services you use.",
+      "fr": "S'il ne sert pas : Panneau de configuration, Accès externe, QuickConnect, décocher « Activer QuickConnect ». S'il sert : dans les paramètres avancés, ne laisser que les services utilisés."
+    },
+    "why": {
+      "en": "QuickConnect makes DSM reachable from the Internet through Synology's relays.",
+      "fr": "QuickConnect rend DSM joignable depuis Internet par les relais de Synology."
+    },
+    "caution": {
+      "en": "Synology apps that go through QuickConnect (phone, remote access) will no longer connect.",
+      "fr": "Les applis de Synology qui passent par QuickConnect (téléphone, accès à distance) ne se connecteront plus."
+    }
+  },
+  {
+    "id": "access.smb1",
+    "severity": "high",
+    "sources": ["services.list"],
+    "title": {
+      "en": "SMB1",
+      "fr": "SMB1"
+    },
+    "expected": {
+      "en": "SMB1 and NTLMv1 refused.",
+      "fr": "SMB1 et NTLMv1 refusés."
+    },
+    "advice": {
+      "en": "Set the minimum SMB protocol to SMB2 (Control Panel, File Services, SMB, Advanced Settings).",
+      "fr": "Passer le protocole SMB minimal à SMB2 (Panneau de configuration, Services de fichiers, SMB, Paramètres avancés)."
+    },
+    "why": {
+      "en": "SMB1 is the protocol through which the WannaCry and NotPetya ransomware spread.",
+      "fr": "SMB1 est le protocole par lequel les rançongiciels WannaCry et NotPetya se sont propagés."
+    },
+    "caution": {
+      "en": "Very old devices (scanners, printers, media players, Windows XP) can no longer write to the NAS.",
+      "fr": "Les appareils très anciens (scanners, imprimantes, lecteurs multimédias, Windows XP) ne pourront plus écrire sur le NAS."
+    }
+  },
+  {
+    "id": "access.cleartext",
+    "severity": "medium",
+    "sources": ["services.list"],
+    "title": {
+      "en": "Unencrypted services",
+      "fr": "Services sans chiffrement"
+    },
+    "expected": {
+      "en": "No FTP without TLS, rsync in daemon mode, SNMP v1 or v2c, or AFP.",
+      "fr": "Ni FTP sans TLS, ni rsync en mode démon, ni SNMP v1 ou v2c, ni AFP."
+    },
+    "advice": {
+      "en": "Replace FTP with FTPS or SFTP, rsync with rsync over SSH, SNMP v1/v2c with SNMP v3, AFP with SMB (Control Panel, File Services, Terminal & SNMP).",
+      "fr": "Remplacer FTP par FTPS ou SFTP, rsync par rsync sur SSH, SNMP v1/v2c par SNMP v3, AFP par SMB (Panneau de configuration, Services de fichiers, Terminal et SNMP)."
+    },
+    "why": {
+      "en": "These services send passwords and data in clear text over the network.",
+      "fr": "Ces services transmettent mots de passe et données en clair sur le réseau."
+    },
+    "caution": {
+      "en": "Devices and scripts that use these services must be set to their encrypted version.",
+      "fr": "Les appareils et scripts qui utilisent ces services sont à régler sur leur version chiffrée."
+    }
+  },
+  {
+    "id": "access.https",
+    "severity": "medium",
+    "sources": ["services.list"],
+    "title": {
+      "en": "DSM over HTTPS",
+      "fr": "DSM en HTTPS"
+    },
+    "expected": {
+      "en": "DSM redirects HTTP to HTTPS.",
+      "fr": "DSM redirige HTTP vers HTTPS."
+    },
+    "advice": {
+      "en": "Turn on automatic redirection to HTTPS (Control Panel, Login Portal, DSM).",
+      "fr": "Activer la redirection automatique vers HTTPS (Panneau de configuration, Portail de connexion, DSM)."
+    },
+    "why": {
+      "en": "Without HTTPS, the DSM password crosses the network in clear text.",
+      "fr": "Sans HTTPS, le mot de passe de DSM traverse le réseau en clair."
+    },
+    "caution": {
+      "en": "http:// bookmarks are redirected; an app set to port 5000 must move to 5001.",
+      "fr": "Les favoris en http:// sont redirigés ; une appli réglée sur le port 5000 est à passer sur 5001."
+    }
+  },
+  {
+    "id": "access.logins",
+    "severity": "high",
+    "sources": ["security.logins"],
+    "title": {
+      "en": "Failed sign-ins",
+      "fr": "Échecs de connexion"
+    },
+    "expected": {
+      "en": "Fewer than 10 failures in 24 h, never 20 within 10 minutes.",
+      "fr": "Moins de 10 échecs en 24 h, jamais 20 en 10 minutes."
+    },
+    "advice": {
+      "en": "See where the attempts come from (Log Center, Connections); block the address, close the Internet access it uses, enforce two-factor authentication.",
+      "fr": "Voir d'où viennent les essais (Centre des journaux, Connexions) ; bloquer l'adresse, fermer l'accès depuis Internet qu'elle utilise, imposer la double authentification."
+    },
+    "why": {
+      "en": "A series of failures is often someone guessing a password.",
+      "fr": "Des échecs en série, c'est souvent quelqu'un qui cherche un mot de passe."
+    },
+    "caution": null
+  },
+  {
+    "id": "certificates.validity",
+    "severity": "high",
+    "sources": ["certificates.list"],
+    "title": {
+      "en": "Certificates",
+      "fr": "Certificats"
+    },
+    "expected": {
+      "en": "Certificates in use valid for more than 30 days.",
+      "fr": "Certificats utilisés valides plus de 30 jours."
+    },
+    "advice": {
+      "en": "Renew the certificate, or let DSM renew it (Let’s Encrypt), and check the services that use it (Control Panel, Security, Certificate).",
+      "fr": "Renouveler le certificat, ou laisser DSM le renouveler (Let's Encrypt), et vérifier les services qui l'emploient (Panneau de configuration, Sécurité, Certificat)."
+    },
+    "why": {
+      "en": "An expired certificate makes browsers show warnings and can break apps and mail.",
+      "fr": "Un certificat expiré fait afficher des alertes aux navigateurs et peut couper les applications et la messagerie."
+    },
+    "caution": {
+      "en": "After replacing it, check that each service (DSM, mail, VPN) uses the new certificate.",
+      "fr": "Après le remplacement, vérifiez que chaque service (DSM, messagerie, VPN) utilise le nouveau certificat."
+    }
+  },
+  {
+    "id": "backup.tasks",
+    "severity": "high",
+    "sources": ["backup.hyperbackup.tasks"],
+    "title": {
+      "en": "Hyper Backup: at least one task",
+      "fr": "Hyper Backup : au moins une tâche"
+    },
+    "expected": {
+      "en": "At least one Hyper Backup task backs up this NAS.",
+      "fr": "Au moins une tâche Hyper Backup sauvegarde ce NAS."
+    },
+    "advice": {
+      "en": "Create a Hyper Backup task to another NAS, Synology C2 or cloud storage. If this NAS is backed up another way, ignore this check.",
+      "fr": "Créer une tâche Hyper Backup vers un autre NAS, Synology C2 ou un stockage en ligne. Si ce NAS est sauvegardé autrement, ignorer ce contrôle."
+    },
+    "why": {
+      "en": "RAID is not a backup: a theft, a mistake or ransomware takes everything.",
+      "fr": "Le RAID n'est pas une sauvegarde : un vol, une erreur ou un rançongiciel emportent tout."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.recent_success",
+    "severity": "high",
+    "sources": ["backup.hyperbackup.tasks", "system.time"],
+    "title": {
+      "en": "Hyper Backup: last success",
+      "fr": "Hyper Backup : dernière réussite"
+    },
+    "expected": {
+      "en": "Each scheduled task succeeded less than 26 h ago, or as its schedule requires.",
+      "fr": "Chaque tâche planifiée a réussi depuis moins de 26 h, ou selon son planning."
+    },
+    "advice": {
+      "en": "Open Hyper Backup: read the task's log, check that its destination is reachable and has space, then run it again. A task run by hand gets a schedule in its settings.",
+      "fr": "Ouvrir Hyper Backup : lire le journal de la tâche en cause, vérifier que sa destination est joignable et a de la place, puis la relancer. Une tâche lancée à la main se planifie dans ses paramètres."
+    },
+    "why": {
+      "en": "A backup that no longer succeeds leaves the data without a recent copy.",
+      "fr": "Une sauvegarde qui ne réussit plus laisse les données sans copie récente."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.last_result",
+    "severity": "high",
+    "sources": ["backup.hyperbackup.tasks"],
+    "title": {
+      "en": "Hyper Backup: tasks in error",
+      "fr": "Hyper Backup : tâches en erreur"
+    },
+    "expected": {
+      "en": "No task in error.",
+      "fr": "Aucune tâche en erreur."
+    },
+    "advice": {
+      "en": "Open the task’s log in Hyper Backup, fix the cause (destination full, disconnected or write-protected), then run the backup again.",
+      "fr": "Ouvrir le journal de la tâche dans Hyper Backup, corriger la cause (destination pleine, déconnectée ou protégée en écriture), puis relancer la sauvegarde."
+    },
+    "why": {
+      "en": "A task in error does not back up, often silently.",
+      "fr": "Une tâche en erreur ne sauvegarde pas, souvent en silence."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.integrity",
+    "severity": "medium",
+    "sources": ["backup.hyperbackup.tasks", "system.time"],
+    "title": {
+      "en": "Hyper Backup: integrity check",
+      "fr": "Hyper Backup : contrôle d'intégrité"
+    },
+    "expected": {
+      "en": "An integrity check less than 35 days old on every multi-version task.",
+      "fr": "Un contrôle d'intégrité de moins de 35 jours sur chaque tâche multiversion."
+    },
+    "advice": {
+      "en": "Schedule a regular integrity check in the task settings (Hyper Backup), and run one now.",
+      "fr": "Planifier un contrôle d'intégrité régulier dans les réglages de la tâche (Hyper Backup), et en lancer un maintenant."
+    },
+    "why": {
+      "en": "Only an integrity check tells that a backup will really restore.",
+      "fr": "Seule la vérification d'intégrité dit qu'une sauvegarde se restaurera vraiment."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.offsite",
+    "severity": "high",
+    "sources": ["backup.hyperbackup.tasks"],
+    "title": {
+      "en": "A copy off the NAS",
+      "fr": "Une copie hors du NAS"
+    },
+    "expected": {
+      "en": "At least one task backs up off the NAS (another NAS, Synology C2, cloud).",
+      "fr": "Au moins une tâche sauvegarde hors du NAS (autre NAS, Synology C2, nuage)."
+    },
+    "advice": {
+      "en": "Add a Hyper Backup task to another NAS, Synology C2 or cloud storage: the 3-2-1 rule wants one copy elsewhere.",
+      "fr": "Ajouter une tâche Hyper Backup vers un autre NAS, Synology C2 ou un stockage en ligne : la règle 3-2-1 veut une copie ailleurs."
+    },
+    "why": {
+      "en": "A theft, a fire or ransomware take the NAS and the copies on it.",
+      "fr": "Un vol, un incendie ou un rançongiciel emportent le NAS et les copies qui sont dessus."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.coverage",
+    "severity": "medium",
+    "sources": ["backup.hyperbackup.tasks", "shares.list"],
+    "title": {
+      "en": "Backed-up folders",
+      "fr": "Dossiers sauvegardés"
+    },
+    "expected": {
+      "en": "Every shared folder is in a Hyper Backup task.",
+      "fr": "Chaque dossier partagé est dans une tâche Hyper Backup."
+    },
+    "advice": {
+      "en": "Add these folders to a Hyper Backup task, or back them up another way.",
+      "fr": "Ajouter ces dossiers à une tâche Hyper Backup, ou les sauvegarder autrement."
+    },
+    "why": {
+      "en": "A folder outside every task has no copy: it is lost with the NAS.",
+      "fr": "Un dossier hors de toute tâche n'a aucune copie : perdu avec le NAS."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.encryption",
+    "severity": "medium",
+    "sources": ["backup.hyperbackup.tasks"],
+    "title": {
+      "en": "Encrypted copies",
+      "fr": "Copies chiffrées"
+    },
+    "expected": {
+      "en": "Every copy off the NAS is encrypted client-side.",
+      "fr": "Chaque copie hors du NAS est chiffrée côté client."
+    },
+    "advice": {
+      "en": "Recreate the task with client-side encryption: elsewhere, only this encryption protects the data from whoever holds the storage.",
+      "fr": "Recréer la tâche avec le chiffrement côté client : ailleurs, seul ce chiffrement protège les données de qui détient le stockage."
+    },
+    "why": {
+      "en": "An unencrypted copy off the NAS can be read by whoever holds the storage.",
+      "fr": "Une copie hors du NAS non chiffrée est lisible par qui détient le stockage."
+    },
+    "caution": {
+      "en": "Keep the encryption key off the NAS: without it, the backup can no longer be restored.",
+      "fr": "Gardez la clé de chiffrement hors du NAS : sans elle, la sauvegarde ne se restaure plus."
+    }
+  },
+  {
+    "id": "backup.vault_received",
+    "severity": "medium",
+    "sources": ["backup.vault"],
+    "title": {
+      "en": "Copies received (Hyper Backup Vault)",
+      "fr": "Copies reçues (Hyper Backup Vault)"
+    },
+    "expected": {
+      "en": "Every copy this NAS receives got a backup less than 8 days ago.",
+      "fr": "Chaque copie que ce NAS reçoit a reçu une sauvegarde depuis moins de 8 jours."
+    },
+    "advice": {
+      "en": "1. On the NAS that sends this copy, open Hyper Backup: is the task failing, paused, deleted? 2. If that NAS no longer exists, delete the copy in Hyper Backup Vault, once sure it is no longer needed.",
+      "fr": "1. Sur le NAS qui envoie cette copie, ouvrir Hyper Backup : la tâche est-elle en échec, en pause, supprimée ? 2. Si ce NAS n'existe plus, supprimer la copie dans Hyper Backup Vault, une fois sûr de ne plus en avoir besoin."
+    },
+    "why": {
+      "en": "A copy that receives nothing any more often means the NAS sending it went silent: that NAS can no longer tell you.",
+      "fr": "Une copie qui ne reçoit plus rien veut souvent dire que le NAS qui l'envoie s'est tu : ce NAS-là ne peut plus vous le dire."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.abb_devices",
+    "severity": "high",
+    "sources": ["backup.activebackup"],
+    "title": {
+      "en": "Active Backup: devices backed up",
+      "fr": "Active Backup : appareils sauvegardés"
+    },
+    "expected": {
+      "en": "Every device backed up successfully: servers and virtual machines less than 26 h ago, computers less than 7 days ago.",
+      "fr": "Chaque appareil sauvegardé avec succès : serveurs et machines virtuelles depuis moins de 26 h, postes depuis moins de 7 jours."
+    },
+    "advice": {
+      "en": "Open the task in Active Backup for Business: check that the device is on and connected to the NAS, read the log of the last backup, then run it again. A device that no longer exists is removed from its task, or the whole task if it is no longer used: otherwise it stays failed.",
+      "fr": "Ouvrir la tâche dans Active Backup for Business : vérifier que l'appareil est allumé et relié au NAS, lire le journal de la dernière sauvegarde, puis la relancer. Un appareil qui n'existe plus se retire de sa tâche, ou la tâche entière si elle ne sert plus : sinon il reste en échec."
+    },
+    "why": {
+      "en": "A computer that no longer backs up loses everything at its first failure.",
+      "fr": "Un poste qui ne se sauvegarde plus perd tout à sa première panne."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.cloud_accounts",
+    "severity": "high",
+    "sources": ["backup.activebackup_cloud"],
+    "title": {
+      "en": "Microsoft 365 and Google Workspace",
+      "fr": "Microsoft 365 et Google Workspace"
+    },
+    "expected": {
+      "en": "Every Active Backup for Microsoft 365 or Google Workspace task active, without errors, run less than 26 h ago or as its schedule requires.",
+      "fr": "Chaque tâche Active Backup for Microsoft 365 ou Google Workspace active, sans erreur, exécutée depuis moins de 26 h ou selon son planning."
+    },
+    "advice": {
+      "en": "Open the package: check the connection to the Microsoft or Google account (app permissions, service key), the destination folder, and read the task's log.",
+      "fr": "Ouvrir le paquet : vérifier la connexion au compte Microsoft ou Google (droits de l'application, clé de service), le dossier de destination, et lire le journal de la tâche."
+    },
+    "why": {
+      "en": "Microsoft and Google do not keep everything: a deletion or ransomware reaches them too.",
+      "fr": "Microsoft et Google ne gardent pas tout : une suppression ou un rançongiciel y passent aussi."
+    },
+    "caution": null
+  },
+  {
+    "id": "backup.abb_offsite",
+    "severity": "medium",
+    "sources": ["backup.activebackup", "backup.hyperbackup.tasks"],
+    "title": {
+      "en": "Active Backup: copy off the NAS",
+      "fr": "Active Backup : copie hors du NAS"
+    },
+    "expected": {
+      "en": "Device backups are copied off the NAS.",
+      "fr": "Les sauvegardes des appareils sont copiées hors du NAS."
+    },
+    "advice": {
+      "en": "Add the @ActiveBackup folder of the folder concerned to a Hyper Backup task to another NAS or Synology C2, or replicate this folder to another NAS with Snapshot Replication (the agent does not read replication yet).",
+      "fr": "Ajouter le dossier @ActiveBackup du dossier en cause à une tâche Hyper Backup vers un autre NAS ou Synology C2, ou répliquer ce dossier vers un autre NAS avec Snapshot Replication (l'agent ne lit pas encore la réplication)."
+    },
+    "why": {
+      "en": "The computers' backups live only on the NAS: a NAS failure takes them away.",
+      "fr": "Les sauvegardes des postes ne sont que sur le NAS : une panne du NAS les emporte."
+    },
+    "caution": null
+  },
+  {
+    "id": "storage.volume_usage",
+    "severity": "high",
+    "sources": ["storage.overview"],
+    "title": {
+      "en": "Volume usage",
+      "fr": "Remplissage des volumes"
+    },
+    "expected": {
+      "en": "Volumes less than 80% full, or with more than 5 TB free; failure at 90% with less than 1 TB free. A volume can have its own limits (NAS settings).",
+      "fr": "Volumes remplis à moins de 80 %, ou avec plus de 5 To libres ; échec à 90 % avec moins de 1 To libres. Un volume peut avoir ses propres seuils (réglages du NAS)."
+    },
+    "advice": {
+      "en": "Free up space (recycle bins, snapshots, old Hyper Backup versions) or expand the volume.",
+      "fr": "Libérer de la place (corbeilles, instantanés, anciennes versions de Hyper Backup) ou agrandir le volume."
+    },
+    "why": {
+      "en": "A full volume blocks writes, backups and sometimes DSM itself.",
+      "fr": "Un volume plein bloque les écritures, les sauvegardes et parfois DSM lui-même."
+    },
+    "caution": null
+  },
+  {
+    "id": "storage.disks",
+    "severity": "high",
+    "sources": ["storage.overview"],
+    "title": {
+      "en": "Disk health",
+      "fr": "Santé des disques"
+    },
+    "expected": {
+      "en": "Healthy disks (normal state and SMART).",
+      "fr": "Disques sains (état et SMART normaux)."
+    },
+    "advice": {
+      "en": "1. Back up right away. 2. Storage Manager, HDD/SSD: note the faulty disk's bay. 3. Replace it with a disk of the same size or larger, then repair the storage pool.",
+      "fr": "1. Sauvegarder sans attendre. 2. Gestionnaire de stockage, HDD/SSD : noter la baie du disque en cause. 3. Le remplacer par un disque de même taille ou plus grand, puis lancer la réparation du groupe de stockage."
+    },
+    "why": {
+      "en": "A failed disk leaves the pool unprotected: a second failure loses the data.",
+      "fr": "Un disque en panne laisse le groupe sans protection : une seconde panne perd les données."
+    },
+    "caution": {
+      "en": "Pull the right disk: check its bay number in Storage Manager. The repair takes hours, and the NAS is slower meanwhile.",
+      "fr": "Retirez le bon disque : vérifiez son numéro de baie dans le Gestionnaire de stockage. La réparation dure des heures, le NAS est plus lent pendant ce temps."
+    }
+  },
+  {
+    "id": "storage.pools",
+    "severity": "high",
+    "sources": ["storage.overview"],
+    "title": {
+      "en": "Storage pools and volumes",
+      "fr": "Groupes de stockage et volumes"
+    },
+    "expected": {
+      "en": "Storage pools and volumes, none degraded (usage has its own check).",
+      "fr": "Groupes de stockage et volumes sans dégradation (le remplissage a son contrôle à part)."
+    },
+    "advice": {
+      "en": "1. Back up first. 2. Storage Manager, Storage: open the pool or volume at fault and follow “Repair”. A missing or failed disk is replaced first.",
+      "fr": "1. Sauvegarder d'abord. 2. Gestionnaire de stockage, Stockage : ouvrir le groupe ou le volume en cause et suivre « Réparer ». Un disque manquant ou en panne se remplace avant."
+    },
+    "why": {
+      "en": "A degraded pool has no margin left: one more failure and the data is lost.",
+      "fr": "Un groupe dégradé n'a plus de marge : une panne de plus et les données sont perdues."
+    },
+    "caution": {
+      "en": "The repair takes hours and slows the NAS down; pull no other disk meanwhile.",
+      "fr": "La réparation dure des heures et ralentit le NAS ; ne retirez aucun autre disque pendant ce temps."
+    }
+  },
+  {
+    "id": "storage.disk_wear",
+    "severity": "high",
+    "sources": ["storage.smart"],
+    "title": {
+      "en": "Weakening disks",
+      "fr": "Disques qui faiblissent"
+    },
+    "expected": {
+      "en": "No pending or uncorrectable sector, no rising reallocated sectors, SSDs above 10% life.",
+      "fr": "Aucun secteur en attente ni illisible, aucun secteur réalloué en hausse, SSD à plus de 10 % de vie."
+    },
+    "advice": {
+      "en": "1. An up-to-date backup first. 2. Storage Manager, HDD/SSD: note the disk's bay, check its tray or cable. 3. Order a disk of the same size or larger and replace it before it fails.",
+      "fr": "1. Une sauvegarde à jour avant tout. 2. Gestionnaire de stockage, HDD/SSD : noter la baie du disque, vérifier son tiroir ou son câble. 3. Commander un disque de même taille ou plus grand et le remplacer avant la panne."
+    },
+    "why": {
+      "en": "These signs often come before a failure: replacing it first avoids a rebuild in a hurry.",
+      "fr": "Ces signes annoncent souvent la panne : le remplacer avant évite une reconstruction dans l'urgence."
+    },
+    "caution": {
+      "en": "Replacing a disk starts a rebuild of several hours: do it at a quiet time, with an up-to-date backup.",
+      "fr": "Remplacer un disque lance une reconstruction de plusieurs heures : faites-le à une heure calme, sauvegarde à jour."
+    }
+  },
+  {
+    "id": "storage.smart_tests",
+    "severity": "medium",
+    "sources": ["storage.smart"],
+    "title": {
+      "en": "SMART tests",
+      "fr": "Tests SMART"
+    },
+    "expected": {
+      "en": "A scheduled SMART test, no failed test.",
+      "fr": "Un test SMART planifié, aucun test en échec."
+    },
+    "advice": {
+      "en": "Schedule a quick test every week and an extended test every quarter (Storage Manager, HDD/SSD, Test Scheduler).",
+      "fr": "Planifier un test rapide chaque semaine et un test étendu chaque trimestre (Gestionnaire de stockage, HDD/SSD, Planificateur de tests)."
+    },
+    "why": {
+      "en": "S.M.A.R.T. tests see a disk's wear before it fails.",
+      "fr": "Les tests S.M.A.R.T. voient l'usure d'un disque avant qu'il ne lâche."
+    },
+    "caution": {
+      "en": "An extended test slows the disks down for hours: schedule it at night.",
+      "fr": "Un test étendu ralentit les disques pendant des heures : planifiez-le la nuit."
+    }
+  },
+  {
+    "id": "storage.scrubbing",
+    "severity": "medium",
+    "sources": ["storage.overview"],
+    "title": {
+      "en": "Data scrubbing",
+      "fr": "Nettoyage des données"
+    },
+    "expected": {
+      "en": "On a redundant pool, scrubbing scheduled or done less than 180 days ago.",
+      "fr": "Sur un groupe redondant, nettoyage planifié ou fait depuis moins de 180 jours."
+    },
+    "advice": {
+      "en": "Schedule data scrubbing (Storage Manager, Storage, Data Scrubbing): it repairs what decays silently.",
+      "fr": "Planifier le nettoyage des données (Gestionnaire de stockage, Stockage, Nettoyage des données) : il répare ce qui s'abîme en silence."
+    },
+    "why": {
+      "en": "Data scrubbing finds and repairs data that decays silently.",
+      "fr": "Le nettoyage des données trouve et répare les données abîmées sans bruit."
+    },
+    "caution": {
+      "en": "Scrubbing slows the NAS down while it runs: schedule it at night or at the weekend.",
+      "fr": "Le nettoyage ralentit le NAS pendant qu'il tourne : planifiez-le la nuit ou le week-end."
+    }
+  },
+  {
+    "id": "storage.redundancy",
+    "severity": "medium",
+    "sources": ["storage.overview"],
+    "title": {
+      "en": "Redundancy",
+      "fr": "Redondance"
+    },
+    "expected": {
+      "en": "Every storage pool survives the loss of a disk.",
+      "fr": "Chaque groupe de stockage survit à la perte d'un disque."
+    },
+    "advice": {
+      "en": "Add a disk to move to protected SHR or RAID 1, and keep a backup off the NAS until then.",
+      "fr": "Ajouter un disque pour passer en SHR protégé ou en RAID 1, et garder d'ici là une sauvegarde hors du NAS."
+    },
+    "why": {
+      "en": "Without redundancy, one failing disk loses the whole volume.",
+      "fr": "Sans redondance, la panne d'un seul disque perd tout le volume."
+    },
+    "caution": {
+      "en": "The conversion can take a long time; keep a backup off the NAS until then.",
+      "fr": "La conversion peut durer longtemps ; gardez une sauvegarde hors du NAS d'ici là."
+    }
+  },
+  {
+    "id": "containers.state",
+    "severity": "medium",
+    "sources": ["containers.list"],
+    "title": {
+      "en": "Containers",
+      "fr": "Conteneurs"
+    },
+    "expected": {
+      "en": "No container looping, unhealthy or stopped on its own.",
+      "fr": "Aucun conteneur en boucle, en mauvaise santé ou arrêté seul."
+    },
+    "advice": {
+      "en": "Open the container’s log in Container Manager and fix the cause (configuration, memory, image).",
+      "fr": "Ouvrir le journal du conteneur dans Container Manager et corriger la cause (configuration, mémoire, image)."
+    },
+    "why": {
+      "en": "A stopped or restarting container no longer provides its service.",
+      "fr": "Un conteneur arrêté ou qui redémarre en boucle ne rend plus son service."
+    },
+    "caution": null
+  },
+  {
+    "id": "ups.configured",
+    "severity": "medium",
+    "sources": ["ups.status"],
+    "title": {
+      "en": "UPS",
+      "fr": "Onduleur"
+    },
+    "expected": {
+      "en": "UPS configured, NAS on mains power.",
+      "fr": "Onduleur configuré, NAS sur secteur."
+    },
+    "advice": {
+      "en": "Connect a UPS and turn on its support (Control Panel, Hardware & Power, UPS), for a clean shutdown during a power cut.",
+      "fr": "Brancher un onduleur et activer sa prise en charge (Panneau de configuration, Matériel et alimentation, Onduleur), pour un arrêt propre en cas de coupure."
+    },
+    "why": {
+      "en": "A power cut without a UPS can damage data being written.",
+      "fr": "Une coupure de courant sans onduleur peut abîmer les données en cours d'écriture."
+    },
+    "caution": null
+  },
+  {
+    "id": "security_advisor.critical",
+    "severity": "high",
+    "sources": ["security.advisor"],
+    "title": {
+      "en": "Security Advisor",
+      "fr": "Security Advisor"
+    },
+    "expected": {
+      "en": "No critical issue, scan less than 30 days old.",
+      "fr": "Aucun point critique, analyse de moins de 30 jours."
+    },
+    "advice": {
+      "en": "Open Security Advisor (DSM main menu), read each item in red and apply its advice, then run the scan again.",
+      "fr": "Ouvrir Security Advisor (menu principal de DSM), lire chaque point en rouge et appliquer son conseil, puis relancer l'analyse."
+    },
+    "why": {
+      "en": "Synology rates these items as critical for the NAS's security.",
+      "fr": "Synology juge ces points critiques pour la sécurité du NAS."
+    },
+    "caution": null
+  },
+  {
+    "id": "shares.encrypted_mounted",
+    "severity": "medium",
+    "sources": ["shares.list"],
+    "title": {
+      "en": "Encrypted folders mounted",
+      "fr": "Dossiers chiffrés montés"
+    },
+    "expected": {
+      "en": "Every encrypted shared folder is mounted.",
+      "fr": "Chaque dossier partagé chiffré est monté."
+    },
+    "advice": {
+      "en": "1. Control Panel › Shared Folder: select the folder, then Encryption › Mount, and enter its key or password. 2. So a restart no longer leaves it closed: Encryption › Key Manager, add the folder’s key there and turn on mounting at startup.",
+      "fr": "1. Panneau de configuration › Dossier partagé : choisir le dossier, puis Chiffrement › Monter, et saisir sa clé ou son mot de passe. 2. Pour qu'un redémarrage ne l'oublie plus : Chiffrement › Gestionnaire de clés, y ajouter la clé du dossier et activer son montage automatique au démarrage."
+    },
+    "why": {
+      "en": "An encrypted folder that is not mounted is closed: users, apps and the backups that include it cannot reach it. After a restart, DSM leaves it closed unless it mounts itself.",
+      "fr": "Un dossier chiffré non monté est fermé : ni les utilisateurs, ni les applis, ni les sauvegardes qui le comprennent n'y ont accès. Après un redémarrage, DSM le laisse fermé s'il ne se monte pas seul."
+    },
+    "caution": {
+      "en": "Mounting at startup keeps the key on the NAS or on a plugged-in USB stick: a stolen NAS then opens by itself. Against theft, keep the key off the NAS and mount by hand; a folder kept closed on purpose goes to Ignore.",
+      "fr": "Le montage automatique garde la clé sur le NAS ou sur une clé USB branchée : un NAS volé s'ouvre alors tout seul. Contre le vol, gardez la clé hors du NAS et montez à la main ; un dossier laissé fermé exprès se range dans Ignorer."
+    }
+  },
+  {
+    "id": "shares.recycle_bin",
+    "severity": "info",
+    "sources": ["shares.list"],
+    "title": {
+      "en": "Recycle bin for shared folders",
+      "fr": "Corbeille des dossiers partagés"
+    },
+    "expected": {
+      "en": "Recycle bin on for shared folders.",
+      "fr": "Corbeille active sur les dossiers partagés."
+    },
+    "advice": {
+      "en": "Turn on the recycle bin for shared folders and schedule its emptying (Control Panel, Shared Folder).",
+      "fr": "Activer la corbeille des dossiers partagés et planifier son vidage (Panneau de configuration, Dossier partagé)."
+    },
+    "why": {
+      "en": "The recycle bin catches a deletion by mistake, without a restore.",
+      "fr": "La corbeille rattrape une suppression par erreur, sans restauration."
+    },
+    "caution": null
+  },
+  {
+    "id": "shares.snapshots",
+    "severity": "info",
+    "sources": ["shares.list"],
+    "title": {
+      "en": "Snapshots of shared folders",
+      "fr": "Instantanés des dossiers partagés"
+    },
+    "expected": {
+      "en": "Snapshots scheduled for shared folders.",
+      "fr": "Instantanés planifiés sur les dossiers partagés."
+    },
+    "advice": {
+      "en": "Schedule snapshots with Snapshot Replication: they protect against deletions and ransomware.",
+      "fr": "Planifier des instantanés avec Snapshot Replication : ils protègent des suppressions et des rançongiciels."
+    },
+    "why": {
+      "en": "A snapshot restores in minutes after ransomware or a deletion.",
+      "fr": "Un instantané se restaure en minutes après un rançongiciel ou une suppression."
+    },
+    "caution": null
+  },
+  {
+    "id": "shares.file_activity",
+    "severity": "high",
+    "sources": ["files.activity"],
+    "title": {
+      "en": "Mass deletions",
+      "fr": "Suppressions en masse"
+    },
+    "expected": {
+      "en": "Never 200 deletions or renames within 10 minutes by one account.",
+      "fr": "Jamais 200 suppressions ou renommages en 10 minutes par un même compte."
+    },
+    "advice": {
+      "en": "Cut off the account’s access right away and unplug the computer using it; then restore from a snapshot or a backup.",
+      "fr": "Couper sans attendre l'accès du compte en cause et débrancher le poste qui l'utilise ; puis restaurer depuis un instantané ou une sauvegarde."
+    },
+    "why": {
+      "en": "Mass deletions are often the sign of ransomware at work.",
+      "fr": "Des suppressions en masse sont souvent le signe d'un rançongiciel en action."
+    },
+    "caution": {
+      "en": "Cutting access also stops legitimate work on that account: tell its user.",
+      "fr": "Couper l'accès arrête aussi le travail légitime sur ce compte : prévenez son utilisateur."
+    }
+  }
+]

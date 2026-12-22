@@ -20,7 +20,13 @@ export interface MonthReport {
     ok: number;
     warning: number;
     failed: number;
-    failing: { id: string; title: string; status: "warning" | "failed" }[];
+    failing: {
+      id: string;
+      title: string;
+      status: "warning" | "failed";
+      /** Mis de côté dans la console : dit, mais pas compté. */
+      aside: "ignored" | "later" | null;
+    }[];
   };
   incidents: ReportIncident[];
   availability: { readPct: number | null; since: string | null };
@@ -85,7 +91,15 @@ export function mapReport(data: unknown): MonthReport | null {
         const f = rec(raw);
         const id = str(f.id);
         return id && bad(f.status)
-          ? [{ id, title: str(f.title) ?? id, status: f.status }]
+          ? [
+              {
+                id,
+                title: str(f.title) ?? id,
+                status: f.status,
+                aside:
+                  f.aside === "ignored" || f.aside === "later" ? f.aside : null,
+              },
+            ]
           : [];
       }),
     },
@@ -213,53 +227,121 @@ export function monthsBack(
   return out;
 }
 
-/** Le bilan d'un NAS fictif : un exemple, jamais un vrai NAS. */
-export function demoReport(month: string, lang: Locale): MonthReport {
+/** Un nombre stable entre 0 et 1, tiré d'une chaîne : deux bilans fictifs ne se ressemblent
+ * pas, et le même se relit à l'identique. */
+function share(text: string): number {
+  let h = 2166136261;
+  for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return ((h ^ (h >>> 15)) >>> 0) / 2 ** 32;
+}
+
+/** Ce que chaque NAS fictif vit d'ordinaire en un mois. */
+const DEMO_MONTHS: Record<
+  string,
+  { warning: number; cpu: number; mem: number; temp: number; pct: number }
+> = {
+  essai: { warning: 9, cpu: 4, mem: 31, temp: 42, pct: 1 },
+  cabinet: { warning: 2, cpu: 21, mem: 57, temp: 48, pct: 82 },
+  atelier: { warning: 0, cpu: 7, mem: 36, temp: 40, pct: 44 },
+  entrepot: { warning: 3, cpu: 12, mem: 44, temp: 54, pct: 60 },
+};
+
+/** Le bilan d'un NAS fictif : un exemple, jamais un vrai NAS. Chaque NAS et chaque mois a le
+ * sien (quatre bilans identiques se voyaient, revue du 2026-12-21). */
+export function demoReport(
+  nasId: string,
+  month: string,
+  lang: Locale,
+): MonthReport {
   const at = (day: number, h: number) =>
     `${month}-${String(day).padStart(2, "0")}T${String(h).padStart(2, "0")}:00:00+00:00`;
+  const usual = DEMO_MONTHS[nasId] ?? DEMO_MONTHS.cabinet;
+  const roll = (what: string) => share(`${nasId}:${month}:${what}`);
+  const around = (value: number, spread: number, what: string) =>
+    Math.round((value + (roll(what) - 0.5) * spread) * 10) / 10;
+  const day = (what: string) => 2 + Math.floor(roll(what) * 24);
+  const incidents: MonthReport["incidents"] = [];
+  if (roll("backup") < 0.55) {
+    const d = day("backup-day");
+    incidents.push({
+      checkId: "backup.last_result",
+      title: tr(lang, {
+        en: "Hyper Backup: tasks in error",
+        fr: "Hyper Backup : tâches en erreur",
+      }),
+      status: "failed",
+      at: at(d, 3),
+      recoveredAt: at(d + 1, 3),
+    });
+  }
+  if (roll("temp") < 0.35) {
+    const d = day("temp-day");
+    incidents.push({
+      checkId: "system.temperature",
+      title: tr(lang, { en: "Temperature", fr: "Température" }),
+      status: "warning",
+      at: at(d, 15),
+      recoveredAt: at(d, 18),
+    });
+  }
+  const [year, m] = month.split("-").map(Number);
+  const age =
+    (new Date().getUTCFullYear() - year) * 12 +
+    new Date().getUTCMonth() +
+    1 -
+    m;
+  const endPct = Math.max(1, usual.pct - age * 1.6);
   return {
     month,
     inProgress: false,
-    endState: { source: "frozen", ok: 44, warning: 2, failed: 0, failing: [] },
-    incidents: [
-      {
-        checkId: "backup.task_result",
-        title: tr(lang, { en: "Backups", fr: "Sauvegardes" }),
-        status: "failed",
-        at: at(12, 3),
-        recoveredAt: at(13, 3),
-      },
-      {
-        checkId: "system.temperature",
-        title: tr(lang, { en: "Temperature", fr: "Température" }),
-        status: "warning",
-        at: at(20, 15),
-        recoveredAt: at(20, 18),
-      },
-    ],
-    availability: { readPct: 99.7, since: at(1, 0) },
+    endState: {
+      source: "frozen",
+      ok: 50 - usual.warning,
+      warning: usual.warning,
+      failed: 0,
+      failing: [],
+    },
+    incidents: incidents.sort((a, b) => a.at.localeCompare(b.at)),
+    availability: {
+      readPct: Math.round((99.2 + roll("read") * 0.8) * 10) / 10,
+      since: at(1, 0),
+    },
     vitals: {
-      cpuAvg: 9.4,
-      cpuMax: 71,
-      memoryAvg: 38,
-      memoryMax: 57,
-      temperatureMax: 55,
+      cpuAvg: around(usual.cpu, usual.cpu * 0.3, "cpu"),
+      cpuMax: Math.round(around(usual.cpu + 55, 20, "cpu-max")),
+      memoryAvg: around(usual.mem, 6, "mem"),
+      memoryMax: Math.round(around(usual.mem + 18, 8, "mem-max")),
+      temperatureMax: Math.round(around(usual.temp + 5, 6, "temp-max")),
     },
     volumes: [
-      { volume: "volume_1", startPct: 61.2, endPct: 63.8, grownBytes: 2.6e11 },
+      {
+        volume: "volume_1",
+        startPct: Math.round((endPct - 1.6) * 10) / 10,
+        endPct: Math.round(endPct * 10) / 10,
+        grownBytes: Math.round((1.2 + roll("grown") * 2.4) * 1e11),
+      },
     ],
     fulmar: {
-      calls: 43200,
+      calls: 40_000 + Math.floor(roll("calls") * 6_000),
       denied: 0,
-      writes: [{ op: "devices.pair", count: 1 }],
+      writes: roll("phone") < 0.3 ? [{ op: "devices.pair", count: 1 }] : [],
     },
   };
 }
 
 // Ce que Fulmar change chez lui, jamais dans DSM (bloc 1 du 2026-12-08).
-const WRITES: Record<string, [en: string, fr: string]> = {
-  "devices.pair": ["pairing codes opened", "codes d'appairage ouverts"],
-  "devices.revoke": ["phones removed", "téléphones retirés"],
+const WRITES: Record<
+  string,
+  Record<Locale, [singular: string, plural: string]>
+> = {
+  "devices.pair": {
+    en: ["pairing code opened", "pairing codes opened"],
+    fr: ["code d'appairage ouvert", "codes d'appairage ouverts"],
+  },
+  "devices.revoke": {
+    en: ["phone removed", "phones removed"],
+    fr: ["téléphone retiré", "téléphones retirés"],
+  },
 };
 
 /** Une écriture du mois, dite en mots : « 4 protections changées ». */
@@ -269,5 +351,5 @@ export function writeWords(
 ): string {
   const words = WRITES[w.op];
   if (!words) return `${w.op} (${w.count})`;
-  return `${w.count} ${lang === "en" ? words[0] : words[1]}`;
+  return `${w.count} ${words[lang][w.count === 1 ? 0 : 1]}`;
 }

@@ -58,7 +58,7 @@ async def test_cpu_below_threshold_and_memory_in_english(audit, settings, store)
     checks = await audit_of(audit, settings, history=store, lang="en")
     assert checks["system.cpu"]["status"] == "ok"
     assert checks["system.memory"]["status"] == "warning"
-    assert checks["system.memory"]["observed"] == "Memory at 93 % on average over 15 min."
+    assert checks["system.memory"]["observed"] == "Memory at 93% on average over 15 min."
 
 
 async def test_temperatures_warn_then_fail(audit, settings):
@@ -273,8 +273,8 @@ async def test_backups_without_hyper_backup(audit, settings):
     responses = nas_responses()
     responses["SYNO.Backup.Task.list"] = DsmUnsupported("SYNO.Backup.Task")
     checks = await audit_of(audit, settings, responses)
-    assert checks["backup.offsite"]["status"] == "warning"
-    assert checks["backup.offsite"]["observed"] == "Hyper Backup n'est pas installé."
+    assert checks["backup.tasks"]["status"] == "warning"
+    assert checks["backup.offsite"]["status"] == "ok"
     assert checks["backup.encryption"]["status"] == "ok"
 
 
@@ -310,8 +310,7 @@ async def test_failed_sign_ins_warn_then_a_burst_fails(audit, settings):
     checks = await audit_of(audit, settings, responses)
     assert checks["access.logins"]["status"] == "failed"
     assert checks["access.logins"]["observed"] == (
-        "25 échecs de connexion en 24 h, dont 25 en 10 minutes : quelqu'un essaie des mots de "
-        "passe."
+        "Quelqu'un essaie des mots de passe. 25 échecs de connexion en 24 h, dont 25 en 10 minutes."
     )
 
 

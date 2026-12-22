@@ -47,7 +47,7 @@ describe("refus de la licence des actions", () => {
     for (const code of ["licence_required", "plan_required"]) {
       const texts = setupProblem({ status: 402, code });
       expect(texts.fr).toMatch(/Perso ou Pro/);
-      expect(texts.en).toMatch(/Perso or Pro/);
+      expect(texts.en).toMatch(/Personal or Pro/);
     }
   });
   it("dit qu'il n'y a plus de place", () => {

@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -52,13 +52,21 @@ class VerdictLog:
         rows = self._conn.execute("SELECT check_id, status, since FROM verdict_state").fetchall()
         return {r["check_id"]: (r["status"], r["since"]) for r in rows}
 
+    def aside(self) -> dict[str, str]:
+        """Ce qui était mis de côté au dernier passage : contrôle, « ignored » ou « later »."""
+        row = self._conn.execute(
+            "SELECT value FROM relay_kv WHERE key = 'verdicts_aside'"
+        ).fetchone()
+        return json.loads(row["value"]) if row else {}
+
     def _freeze(self, month: str) -> None:
         state = self.state()
+        aside = self.aside()
         counts = {
             s: sum(1 for st, _ in state.values() if st == s) for s in ("ok", "warning", "failed")
         }
         failing = [
-            {"id": cid, "status": st}
+            {"id": cid, "status": st, **({"aside": aside[cid]} if cid in aside else {})}
             for cid, (st, _since) in sorted(state.items())
             if st in ("warning", "failed")
         ]
@@ -67,7 +75,12 @@ class VerdictLog:
             (month, json.dumps({**counts, "failing": failing})),
         )
 
-    def observe(self, checks: Iterable[tuple[str, str]], at: datetime) -> int:
+    def observe(
+        self,
+        checks: Iterable[tuple[str, str]],
+        at: datetime,
+        aside: Mapping[str, str] | None = None,
+    ) -> int:
         """Note les changements d'état ; rend leur nombre. Fige le mois qui vient de finir."""
         now = at.astimezone(UTC)
         changed = 0
@@ -104,6 +117,11 @@ class VerdictLog:
                 (now.isoformat(),),
             )
             self._conn.execute(
+                "INSERT INTO relay_kv (key, value) VALUES ('verdicts_aside', ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (json.dumps(dict(aside or {})),),
+            )
+            self._conn.execute(
                 "DELETE FROM verdict_events WHERE at < ?", ((now - KEEP).isoformat(),)
             )
         return changed
@@ -137,7 +155,11 @@ class VerdictLog:
         while True:
             try:
                 report, _at = await engine.read_internal("audit.checks", None, READER)
-                self.observe([(c.id, c.status) for c in report.checks], datetime.now(UTC))
+                self.observe(
+                    [(c.id, c.status) for c in report.checks],
+                    datetime.now(UTC),
+                    {c.id: c.aside.kind for c in report.checks if c.aside},
+                )
             except DsmUnreachable as exc:
                 # Un NAS qui ne répond pas, ou dont le releveur n'a encore rien déposé : rien à
                 # noter, et pas de trace au journal à chaque passage.

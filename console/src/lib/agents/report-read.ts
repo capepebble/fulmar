@@ -18,7 +18,7 @@ export async function readReport(
   month: string,
   lang: Locale,
 ): Promise<ReportResult> {
-  if (!live) return { ok: true, value: demoReport(month, lang) };
+  if (!live) return { ok: true, value: demoReport(nasId, month, lang) };
   const agent = loadAgents().find((a) => a.id === nasId);
   const token = agent ? agentToken(agent) : undefined;
   if (!agent || !token)

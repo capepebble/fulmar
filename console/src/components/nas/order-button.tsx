@@ -120,7 +120,7 @@ export function OrderButton({
       ) : null}
       {phase.kind === "plan" ? (
         <span className="flex flex-col items-start gap-2 rounded-[10px] bg-surface-2 p-3">
-          <span className="text-[13.5px]">
+          <span className="text-small">
             {planText(act, phase.prepared, names, lang)}
           </span>
           {phase.prepared.refused.length ? (
@@ -165,7 +165,7 @@ export function OrderButton({
         </span>
       ) : null}
       {phase.kind === "sent" ? (
-        <span role="status" className="text-[13.5px]">
+        <span role="status" className="text-small">
           {phase.queued
             ? t(
                 "Sent. The NAS checks it and runs it within 30 seconds; the outcome shows in its To do tab. The line clears at the next full reading: a minute after the action from Fulmar 0.4.3 on, ten minutes before.",
@@ -175,7 +175,7 @@ export function OrderButton({
         </span>
       ) : null}
       {error ? (
-        <span role="alert" className="text-[13px] text-crit-text">
+        <span role="alert" className="text-small text-crit-text">
           {error}
         </span>
       ) : null}

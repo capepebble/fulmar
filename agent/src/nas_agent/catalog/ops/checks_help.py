@@ -123,6 +123,11 @@ WHY: dict[str, Text] = {
         "applications et la messagerie.",
         en="An expired certificate makes browsers show warnings and can break apps and mail.",
     ),
+    "backup.tasks": Text(
+        fr="Le RAID n'est pas une sauvegarde : un vol, une erreur ou un rançongiciel "
+        "emportent tout.",
+        en="RAID is not a backup: a theft, a mistake or ransomware takes everything.",
+    ),
     "backup.recent_success": Text(
         fr="Une sauvegarde qui ne réussit plus laisse les données sans copie récente.",
         en="A backup that no longer succeeds leaves the data without a recent copy.",

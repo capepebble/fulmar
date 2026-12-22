@@ -29,7 +29,7 @@ export function MetricCard({
   return (
     <div className="card flex flex-col gap-1.5 px-[18px] pt-4 pb-3">
       <div className="flex items-center justify-between">
-        <span className="font-medium text-[13px] text-fg-2">{label}</span>
+        <span className="font-medium text-small text-fg-2">{label}</span>
         {points ? <span className="meta">24 h</span> : null}
       </div>
       <div className="num">{value}</div>

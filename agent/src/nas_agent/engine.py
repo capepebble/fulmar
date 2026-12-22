@@ -16,6 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from nas_agent.aside import Aside
 from nas_agent.audit import AuditLog, Channel
 from nas_agent.catalog.model import (
     Catalog,
@@ -148,6 +149,11 @@ class Engine:
         self.verdicts: Any = None
 
     @property
+    def aside(self) -> Aside:
+        """Ce que la console met de côté sur ce NAS."""
+        return self._settings.aside
+
+    @property
     def settings(self) -> Settings:
         return self._settings
 
@@ -155,6 +161,10 @@ class Engine:
         """Les seuils des contrôles, changés sans redémarrer : ceux d'un volume, posés dans la
         console (2026-12-21). Le reste des réglages ne bouge pas."""
         self._settings = replace(self._settings, audit=audit)
+
+    def set_aside(self, aside: Aside) -> None:
+        """Ce que la console met de côté sur ce NAS, appliqué sans redémarrer."""
+        self._settings = replace(self._settings, aside=aside)
 
     def _record(self, **fields: Any) -> None:
         try:

@@ -212,6 +212,45 @@ async def test_failing_since_keeps_the_start_of_the_streak(audit, settings, stor
     assert store.status.failing["system.info"].code == "unsupported"
 
 
+def mute(responses, since):
+    gone = DsmUnreachable("silent", since=since)
+    return {**responses, **{call: gone for call in responses}}
+
+
+async def minute_by_minute(sampler, wall, minutes):
+    for _ in range(minutes):
+        await sampler.sample_once()
+        wall.at += timedelta(minutes=1)
+
+
+async def test_a_silence_starts_at_the_last_deposit(audit, settings, store, wall):
+    """Vu sur le NAS d'essai le 2026-12-22 : l'alerte promise à 5 minutes tombait à 10, et disait
+    « depuis 5 min » ; le silence se comptait du moment où le hub s'en apercevait."""
+    sampler = sampler_for(dict(REAL), audit, settings, store, wall)
+    await minute_by_minute(sampler, wall, 6)
+    heard = T0 + timedelta(seconds=40)
+    sampler._engine._dsm.responses = mute(REAL, heard)
+    await sampler.sample_once()
+    assert store.status.failing["system.utilization"].since == heard
+
+
+async def test_a_hub_that_was_off_does_not_blame_the_nas(audit, settings, store, wall):
+    """Hub éteint une heure : le NAS a cinq minutes pour redonner signe, comptées du redémarrage."""
+    responses = mute(REAL, T0 - timedelta(hours=1))
+    await sampler_for(responses, audit, settings, store, wall).sample_once()
+    assert store.status.failing["system.utilization"].since == T0
+
+
+async def test_a_hub_that_was_asleep_does_not_blame_the_nas(audit, settings, store, wall):
+    """Machine du hub en veille deux heures : même délai de grâce, compté de son réveil."""
+    sampler = sampler_for(dict(REAL), audit, settings, store, wall)
+    await minute_by_minute(sampler, wall, 2)
+    wall.at = T0 + timedelta(hours=2)
+    sampler._engine._dsm.responses = mute(REAL, T0 + timedelta(minutes=1))
+    await sampler.sample_once()
+    assert store.status.failing["system.utilization"].since == wall.at
+
+
 async def test_odd_subjects_are_skipped_and_counts_bounded(audit, settings, store, wall):
     storage = {
         "volumes": [

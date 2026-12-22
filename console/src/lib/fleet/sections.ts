@@ -20,6 +20,9 @@ export type NasSection =
 export function nasSections(nas: Nas): NasSection[] {
   // Sans agent, seul ce qu'on sait sans lui (comme les onglets d'avant).
   if (nas.agent.kind === "none") return ["vitals", "todo", "storage", "system"];
+  // Muet, et rien de gardé de lui : ses autres onglets seraient vides, ils reviennent avec lui.
+  if (nas.agent.kind === "down" && !nas.disks.length && !nas.volumes.length)
+    return ["vitals", "todo"];
   return [
     "vitals",
     "todo",

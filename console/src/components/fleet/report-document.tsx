@@ -54,7 +54,7 @@ function bytes(n: number | null, lang: Locale): string {
 
 function H3({ children }: { children: React.ReactNode }) {
   return (
-    <h3 className="mt-7 mb-2 font-semibold text-[13px] text-[#6e6e73] uppercase tracking-[0.04em]">
+    <h3 className="mt-7 mb-2 font-semibold text-small text-[#6e6e73] uppercase tracking-[0.04em]">
       {children}
     </h3>
   );
@@ -69,7 +69,7 @@ function Table({
   rows: { key: string; cells: React.ReactNode[] }[];
 }) {
   return (
-    <table className="w-full border-collapse text-[13px]">
+    <table className="w-full border-collapse text-small">
       <thead>
         <tr>
           {head.map((h) => (
@@ -114,6 +114,9 @@ function NasSheet({
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const when = whenFormat(lang, tz);
   const r = nas.report;
+  const failing = r?.endState.failing ?? [];
+  const counted = failing.filter((f) => !f.aside);
+  const aside = failing.filter((f) => f.aside);
   const word = (s: "ok" | "warning" | "failed") =>
     ({
       ok: t("ok", "conforme"),
@@ -124,25 +127,23 @@ function NasSheet({
     <section className="sheet">
       <div className="flex items-baseline justify-between gap-4 border-[#d2d2d7] border-b-[0.5px] pb-3">
         <div>
-          <h2 className="m-0 font-bold text-[24px] tracking-[-0.02em]">
+          <h2 className="m-0 font-bold text-head tracking-[-0.02em]">
             {nas.name}
           </h2>
-          <p className="m-0 text-[13px] text-[#6e6e73]">{nas.context}</p>
+          <p className="m-0 text-small text-[#6e6e73]">{nas.context}</p>
         </div>
-        <p className="m-0 text-right text-[13px] text-[#6e6e73]">
+        <p className="m-0 text-right text-small text-[#6e6e73]">
           {t("Report for", "Bilan de")} {monthLabel}
           {r?.inProgress ? t(" (month in progress)", " (mois en cours)") : ""}
         </p>
       </div>
       {!r ? (
-        <p className="mt-6 text-[14px]">{nas.reason}</p>
+        <p className="mt-6 text-body">{nas.reason}</p>
       ) : (
         <>
           <H3>{t("In brief", "En bref")}</H3>
-          <p className="m-0 text-[15px] leading-relaxed">
-            {briefLine(r, lang)}
-          </p>
-          <p className="mt-2 mb-0 text-[13px] text-[#424245]">
+          <p className="m-0 text-body leading-relaxed">{briefLine(r, lang)}</p>
+          <p className="mt-2 mb-0 text-small text-[#424245]">
             {r.endState.source === "none"
               ? t("End state not recorded.", "État de fin non relevé.")
               : t(
@@ -150,15 +151,27 @@ function NasSheet({
                   `${r.endState.source === "current" ? "Aujourd'hui" : "À la fin du mois"} : ${r.endState.ok} contrôles conformes, ${r.endState.warning} à surveiller, ${r.endState.failed} en échec.`,
                 )}
           </p>
-          {r.endState.failing.length ? (
-            <ul className="mt-1 mb-0 pl-5 text-[13px]">
-              {r.endState.failing.map((f) => (
+          {counted.length ? (
+            <ul className="mt-1 mb-0 pl-5 text-small">
+              {counted.map((f) => (
                 <li key={f.id}>
                   {f.title} :{" "}
                   <span className={TONE[f.status]}>{word(f.status)}</span>
                 </li>
               ))}
             </ul>
+          ) : null}
+          {aside.length ? (
+            <p className="mt-2 mb-0 text-small text-[#6e6e73]">
+              {t("Set aside, not counted: ", "Mis de côté, non compté : ")}
+              {aside
+                .map(
+                  (f) =>
+                    `${f.title} (${f.aside === "later" ? t("postponed", "remis à plus tard") : t("ignored", "ignoré")})`,
+                )
+                .join(", ")}
+              .
+            </p>
           ) : null}
 
           <H3>{t("Incidents", "Incidents")}</H3>
@@ -185,7 +198,7 @@ function NasSheet({
               }))}
             />
           ) : (
-            <p className="m-0 text-[13px] text-[#424245]">
+            <p className="m-0 text-small text-[#424245]">
               {t(
                 "No check went wrong this month.",
                 "Aucun contrôle n'est passé en alerte ce mois-ci.",
@@ -194,7 +207,7 @@ function NasSheet({
           )}
 
           <H3>{t("Availability and vitals", "Disponibilité et constantes")}</H3>
-          <p className="m-0 text-[13px] text-[#424245]">
+          <p className="m-0 text-small text-[#424245]">
             {r.availability.readPct === null
               ? t(
                   "Not recorded (history off).",
@@ -234,13 +247,13 @@ function NasSheet({
               }))}
             />
           ) : (
-            <p className="m-0 text-[13px] text-[#424245]">
+            <p className="m-0 text-small text-[#424245]">
               {t("Not recorded.", "Non relevé.")}
             </p>
           )}
 
           <H3>{t("What Fulmar did", "Ce que Fulmar a fait")}</H3>
-          <p className="m-0 text-[13px] text-[#424245]">
+          <p className="m-0 text-small text-[#424245]">
             {t(
               `${number(r.fulmar.calls, 0, lang)} calls logged, ${r.fulmar.denied} refused.`,
               `${number(r.fulmar.calls, 0, lang)} appels notés au journal, ${r.fulmar.denied} refusés.`,
@@ -254,7 +267,7 @@ function NasSheet({
           </p>
         </>
       )}
-      <footer className="mt-8 text-[11px] text-[#86868b]">
+      <footer className="mt-8 text-caption text-[#6e6e73]">
         {t("Made with", "Fait avec")} {PRODUCT_NAME} ·{" "}
         <a
           href={MADE_WITH_URL}
@@ -289,14 +302,14 @@ export function ReportDocument({
     <div className="flex flex-col items-center gap-6">
       {nas.length > 1 ? (
         <section className="sheet">
-          <p className="m-0 font-semibold text-[#cc4700] text-[13px]">
+          <p className="m-0 font-semibold text-[#cc4700] text-small">
             {PRODUCT_NAME}
           </p>
-          <h1 className="mt-6 mb-1 font-bold text-[34px] tracking-[-0.025em]">
+          <h1 className="mt-6 mb-1 font-bold text-display tracking-[-0.025em]">
             {t("Report for", "Bilan de")} {monthLabel}
           </h1>
-          <p className="m-0 text-[17px] text-[#424245]">{scopeLabel}</p>
-          <p className="mt-1 mb-0 text-[13px] text-[#6e6e73]">
+          <p className="m-0 text-lead text-[#424245]">{scopeLabel}</p>
+          <p className="mt-1 mb-0 text-small text-[#6e6e73]">
             {t("Made on", "Établi le")} {when(generatedAt.toISOString())}
           </p>
           <H3>{t("The NAS", "Les NAS")}</H3>

@@ -11,7 +11,7 @@ export default function NotFound() {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   return (
     <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-20 text-center">
-      <h1 className="m-0 font-semibold text-[22px] tracking-[-0.02em]">
+      <h1 className="m-0 font-semibold text-head tracking-[-0.02em]">
         {t(
           "This NAS or this page does not exist.",
           "Ce NAS ou cette page n'existe pas.",

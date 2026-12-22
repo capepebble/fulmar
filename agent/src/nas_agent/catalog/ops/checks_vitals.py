@@ -49,17 +49,37 @@ def _load_check(metric: str, limit_name: str, what: Text):
             else r.say(fr="en ce moment", en="right now")
         )
         observed = r.say(
-            fr=f"{label} à {round(value)} % {how}.", en=f"{label} at {round(value)} % {how}."
+            fr=f"{label} à {round(value)} % {how}.", en=f"{label} at {round(value)}% {how}."
         )
         return Verdict("warning" if value >= limit else "ok", observed)
 
     return evaluate
 
 
+def _hot_headline(r: Reads, n: int, disks: int, peak: float) -> str:
+    """Ce qui chauffe, et jusqu'où : le NAS lui-même, un disque, plusieurs."""
+    if n == 1 and not disks:
+        return r.say(fr=f"Le NAS est trop chaud, {peak} °C.", en=f"The NAS is too hot, {peak} °C.")
+    if n == 1:
+        return r.say(
+            fr=f"Un disque est trop chaud, {peak} °C.", en=f"A disk is too hot, {peak} °C."
+        )
+    if disks == n:
+        return r.say(
+            fr=f"{n} disques trop chauds, jusqu'à {peak} °C.",
+            en=f"{n} disks too hot, up to {peak} °C.",
+        )
+    return r.say(
+        fr=f"Le NAS et ses disques sont trop chauds, jusqu'à {peak} °C.",
+        en=f"The NAS and its disks are too hot, up to {peak} °C.",
+    )
+
+
 def _temperature(info, r: Reads) -> Verdict:
     limits = r.limits
     storage = r.get("storage.overview")
     hot: list[str] = []
+    readings: list[float] = []
     status = "ok"
     for disk in getattr(storage, "disks", None) or []:
         temp = disk.temperature_c
@@ -72,21 +92,16 @@ def _temperature(info, r: Reads) -> Verdict:
         else:
             continue
         hot.append(pair(r, disk.name or disk.id or "?", f"{temp} °C"))
+        readings.append(temp)
+    disks = len(readings)
     system = info.temperature_c if info is not None else None
     if system and system >= limits.system_temperature_warning_c:
         hot.insert(0, pair(r, r.say(fr="Système", en="System"), f"{system} °C"))
+        readings.append(system)
         if status == "ok":
             status = "warning"
     if hot:
-        n = len(hot)
-        return Verdict(
-            status,
-            r.say(
-                fr=f"{plural(n, 'température', 'températures')} trop haute{'s' if n > 1 else ''}.",
-                en=f"{n} temperature{'s' if n > 1 else ''} too high.",
-            ),
-            tuple(hot),
-        )
+        return Verdict(status, _hot_headline(r, len(hot), disks, max(readings)), tuple(hot))
     temps = [d.temperature_c for d in getattr(storage, "disks", None) or [] if d.temperature_c]
     hottest = max(temps, default=None)
     parts = []
@@ -188,6 +203,7 @@ def _containers(c, r: Reads) -> Verdict:
                 en=f"{plural(n, 'container', 'containers')} in trouble.",
             ),
             tuple(failed + warned),
+            levels=("failed",) * len(failed) + ("warning",) * len(warned),
         )
     total, running = c.summary.total, c.summary.running
     return Verdict(
@@ -248,7 +264,7 @@ SPECS = (
         lambda t, lang: say(
             lang,
             fr=f"Processeur sous {t.cpu_warning_pct} % en moyenne sur 15 min.",
-            en=f"Processor below {t.cpu_warning_pct} % on average over 15 min.",
+            en=f"Processor below {t.cpu_warning_pct}% on average over 15 min.",
         ),
         Text(
             fr="Ouvrir le Moniteur de ressources (menu principal de DSM) pour voir ce qui occupe "
@@ -267,7 +283,7 @@ SPECS = (
         lambda t, lang: say(
             lang,
             fr=f"Mémoire sous {t.memory_warning_pct} % en moyenne sur 15 min.",
-            en=f"Memory below {t.memory_warning_pct} % on average over 15 min.",
+            en=f"Memory below {t.memory_warning_pct}% on average over 15 min.",
         ),
         Text(
             fr="Arrêter ce qui ne sert pas (paquets, conteneurs) ou ajouter de la mémoire : un "

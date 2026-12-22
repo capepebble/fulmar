@@ -28,15 +28,12 @@ export function PlanHero({
       data-tier={ready.tier}
     >
       <div className="flex flex-wrap items-center gap-3">
-        <span
-          className="plan-chip h-8 px-3.5 text-[14px]"
-          data-tier={ready.tier}
-        >
+        <span className="plan-chip h-8 px-3.5 text-body" data-tier={ready.tier}>
           {TIER_LABEL[ready.tier][lang]}
         </span>
         <h2
           id="abonnement-t"
-          className="m-0 font-semibold text-[21px] leading-[1.2] tracking-[-0.02em]"
+          className="m-0 font-semibold text-head leading-[1.2] tracking-[-0.02em]"
         >
           {free
             ? t(
@@ -49,7 +46,7 @@ export function PlanHero({
               )}
         </h2>
       </div>
-      <p className="m-0 max-w-[64ch] text-[15px] leading-[1.45]">
+      <p className="m-0 max-w-[64ch] text-body leading-[1.45]">
         <strong className="font-semibold">{hubLine(ready)[lang]}.</strong>{" "}
         {free
           ? t(
@@ -68,22 +65,22 @@ export function PlanHero({
       </p>
       {free ? (
         <>
-          <p className="m-0 max-w-[64ch] text-[14px] text-fg-2 leading-[1.45]">
+          <p className="m-0 max-w-[64ch] text-body text-fg-2 leading-[1.45]">
             {t(
-              "With Perso or Pro, three actions from here: update DSM, update packages, close SSH or Telnet. Each on an order you sign with Touch ID or Face ID, for the NAS you allow, never with a DSM password.",
+              "With Personal or Pro, three actions from here: update DSM, update packages, close SSH or Telnet. Each on an order you sign with Touch ID or Face ID, for the NAS you allow, never with a DSM password.",
               "Avec Perso ou Pro, trois actions d'ici : mettre à jour DSM, mettre à jour les paquets, fermer SSH ou Telnet. Chacune sur un ordre que vous signez par Touch ID ou Face ID, pour les NAS que vous autorisez, jamais avec un mot de passe de DSM.",
             )}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <a
-              className="btn btn-primary h-9 px-4 text-[14px]"
+              className="btn btn-primary h-9 px-4 text-body"
               href={prices}
               target="_blank"
               rel="noreferrer"
             >
-              {t("Switch to Perso or Pro", "Passer à Perso ou Pro")}
+              {t("Switch to Personal or Pro", "Passer à Perso ou Pro")}
             </a>
-            <span className="text-[13.5px] text-fg-2">
+            <span className="text-small text-fg-2">
               {t(
                 "Already have a plan? Step 1 below.",
                 "Déjà un abonnement ? Étape 1 ci-dessous.",

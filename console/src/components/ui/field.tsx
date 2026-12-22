@@ -9,7 +9,7 @@ export function Field({
 }) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="font-medium text-[13px] text-fg-2">{label}</span>
+      <span className="font-medium text-small text-fg-2">{label}</span>
       <input className="field" {...input} />
       {hint ? <span className="meta">{hint}</span> : null}
     </label>

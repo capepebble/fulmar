@@ -42,13 +42,13 @@ export function PageHeader({
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="m-0 font-bold text-[28px] leading-[1.15] tracking-[0.004em] max-md:text-[30px]">
+          <h1 className="m-0 font-bold text-title leading-[1.15] tracking-[0.004em]">
             {title}
           </h1>
           {badges}
         </div>
         {sentence ? (
-          <div className="flex items-start gap-2 text-[14px] text-fg-2 max-md:text-[14.5px]">
+          <div className="flex items-start gap-2 text-body text-fg-2">
             {state ? (
               <span className="mt-[7px] flex">
                 <Dot state={state} />
@@ -62,7 +62,7 @@ export function PageHeader({
         ) : null}
         {children}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 max-md:w-full max-md:flex-wrap">
         {actions}
         <ReadStatus
           readAt={readAt}

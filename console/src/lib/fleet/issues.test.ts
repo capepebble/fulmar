@@ -41,12 +41,29 @@ describe("points à traiter", () => {
     ]);
   });
 
+  test("à gravité égale, ce qui peut faire perdre des données d'abord", () => {
+    const issues = fleetIssues(
+      [
+        makeNas({
+          checks: [
+            makeCheck({ id: "ssh", status: "failed" }),
+            makeCheck({ id: "disk", category: "storage", status: "failed" }),
+            makeCheck({ id: "copy", category: "backup", status: "failed" }),
+          ],
+        }),
+      ],
+      "fr",
+    );
+    expect(issues.map((i) => i.checkId)).toEqual(["copy", "disk", "ssh"]);
+  });
+
   test("textes exacts de l'accessibilité", () => {
     const byId = (id: string, nas: Parameters<typeof makeNas>[0]) =>
       fleetIssues([makeNas({ id, ...nas })], "fr")[0];
     expect(byId("c", { agent: down() })).toMatchObject({
-      title: "Le NAS ne répond plus",
-      todo: "L'agent ne répond pas. Vérifier le courant et la connexion du site.",
+      title: "NAS ne répond plus",
+      about: null,
+      todo: "Plus aucun relevé de ce NAS. Vérifier le courant et la connexion du site.",
     });
     expect(
       byId("e", { agent: { kind: "denied", reason: "401", lastReadAt: null } }),

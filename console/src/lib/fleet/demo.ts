@@ -6,7 +6,14 @@
 // par NAS).
 
 import { type Locale, type Texts, tr } from "@/i18n";
-import { bytes } from "@/lib/agents/time";
+import {
+  bytes,
+  date,
+  formatClock,
+  formatDateTime,
+  formatDayTitle,
+  since,
+} from "@/lib/agents/time";
 import { type Metric, PERIODS, type Period, type Point } from "./series";
 import { buildChecks, specs, type Verdicts } from "./specs";
 import type {
@@ -36,11 +43,11 @@ function newOk(lang: Locale, model: string): Verdicts {
       "La tâche fait tourner le programme de cette version.",
     ),
     "system.cpu": ok(
-      "Processor at 6 % on average over 15 min.",
+      "Processor at 6% on average over 15 min.",
       "Processeur à 6 % en moyenne sur 15 min.",
     ),
     "system.memory": ok(
-      "Memory at 41 % on average over 15 min.",
+      "Memory at 41% on average over 15 min.",
       "Mémoire à 41 % en moyenne sur 15 min.",
     ),
     "system.temperature": ok(
@@ -253,7 +260,7 @@ type DemoBase = Omit<Nas, V2Keys> & {
   tasks: Omit<BackupTask, "lastSuccessAt" | "lastRunAt" | "running">[];
 };
 
-function base(lang: Locale): DemoBase[] {
+function base(lang: Locale, now: Date): DemoBase[] {
   const t = (texts: Texts) => tr(lang, texts);
   const en = lang === "en";
 
@@ -264,12 +271,43 @@ function base(lang: Locale): DemoBase[] {
   const offF = t({ en: "Off", fr: "Coupée" });
   const none = t({ en: "none", fr: "aucun" });
   const succeeded = t({ en: "Succeeded", fr: "Réussie" });
-  const today = t({ en: "Today", fr: "Aujourd'hui" });
-  const tomorrow = (at: string) =>
-    t({ en: `tomorrow, ${at}`, fr: `demain, ${at}` });
-  const todayAt = (at: string) =>
-    t({ en: `today, ${at}`, fr: `aujourd'hui, ${at}` });
-  const hoursAgo = (h: number) => t({ en: `${h} h ago`, fr: `il y a ${h} h` });
+  // Les dates se calculent depuis l'heure de la page : une démonstration figée au mois de
+  // novembre se voyait tout de suite (revue du 2026-12-21).
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const minutesAgo = (m: number) => iso(now.getTime() - m * 60_000);
+  /** Le jour et l'heure d'une ligne de journal, il y a `m` minutes. */
+  const seen = (m: number) => ({
+    day: formatDayTitle(minutesAgo(m), now, DEMO_TZ, lang),
+    time: formatClock(minutesAgo(m), DEMO_TZ, lang),
+  });
+  const clock = (m: number) => formatClock(minutesAgo(m), DEMO_TZ, lang);
+  /** La dernière fois qu'il a été telle heure, au NAS. */
+  const lastAt = (at: [number, number], weekday?: number) =>
+    formatDateTime(iso(slot(now, at, weekday, "last")), now, DEMO_TZ, lang);
+  const nextAt = (at: [number, number], weekday?: number) =>
+    formatDateTime(iso(slot(now, at, weekday, "next")), now, DEMO_TZ, lang);
+  const minutesSince = (at: string | null) =>
+    at ? Math.floor((now.getTime() - Date.parse(at)) / 60_000) : 0;
+  const until = (days: number) => ({
+    until: date(iso(now.getTime() + days * DAY).slice(0, 10), lang),
+    days,
+  });
+  /** Ce que la fiche d'une sauvegarde dit de ses exécutions, d'après son journal. */
+  const runsOf = (id: string, i: number) => {
+    const task = EXTRA[id].tasks[i];
+    const { runAt, successAt } = lastRuns(now, task);
+    return {
+      lastRun: since(runAt, now, lang),
+      lastSuccess: formatDateTime(successAt, now, DEMO_TZ, lang),
+      nextRun: task.byHand
+        ? t({ en: "none", fr: "aucune" })
+        : nextAt(task.at, task.weekday),
+      successAt,
+      hours: Math.floor(
+        (now.getTime() - Date.parse(successAt ?? iso(now.getTime()))) / HOUR,
+      ),
+    };
+  };
   const daysAgo = (d: number) =>
     t({ en: `${d} days ago`, fr: `il y a ${d} jours` });
   const inDays = (d: number) =>
@@ -331,6 +369,17 @@ function base(lang: Locale): DemoBase[] {
   const localTest = t({ en: "Local test", fr: "Essai local" });
   const office = t({ en: "Office", fr: "Cabinet" });
   const officeDomain = en ? "nas.office.example.com" : "nas.cabinet-exemple.fr";
+  const lastMonth = iso(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1),
+  )
+    .slice(0, 7)
+    .replace("-", "/");
+  const failing = runsOf("essai", 0);
+  const late = runsOf("essai", 1);
+  const cloudRuns = runsOf("cabinet", 0);
+  const usbRuns = runsOf("cabinet", 1);
+  const remoteRuns = runsOf("atelier", 0);
+  const archiveRuns = runsOf("entrepot", 0);
   const workshopDomain = en ? "workshop.example.com" : "atelier.exemple.fr";
 
   return [
@@ -393,11 +442,8 @@ function base(lang: Locale): DemoBase[] {
           kind: localMulti,
           destination: backups,
           schedule: t({ en: "Run by hand", fr: "Lancée à la main" }),
-          lastRun: hoursAgo(18),
-          lastSuccess: t({
-            en: "Sun, Nov 8, 4:57 PM",
-            fr: "dim. 8 nov., 16:57",
-          }),
+          lastRun: failing.lastRun,
+          lastSuccess: failing.lastSuccess,
           result: {
             status: "failed",
             text: t({
@@ -405,7 +451,7 @@ function base(lang: Locale): DemoBase[] {
               fr: "Destination protégée en écriture",
             }),
           },
-          nextRun: t({ en: "none", fr: "aucune" }),
+          nextRun: failing.nextRun,
           integrityLast: t({ en: "never", fr: "jamais" }),
           integrityNext: t({ en: "not scheduled", fr: "non planifié" }),
         },
@@ -414,24 +460,18 @@ function base(lang: Locale): DemoBase[] {
           kind: localMulti,
           destination: backups,
           schedule: t({ en: "Every day at 3:00", fr: "Chaque jour à 3:00" }),
-          lastRun: hoursAgo(67),
-          lastSuccess: t({
-            en: "Fri, Nov 6, 4:15 PM",
-            fr: "ven. 6 nov., 16:15",
-          }),
+          lastRun: late.lastRun,
+          lastSuccess: late.lastSuccess,
           result: {
             status: "failed",
             text: t({
-              en: "Succeeded, but late: 67 h for 26 h expected",
-              fr: "Réussie, mais en retard : 67 h pour 26 h attendues",
+              en: `Succeeded, but late: ${late.hours} h for 26 h expected`,
+              fr: `Réussie, mais en retard : ${late.hours} h pour 26 h attendues`,
             }),
           },
-          nextRun: tomorrow(en ? "3:00 AM" : "3:00"),
-          integrityLast: todayAt(en ? "10:35 AM" : "10:35"),
-          integrityNext: t({
-            en: "Sun, Nov 15, 4:00 AM",
-            fr: "dim. 15 nov., 4:00",
-          }),
+          nextRun: late.nextRun,
+          integrityLast: formatDateTime(minutesAgo(26), now, DEMO_TZ, lang),
+          integrityNext: nextAt([4, 0], 0),
         },
       ],
       security: [
@@ -461,7 +501,7 @@ function base(lang: Locale): DemoBase[] {
         passed: 21,
         failed: 2,
         skipped: 8,
-        lastRun: todayAt(en ? "7:39 AM" : "7:39"),
+        lastRun: lastAt([7, 39]),
         failedRules: [
           {
             state: "failed",
@@ -485,8 +525,7 @@ function base(lang: Locale): DemoBase[] {
         {
           name: "synology",
           issuer: selfSigned,
-          until: t({ en: "Nov 7, 2027", fr: "7 nov. 2027" }),
-          days: 363,
+          ...until(363),
           services: 4,
           isDefault: true,
         },
@@ -507,14 +546,13 @@ function base(lang: Locale): DemoBase[] {
           who: user,
           protocol: dsmBrowser,
           from: "192.0.2.10",
-          since: en ? "9:58 AM" : "9:58",
+          since: clock(49),
           device: "Safari, macOS",
         },
       ],
       activity: [
         {
-          day: today,
-          time: en ? "10:35 AM" : "10:35",
+          ...seen(26),
           level: "ok",
           source: "settings",
           who: "SYSTEM_ADMIN",
@@ -524,8 +562,7 @@ function base(lang: Locale): DemoBase[] {
           }),
         },
         {
-          day: today,
-          time: en ? "9:58 AM" : "9:58",
+          ...seen(49),
           level: "ok",
           source: "connections",
           who: user,
@@ -535,8 +572,7 @@ function base(lang: Locale): DemoBase[] {
           }),
         },
         {
-          day: today,
-          time: en ? "7:40 AM" : "7:40",
+          ...seen(190),
           level: "ok",
           source: "settings",
           who: "SYSTEM_ADMIN",
@@ -545,9 +581,8 @@ function base(lang: Locale): DemoBase[] {
             fr: `Tâche planifiée ${q("Instantané du dossier essai")} créée.`,
           }),
         },
-        ...[en ? "1:10 PM" : "13:10", en ? "1:09 PM" : "13:09"].map((time) => ({
-          day: t({ en: "Friday, November 6", fr: "Vendredi 6 novembre" }),
-          time,
+        ...[4_310, 4_311].map((m) => ({
+          ...seen(m),
           level: "warning" as const,
           source: "connections" as const,
           who: oldAccount,
@@ -565,14 +600,14 @@ function base(lang: Locale): DemoBase[] {
           "system.cpu": [
             "ok",
             t({
-              en: "Processor at 8 % right now.",
+              en: "Processor at 8% right now.",
               fr: "Processeur à 8 % en ce moment.",
             }),
           ],
           "system.memory": [
             "ok",
             t({
-              en: "Memory at 35 % right now.",
+              en: "Memory at 35% right now.",
               fr: "Mémoire à 35 % en ce moment.",
             }),
           ],
@@ -592,7 +627,10 @@ function base(lang: Locale): DemoBase[] {
           ],
           "accounts.password_policy": [
             "warning",
-            t({ en: "Passwords too easy.", fr: "Mots de passe trop faciles." }),
+            t({
+              en: "DSM accepts passwords that are too easy.",
+              fr: "DSM accepte des mots de passe trop faciles.",
+            }),
             [
               t({
                 en: "minimum length 8 (at least 10 expected)",
@@ -607,8 +645,8 @@ function base(lang: Locale): DemoBase[] {
           "accounts.protection": [
             "warning",
             t({
-              en: "Account protection off: nothing slows down password guessing on an account.",
-              fr: "Protection des comptes coupée : rien ne freine les essais de mots de passe sur un compte.",
+              en: "Account protection off. Nothing slows down password guessing on an account.",
+              fr: "Protection des comptes coupée. Rien ne freine les essais de mots de passe sur un compte.",
             }),
           ],
           "access.https": [
@@ -628,15 +666,15 @@ function base(lang: Locale): DemoBase[] {
           "backup.offsite": [
             "warning",
             t({
-              en: "2 tasks, all to the NAS itself or a disk plugged into it: a theft, a fire or ransomware would take them along.",
-              fr: "2 tâches, toutes vers le NAS lui-même ou un disque branché dessus : un vol, un incendie ou un rançongiciel les emporterait avec lui.",
+              en: "Hyper Backup copies nothing off this NAS. 2 tasks to the NAS itself or a disk plugged into it: a theft, a fire or ransomware would take everything.",
+              fr: "Hyper Backup ne copie rien hors de ce NAS. 2 tâches vers le NAS lui-même ou un disque branché dessus : un vol, un incendie ou un rançongiciel emporterait tout.",
             }),
           ],
           "backup.coverage": [
             "warning",
             t({
-              en: "3 shared folders in no backup.",
-              fr: "3 dossiers partagés dans aucune sauvegarde.",
+              en: "3 shared folders in no Hyper Backup task.",
+              fr: "3 dossiers partagés dans aucune tâche Hyper Backup.",
             }),
             [summerBooks, "docker", "homes"],
           ],
@@ -671,8 +709,8 @@ function base(lang: Locale): DemoBase[] {
           "storage.redundancy": [
             "warning",
             t({
-              en: "1 pool without redundancy: one failing disk and the volume is lost.",
-              fr: "1 groupe sans redondance : un disque qui lâche et le volume est perdu.",
+              en: "1 storage pool without redundancy. One failing disk and the volume is lost.",
+              fr: "1 groupe de stockage sans redondance. Un disque qui lâche et le volume est perdu.",
             }),
             [
               t({
@@ -691,8 +729,8 @@ function base(lang: Locale): DemoBase[] {
           "shares.file_activity": [
             "unknown",
             t({
-              en: "Transfer log off: a mass deletion would go unnoticed.",
-              fr: "Journal des transferts coupé : une suppression en masse passerait inaperçue.",
+              en: "Transfer log off. A mass deletion would go unnoticed.",
+              fr: "Journal des transferts coupé. Une suppression en masse passerait inaperçue.",
             }),
           ],
           "updates.dsm": [
@@ -704,13 +742,13 @@ function base(lang: Locale): DemoBase[] {
           ],
           "updates.packages": [
             "ok",
-            t({ en: "13 packages, up to date.", fr: "13 paquets, à jour." }),
+            t({ en: "6 packages, up to date.", fr: "6 paquets, à jour." }),
           ],
           "accounts.admin_two_factor": [
             "failed",
             t({
-              en: "1 active administrator without two-factor authentication; two-factor authentication enforced for: nobody.",
-              fr: "1 administrateur actif sans double authentification ; double authentification imposée : à personne.",
+              en: "1 administrator without two-factor authentication. It is required for nobody.",
+              fr: "1 administrateur sans double authentification. Elle n'est imposée à personne.",
             }),
             [user],
           ],
@@ -758,36 +796,36 @@ function base(lang: Locale): DemoBase[] {
               fr: "1 certificat utilisé, valide.",
             }),
           ],
+          "backup.tasks": [
+            "ok",
+            t({ en: "2 Hyper Backup tasks.", fr: "2 tâches Hyper Backup." }),
+          ],
           "backup.recent_success": [
             "failed",
             t({
-              en: "2 tasks at fault out of 2.",
-              fr: "2 tâches en cause sur 2.",
+              en: "1 backup out of 2 overdue.",
+              fr: "1 sauvegarde sur 2 en retard.",
             }),
             [
               t({
-                en: `${failingTest}: not scheduled, last success 18 h ago`,
-                fr: `${failingTest} : sans planning, dernière réussite il y a 18 h`,
-              }),
-              t({
-                en: `${localTest}: last success 67 h ago, at most 26 h expected`,
-                fr: `${localTest} : dernière réussite il y a 67 h, au plus 26 h attendues`,
+                en: `${localTest}: last success ${late.hours} h ago, at most 26 h expected`,
+                fr: `${localTest} : dernière réussite il y a ${late.hours} h, au plus 26 h attendues`,
               }),
             ],
           ],
           "backup.last_result": [
             "failed",
             t({
-              en: "1 task in error out of 2.",
-              fr: "1 tâche en erreur sur 2.",
+              en: "1 backup out of 2 failed.",
+              fr: "1 sauvegarde sur 2 en échec.",
             }),
             [`${failingTest}${colon} failed_checking`],
           ],
           "backup.integrity": [
             "warning",
             t({
-              en: "1 task at fault out of 2.",
-              fr: "1 tâche en cause sur 2.",
+              en: "1 backup without a recent integrity check.",
+              fr: "1 sauvegarde sans contrôle d'intégrité récent.",
             }),
             [
               t({
@@ -798,7 +836,7 @@ function base(lang: Locale): DemoBase[] {
           ],
           "storage.volume_usage": [
             "ok",
-            t({ en: "1 volume, below 80 %.", fr: "1 volume, sous 80 %." }),
+            t({ en: "1 volume, below 80%.", fr: "1 volume, sous 80 %." }),
           ],
           "storage.disks": [
             "ok",
@@ -818,8 +856,8 @@ function base(lang: Locale): DemoBase[] {
           "security_advisor.critical": [
             "failed",
             t({
-              en: "1 critical issue, 0 warnings; last scan less than a day ago, rule set “home”.",
-              fr: "1 point critique, 0 avertissement ; dernière analyse il y a moins d'un jour, groupe de règles « home ».",
+              en: "1 critical issue in Security Advisor. Last scan less than a day ago, rule set “home”.",
+              fr: "1 point critique dans Security Advisor. Dernière analyse il y a moins d'un jour, groupe de règles « home ».",
             }),
             ["ruleDB.Terminal.SSH.sshPortCheck (risk)"],
           ],
@@ -913,10 +951,10 @@ function base(lang: Locale): DemoBase[] {
           kind: cloudMulti,
           destination: "Synology C2",
           schedule: t({ en: "Every day at 1:00", fr: "Chaque jour à 1:00" }),
-          lastRun: hoursAgo(9),
-          lastSuccess: todayAt(en ? "1:42 AM" : "1:42"),
+          lastRun: cloudRuns.lastRun,
+          lastSuccess: cloudRuns.lastSuccess,
           result: { status: "ok", text: succeeded },
-          nextRun: tomorrow(en ? "1:00 AM" : "1:00"),
+          nextRun: cloudRuns.nextRun,
           integrityLast: daysAgo(12),
           integrityNext: inDays(18),
         },
@@ -925,16 +963,10 @@ function base(lang: Locale): DemoBase[] {
           kind: localMulti,
           destination: t({ en: "USB disk", fr: "Disque USB" }),
           schedule: t({ en: "Sundays at 22:00", fr: "Le dimanche à 22:00" }),
-          lastRun: t({ en: "2 d ago", fr: "il y a 2 j" }),
-          lastSuccess: t({
-            en: "Sun, Nov 8, 11:10 PM",
-            fr: "dim. 8 nov., 23:10",
-          }),
+          lastRun: usbRuns.lastRun,
+          lastSuccess: usbRuns.lastSuccess,
           result: { status: "ok", text: succeeded },
-          nextRun: t({
-            en: "Sun, Nov 15, 10:00 PM",
-            fr: "dim. 15 nov., 22:00",
-          }),
+          nextRun: usbRuns.nextRun,
           integrityLast: daysAgo(9),
           integrityNext: inDays(21),
         },
@@ -969,15 +1001,14 @@ function base(lang: Locale): DemoBase[] {
         passed: 41,
         failed: 0,
         skipped: 3,
-        lastRun: todayAt(en ? "3:00 AM" : "3:00"),
+        lastRun: lastAt([3, 0]),
         failedRules: [],
       },
       certificates: [
         {
           name: officeDomain,
           issuer: "Let's Encrypt",
-          until: t({ en: "Nov 30, 2026", fr: "30 nov. 2026" }),
-          days: 21,
+          ...until(21),
           services: 3,
           isDefault: true,
         },
@@ -1003,28 +1034,27 @@ function base(lang: Locale): DemoBase[] {
           who: accountant,
           protocol: "SMB",
           from: "192.0.2.41",
-          since: en ? "8:31 AM" : "8:31",
+          since: clock(129),
           device: "Windows 11",
         },
         {
           who: reception,
           protocol: "SMB",
           from: "192.0.2.42",
-          since: en ? "8:47 AM" : "8:47",
+          since: clock(113),
           device: "Windows 11",
         },
         {
           who: manager,
           protocol: dsmBrowser,
           from: "198.51.100.7",
-          since: en ? "10:20 AM" : "10:20",
+          since: clock(20),
           device: "Firefox, Windows",
         },
       ],
       activity: [
         {
-          day: today,
-          time: en ? "10:31 AM" : "10:31",
+          ...seen(9),
           level: "warning",
           source: "files",
           who: reception,
@@ -1034,8 +1064,7 @@ function base(lang: Locale): DemoBase[] {
           }),
         },
         {
-          day: today,
-          time: en ? "10:22 AM" : "10:22",
+          ...seen(18),
           level: "ok",
           source: "settings",
           who: manager,
@@ -1045,8 +1074,7 @@ function base(lang: Locale): DemoBase[] {
           }),
         },
         {
-          day: today,
-          time: en ? "10:20 AM" : "10:20",
+          ...seen(20),
           level: "ok",
           source: "connections",
           who: manager,
@@ -1056,19 +1084,17 @@ function base(lang: Locale): DemoBase[] {
           }),
         },
         {
-          day: today,
-          time: en ? "9:12 AM" : "9:12",
+          ...seen(88),
           level: "ok",
           source: "files",
           who: accountant,
           text: t({
-            en: `Moved 14 files from “Scans” to “${accounting}/2026/10” (SMB).`,
-            fr: `A déplacé 14 fichiers de « Scans » vers « ${accounting}/2026/10 » (SMB).`,
+            en: `Moved 14 files from “Scans” to “${accounting}/${lastMonth}” (SMB).`,
+            fr: `A déplacé 14 fichiers de « Scans » vers « ${accounting}/${lastMonth} » (SMB).`,
           }),
         },
         {
-          day: today,
-          time: en ? "8:47 AM" : "8:47",
+          ...seen(113),
           level: "ok",
           source: "connections",
           who: reception,
@@ -1078,8 +1104,7 @@ function base(lang: Locale): DemoBase[] {
           }),
         },
         {
-          day: t({ en: "Sunday, November 8", fr: "Dimanche 8 novembre" }),
-          time: en ? "11:58 PM" : "23:58",
+          ...seen(1_290),
           level: "warning",
           source: "connections",
           who: "admin",
@@ -1124,13 +1149,13 @@ function base(lang: Locale): DemoBase[] {
           ],
           "updates.packages": [
             "ok",
-            t({ en: "9 packages, up to date.", fr: "9 paquets, à jour." }),
+            t({ en: "6 packages, up to date.", fr: "6 paquets, à jour." }),
           ],
           "accounts.admin_two_factor": [
             "ok",
             t({
-              en: "0 active administrators without two-factor authentication; two-factor authentication enforced for: administrators.",
-              fr: "0 administrateur actif sans double authentification ; double authentification imposée : aux administrateurs.",
+              en: "Every active administrator has two-factor authentication. It is required for administrators.",
+              fr: "Chaque administrateur actif a la double authentification. Elle est imposée aux administrateurs.",
             }),
           ],
           "access.firewall": [
@@ -1150,8 +1175,8 @@ function base(lang: Locale): DemoBase[] {
           "certificates.validity": [
             "warning",
             t({
-              en: "1 certificate in use to renew.",
-              fr: "1 certificat utilisé à renouveler.",
+              en: "A certificate expires in 21 days.",
+              fr: "Un certificat expire dans 21 jours.",
             }),
             [
               t({
@@ -1159,6 +1184,10 @@ function base(lang: Locale): DemoBase[] {
                 fr: `${officeDomain} : expire dans 21 jours`,
               }),
             ],
+          ],
+          "backup.tasks": [
+            "ok",
+            t({ en: "2 Hyper Backup tasks.", fr: "2 tâches Hyper Backup." }),
           ],
           "backup.recent_success": [
             "ok",
@@ -1191,8 +1220,8 @@ function base(lang: Locale): DemoBase[] {
           "storage.volume_usage": [
             "warning",
             t({
-              en: "1 volume running short of space.",
-              fr: "1 volume à court de place.",
+              en: "Volume 1 is 83% full, 2.7 TB free.",
+              fr: "Volume 1 rempli à 83 %, 2,7 To libres.",
             }),
             [
               en
@@ -1214,8 +1243,8 @@ function base(lang: Locale): DemoBase[] {
           "security_advisor.critical": [
             "ok",
             t({
-              en: "0 critical issues, 0 warnings; last scan less than a day ago, rule set “business”.",
-              fr: "0 point critique, 0 avertissement ; dernière analyse il y a moins d'un jour, groupe de règles « business ».",
+              en: "Nothing to report in Security Advisor. Last scan less than a day ago, rule set “business”.",
+              fr: "Rien à signaler dans Security Advisor. Dernière analyse il y a moins d'un jour, groupe de règles « business ».",
             }),
           ],
           "shares.snapshots": [
@@ -1283,10 +1312,10 @@ function base(lang: Locale): DemoBase[] {
           }),
           destination: `${office}, Hyper Backup Vault`,
           schedule: t({ en: "Every day at 2:00", fr: "Chaque jour à 2:00" }),
-          lastRun: hoursAgo(8),
-          lastSuccess: todayAt(en ? "2:24 AM" : "2:24"),
+          lastRun: remoteRuns.lastRun,
+          lastSuccess: remoteRuns.lastSuccess,
           result: { status: "ok", text: succeeded },
-          nextRun: tomorrow(en ? "2:00 AM" : "2:00"),
+          nextRun: remoteRuns.nextRun,
           integrityLast: daysAgo(4),
           integrityNext: inDays(26),
         },
@@ -1307,15 +1336,14 @@ function base(lang: Locale): DemoBase[] {
         passed: 42,
         failed: 0,
         skipped: 2,
-        lastRun: t({ en: "Sun, Nov 8, 3:00 AM", fr: "dim. 8 nov., 3:00" }),
+        lastRun: lastAt([3, 0], 0),
         failedRules: [],
       },
       certificates: [
         {
           name: workshopDomain,
           issuer: "Let's Encrypt",
-          until: t({ en: "Feb 2, 2027", fr: "2 févr. 2027" }),
-          days: 85,
+          ...until(85),
           services: 2,
           isDefault: true,
         },
@@ -1339,14 +1367,13 @@ function base(lang: Locale): DemoBase[] {
           who: workshopUser,
           protocol: "SMB",
           from: "192.0.2.61",
-          since: en ? "7:55 AM" : "7:55",
+          since: clock(125),
           device: "macOS",
         },
       ],
       activity: [
         {
-          day: today,
-          time: en ? "7:55 AM" : "7:55",
+          ...seen(125),
           level: "ok",
           source: "connections",
           who: workshopUser,
@@ -1356,8 +1383,7 @@ function base(lang: Locale): DemoBase[] {
           }),
         },
         {
-          day: today,
-          time: en ? "2:24 AM" : "2:24",
+          ...seen(minutesSince(remoteRuns.successAt)),
           level: "ok",
           source: "settings",
           who: "SYSTEM",
@@ -1426,13 +1452,10 @@ function base(lang: Locale): DemoBase[] {
           kind: cloudMulti,
           destination: t({ en: "S3 storage", fr: "Stockage S3" }),
           schedule: t({ en: "Saturdays at 20:00", fr: "Le samedi à 20:00" }),
-          lastRun: t({ en: "2 d ago", fr: "il y a 2 j" }),
-          lastSuccess: t({
-            en: "Sat, Nov 7, 11:51 PM",
-            fr: "sam. 7 nov., 23:51",
-          }),
+          lastRun: archiveRuns.lastRun,
+          lastSuccess: archiveRuns.lastSuccess,
           result: { status: "ok", text: succeeded },
-          nextRun: t({ en: "Sat, Nov 14, 8:00 PM", fr: "sam. 14 nov., 20:00" }),
+          nextRun: archiveRuns.nextRun,
           integrityLast: daysAgo(33),
           integrityNext: t({ en: "not scheduled", fr: "non planifié" }),
         },
@@ -1460,8 +1483,7 @@ function base(lang: Locale): DemoBase[] {
         {
           name: "synology",
           issuer: selfSigned,
-          until: t({ en: "Mar 3, 2027", fr: "3 mars 2027" }),
-          days: 114,
+          ...until(114),
           services: 4,
           isDefault: true,
         },
@@ -1487,14 +1509,13 @@ function base(lang: Locale): DemoBase[] {
       connected: [],
       activity: [
         {
-          day: today,
-          time: en ? "7:30 AM" : "7:30",
+          ...seen(192),
           level: "warning",
           source: "connections",
           who: "agent",
           text: t({
-            en: "Last successful read. Since then, the agent no longer answers over Tailscale.",
-            fr: "Dernière lecture réussie. Depuis, l'agent ne répond plus sur Tailscale.",
+            en: "Last reading received. Nothing has come from this NAS since.",
+            fr: "Dernier relevé reçu. Depuis, plus rien n'arrive de ce NAS.",
           }),
         },
       ],
@@ -1511,8 +1532,8 @@ function base(lang: Locale): DemoBase[] {
           "access.quickconnect": [
             "warning",
             t({
-              en: "QuickConnect on: DSM is reachable through Synology’s relays.",
-              fr: "QuickConnect actif : DSM est joignable par les relais de Synology.",
+              en: "QuickConnect on. DSM is reachable through Synology’s relays.",
+              fr: "QuickConnect actif. DSM est joignable par les relais de Synology.",
             }),
           ],
           "backup.integrity": [
@@ -1526,8 +1547,8 @@ function base(lang: Locale): DemoBase[] {
           "updates.dsm": [
             "warning",
             t({
-              en: "DSM 7.2.1-69057 Update 5; update available: DSM 7.2.1-69057 Update 14.",
-              fr: "DSM 7.2.1-69057 Update 5 ; mise à jour disponible : DSM 7.2.1-69057 Update 14.",
+              en: "Update available: DSM 7.2.1-69057 Update 14. Installed version: DSM 7.2.1-69057 Update 5.",
+              fr: "Mise à jour disponible : DSM 7.2.1-69057 Update 14. Version installée : DSM 7.2.1-69057 Update 5.",
             }),
             ["DSM 7.2.1-69057 Update 14"],
           ],
@@ -1555,9 +1576,11 @@ function base(lang: Locale): DemoBase[] {
 // Ce que chaque NAS fictif ajoute au modèle v2 -------------------------------------------------
 
 interface DemoTask {
-  /** Heures depuis le dernier lancement et la dernière réussite. */
-  runH: number;
-  successH: number;
+  /** Heure de départ, au NAS, et durée d'une exécution en minutes. */
+  at: [h: number, min: number];
+  minutes: number;
+  /** Sans planning : lancée à la main. */
+  byHand?: boolean;
   /** Jours (avant aujourd'hui, heure du NAS) sans exécution, en échec ou partiels. */
   skip?: number[];
   fail?: number[];
@@ -1566,8 +1589,21 @@ interface DemoTask {
   weekday?: number;
 }
 
+/** Le matériel, les paquets et le réseau : le détail que montre la page Système. */
+interface DemoSystem {
+  ramGb: number;
+  /** Version de DSM proposée, sinon à jour. */
+  available?: string;
+  /** Nom et version ; un paquet arrêté finit par « ! ». */
+  packages: [name: string, version: string][];
+  address: string;
+  /** Débit de chaque prise, en Mb/s ; 0 débranchée. */
+  links: number[];
+}
+
 interface DemoExtra {
   agent: "ok" | "down";
+  system: DemoSystem;
   vitals: {
     cpu: number | null;
     ram: number | null;
@@ -1582,28 +1618,74 @@ const EXTRA: Record<string, DemoExtra> = {
   essai: {
     agent: "ok",
     vitals: { cpu: 4, ram: 31, temp: 40, netBps: 2_051 },
+    system: {
+      ramGb: 6,
+      packages: [
+        ["Active Insight", "3.0.5-24122"],
+        ["Container Manager", "24.0.2-1606"],
+        ["Hyper Backup", "4.1.2-4036"],
+        ["Snapshot Replication", "7.4.7-1859"],
+        ["Synology Drive Server!", "4.0.1-27760"],
+        ["Synology Photos", "1.8.0-10064"],
+      ],
+      address: "192.0.2.20",
+      links: [1000, 0],
+    },
     tasks: [
-      { runH: 18, successH: 66, fail: [0, 1, 2] },
-      { runH: 67, successH: 67, skip: [0, 1] },
+      { at: [16, 50], minutes: 7, byHand: true, fail: [0, 1, 2] },
+      { at: [3, 0], minutes: 4, skip: [0, 1] },
     ],
   },
   cabinet: {
     agent: "ok",
     vitals: { cpu: 22, ram: 58, temp: 46, netBps: 1_850_000 },
+    system: {
+      ramGb: 16,
+      packages: [
+        ["Active Backup for Business", "3.1.0-24967"],
+        ["Active Backup for Microsoft 365", "2.6.1-14205"],
+        ["Hyper Backup", "4.1.2-4036"],
+        ["Hyper Backup Vault", "4.1.2-4036"],
+        ["Snapshot Replication", "7.4.7-1859"],
+        ["Synology Drive Server", "4.0.1-27760"],
+      ],
+      address: "192.0.2.40",
+      links: [1000, 1000],
+    },
     tasks: [
-      { runH: 9, successH: 9, partial: [12], fail: [19] },
-      { runH: 48, successH: 48, weekday: 0 },
+      { at: [1, 0], minutes: 42, partial: [12], fail: [19] },
+      { at: [22, 0], minutes: 70, weekday: 0 },
     ],
   },
   atelier: {
     agent: "ok",
     vitals: { cpu: 7, ram: 36, temp: 38, netBps: 420_000 },
-    tasks: [{ runH: 8, successH: 8, skip: [23] }],
+    system: {
+      ramGb: 6,
+      packages: [
+        ["Hyper Backup", "4.1.2-4036"],
+        ["Snapshot Replication", "7.4.7-1859"],
+        ["Synology Drive Server", "4.0.1-27760"],
+      ],
+      address: "192.0.2.60",
+      links: [1000, 0],
+    },
+    tasks: [{ at: [2, 0], minutes: 24, skip: [23] }],
   },
   entrepot: {
     agent: "down",
     vitals: { cpu: null, ram: null, temp: 51, netBps: null },
-    tasks: [{ runH: 48, successH: 48, weekday: 6 }],
+    system: {
+      ramGb: 8,
+      available: "DSM 7.2.1-69057 Update 14",
+      packages: [
+        ["Hyper Backup", "4.1.1-3745"],
+        ["Snapshot Replication", "7.4.4-1845"],
+      ],
+      address: "192.0.2.80",
+      links: [1000, 1000, 0, 0],
+    },
+    tasks: [{ at: [20, 0], minutes: 231, weekday: 6 }],
   },
 };
 
@@ -1611,37 +1693,84 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const OFFSET_MIN = 60;
 
-/** Journal synthétique de 30 jours : une exécution à 3:00, heure du NAS. */
-function demoLog(now: Date, tasks: [string, DemoTask][]): BackupLogEntry[] {
-  const log: BackupLogEntry[] = [];
-  const nasNow = now.getTime() + OFFSET_MIN * 60_000;
-  const today = Math.floor(nasNow / DAY) * DAY;
-  for (const [name, t] of tasks) {
-    for (let d = 0; d < 30; d += 1) {
-      const dayStart = today - d * DAY;
-      if (t.weekday != null && new Date(dayStart).getUTCDay() !== t.weekday)
-        continue;
-      if (t.skip?.includes(d)) continue;
-      const start = dayStart + 3 * HOUR - OFFSET_MIN * 60_000;
-      if (start > now.getTime()) continue;
-      const outcome: BackupOutcome = t.fail?.includes(d)
-        ? "failure"
-        : t.partial?.includes(d)
-          ? "partial"
-          : "success";
-      log.push({
-        at: new Date(start).toISOString(),
-        task: name,
-        outcome: null,
-      });
-      log.push({
-        at: new Date(start + 7 * 60_000).toISOString(),
-        task: name,
-        outcome,
-      });
-    }
+/** Le fuseau du parc fictif : celui de `OFFSET_MIN`, sans heure d'été (« Etc/GMT-1 » vaut
+ * UTC+1). */
+const DEMO_TZ = "Etc/GMT-1";
+
+/** Le début du jour en cours, à l'heure du NAS, en temps universel. */
+function nasDay(now: Date): number {
+  const offset = OFFSET_MIN * 60_000;
+  return Math.floor((now.getTime() + offset) / DAY) * DAY - offset;
+}
+
+/** La dernière ou la prochaine fois que l'horloge du NAS marque `at`, un jour donné ou non. */
+function slot(
+  now: Date,
+  [h, min]: [number, number],
+  weekday: number | undefined,
+  which: "last" | "next",
+): number {
+  const step = which === "last" ? -DAY : DAY;
+  let at = nasDay(now) + h * HOUR + min * 60_000;
+  const past = () => at <= now.getTime();
+  const day = () => new Date(at + OFFSET_MIN * 60_000).getUTCDay();
+  while (
+    past() !== (which === "last") ||
+    (weekday != null && day() !== weekday)
+  )
+    at += step;
+  return at;
+}
+
+interface DemoRun {
+  start: number;
+  end: number;
+  outcome: BackupOutcome;
+}
+
+/** Les exécutions finies d'une tâche fictive sur 30 jours, la plus récente d'abord. */
+function demoRuns(now: Date, t: DemoTask): DemoRun[] {
+  const runs: DemoRun[] = [];
+  for (let d = 0; d < 30; d += 1) {
+    const day = nasDay(now) - d * DAY;
+    const start = day + t.at[0] * HOUR + t.at[1] * 60_000;
+    const weekday = new Date(start + OFFSET_MIN * 60_000).getUTCDay();
+    if (t.weekday != null && weekday !== t.weekday) continue;
+    if (t.skip?.includes(d)) continue;
+    const end = start + t.minutes * 60_000;
+    if (end > now.getTime()) continue;
+    const outcome = t.fail?.includes(d)
+      ? "failure"
+      : t.partial?.includes(d)
+        ? "partial"
+        : "success";
+    runs.push({ start, end, outcome });
   }
-  return log.sort((a, b) => b.at.localeCompare(a.at));
+  return runs;
+}
+
+function lastRuns(
+  now: Date,
+  t: DemoTask,
+): { runAt: string | null; successAt: string | null } {
+  const runs = demoRuns(now, t);
+  const ok = runs.find((r) => r.outcome === "success");
+  return {
+    runAt: runs[0] ? new Date(runs[0].start).toISOString() : null,
+    successAt: ok ? new Date(ok.end).toISOString() : null,
+  };
+}
+
+/** Le journal d'Hyper Backup de ces exécutions : un départ et une fin par exécution. */
+function demoLog(now: Date, tasks: [string, DemoTask][]): BackupLogEntry[] {
+  return tasks
+    .flatMap(([task, t]) =>
+      demoRuns(now, t).flatMap(({ start, end, outcome }) => [
+        { at: new Date(start).toISOString(), task, outcome: null },
+        { at: new Date(end).toISOString(), task, outcome },
+      ]),
+    )
+    .sort((a, b) => b.at.localeCompare(a.at));
 }
 
 function v2(base: DemoBase, now: Date, lang: Locale): Nas {
@@ -1674,8 +1803,8 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
             lastReadAt: readAt,
           },
     readAt: x.agent === "ok" ? readAt : null,
-    // Comme un vrai NAS : l'agent qui répond tient ses constantes et leur historique.
-    agentHistory: x.agent === "ok",
+    // Comme un vrai NAS : le hub garde l'historique, même de celui qui ne répond plus.
+    agentHistory: true,
     vitals: {
       ...base.vitals,
       ...x.vitals,
@@ -1695,11 +1824,11 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
       };
     }),
     tasks: base.tasks.map((task, i) => {
-      const d = x.tasks[i];
+      const { runAt, successAt } = lastRuns(now, x.tasks[i]);
       return {
         ...task,
-        lastRunAt: d ? ago(d.runH * HOUR) : null,
-        lastSuccessAt: d ? ago(d.successH * HOUR) : null,
+        lastRunAt: runAt,
+        lastSuccessAt: successAt,
         running: false,
       };
     }),
@@ -1707,10 +1836,37 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
     backupLogFrom: backupLog.at(-1)?.at ?? null,
     backupLogRead: true,
     seen,
-    ramMb: null,
-    dsmUpdate: null,
-    packages: null,
-    network: null,
+    ramMb: x.system.ramGb * 1024,
+    dsmUpdate: {
+      current: base.dsm,
+      checkOk: true,
+      available: x.system.available ?? null,
+      major: null,
+      auto: tr(lang, {
+        en: "Security fixes installed automatically",
+        fr: "Correctifs de sécurité installés seuls",
+      }),
+    },
+    packages: x.system.packages.map(([name, version]) => ({
+      name: name.replace(/!$/, ""),
+      version,
+      running: !name.endsWith("!"),
+      system: false,
+      update: null,
+      security: false,
+    })),
+    network: {
+      hostname: null,
+      gateway: x.system.address.replace(/\d+$/, "1"),
+      dns: ["198.51.100.53"],
+      interfaces: x.system.links.map((speed, i) => ({
+        name: `LAN ${i + 1}`,
+        kind: "ethernet",
+        connected: speed > 0,
+        address: i === 0 ? x.system.address : null,
+        speedMbps: speed || null,
+      })),
+    },
     activeBackup: base.id === "cabinet" ? demoAbb(lang, ago) : undefined,
     cloudBackups:
       base.id === "cabinet"
@@ -1781,7 +1937,7 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
 
 /** Le parc fictif à un instant donné, dans la langue de la page. */
 export function demoFleetAt(now: Date, lang: Locale): Nas[] {
-  return base(lang).map((b) => v2(b, now, lang));
+  return base(lang, now).map((b) => v2(b, now, lang));
 }
 
 /** Identifiants des NAS fictifs, sans dépendre de l'heure ni de la langue. */
@@ -1791,8 +1947,13 @@ export const DEMO_FLEET: Nas[] = demoFleetAt(
 );
 
 const NAMES: Record<Locale, Map<string, string>> = {
-  en: new Map(base("en").map((b) => [b.id, b.name])),
-  fr: new Map(base("fr").map((b) => [b.id, b.name])),
+  en: new Map(DEMO_FLEET.map((n) => [n.id, n.name])),
+  fr: new Map(
+    demoFleetAt(new Date(Date.UTC(2026, 10, 9, 15, 30)), "fr").map((n) => [
+      n.id,
+      n.name,
+    ]),
+  ),
 };
 
 /** Nom d'un NAS fictif dans la langue (titre de l'onglet du navigateur). */

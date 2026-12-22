@@ -37,13 +37,13 @@ export function PlanCard({ plan }: { plan: PlanSummary }) {
         <span className="plan-tier">{TIER_LABEL[plan.tier][lang]}</span>
         <ChevronRight className="icon text-fg-3" aria-hidden="true" />
       </span>
-      <span className="text-[12.5px] text-fg-2 leading-[1.35]">
+      <span className="text-small text-fg-2 leading-[1.35]">
         {plan.line[lang]}
       </span>
       {free ? (
-        <span className="font-medium text-[12.5px] text-accent">
+        <span className="font-medium text-small text-accent">
           {tr(lang, {
-            en: "Switch to Perso or Pro",
+            en: "Switch to Personal or Pro",
             fr: "Passer à Perso ou Pro",
           })}
         </span>

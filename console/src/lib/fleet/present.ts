@@ -3,13 +3,9 @@
 
 import { type Locale, type Texts, tr } from "@/i18n";
 import { INTL_TAG } from "@/i18n/locales";
-import {
-  formatClock,
-  formatDate,
-  formatDateTime,
-  formatInt,
-} from "@/lib/agents/time";
+import { formatClock, formatDate, formatDateTime } from "@/lib/agents/time";
 import type { Point } from "@/lib/fleet/series";
+import { plural } from "@/lib/format";
 import type { Issue, IssueLevel } from "./issues";
 import type { Nas, Status, Volume } from "./types";
 
@@ -35,6 +31,13 @@ export const ISSUE_LEVEL_TONE: Record<IssueLevel, "crit" | "warn"> = {
 
 const shortDays = new Map<string, Intl.DateTimeFormat>();
 
+/** Le français dit « 1er février » ; toutes les versions d'Intl ne le savent pas. Le jour et le
+ * mois restent sur la même ligne : une espace insécable entre les deux. */
+function dayWithMonth(text: string, lang: Locale): string {
+  const said = lang === "fr" ? text.replace(/^1 /, "1er ") : text;
+  return said.replace(" ", "\u00a0");
+}
+
 /** « 8 nov. », « Nov 8 », dans le fuseau. */
 function dayMonth(at: string, tz: string, lang: Locale): string {
   const key = `${lang}|${tz}`;
@@ -47,7 +50,7 @@ function dayMonth(at: string, tz: string, lang: Locale): string {
     });
     shortDays.set(key, f);
   }
-  return f.format(new Date(at));
+  return dayWithMonth(f.format(new Date(at)), lang);
 }
 
 /** Aujourd'hui, hier ou un autre jour, quelle que soit la langue. */
@@ -166,7 +169,8 @@ export function onlineSummary(
 }
 
 /** Le point du contrôle de remplissage gagne la date de remplissage de son NAS, quand elle se
- * calcule (conception, § 6) : la console n'en fait pas un point à part. */
+ * calcule (conception, § 6) : dans son titre quand un seul volume est en cause (« Volume 1 rempli
+ * à 83 %, 2,7 To libres, plein vers le 1er février »), sinon à la fin de son conseil. */
 export function withFillDates(
   issues: Issue[],
   dates: Map<string, string>,
@@ -178,6 +182,15 @@ export function withFillDates(
     const at = dates.get(issue.nas.id);
     if (issue.checkId !== "storage.volume_usage" || !at) return issue;
     const when = formatMonthDay(at, now, tz, lang);
+    const check = issue.nas.checks.find((c) => c.id === issue.checkId);
+    if (check?.items.length === 1)
+      return {
+        ...issue,
+        title: tr(lang, {
+          en: `${issue.title}, full around ${when}`,
+          fr: `${issue.title}, plein vers le ${when}`,
+        }),
+      };
     const todo = `${issue.todo} ${tr(lang, {
       en: `At the pace of the last 30 days, full around ${when}.`,
       fr: `Au rythme des 30 derniers jours, plein vers le ${when}.`,
@@ -198,12 +211,13 @@ export function formatMonthDay(
       d,
     );
   const sameYear = year(new Date(at)) === year(now);
-  return new Intl.DateTimeFormat(INTL_TAG[lang], {
+  const text = new Intl.DateTimeFormat(INTL_TAG[lang], {
     timeZone: tz,
     day: "numeric",
     month: "long",
     ...(sameYear ? {} : { year: "numeric" }),
   }).format(new Date(at));
+  return dayWithMonth(text, lang);
 }
 
 /** La tâche lancée le plus récemment, son résultat et sa date. */
@@ -290,14 +304,33 @@ export function seriesSummary(
   };
 }
 
+/** Dernière valeur connue d'une courbe, et son heure : ce qu'on montre d'un NAS qui ne répond
+ * plus, jamais comme sa valeur du moment. */
+export function lastKnown(
+  points: Point[],
+  now: Date,
+  tz: string,
+  lang: Locale,
+): { v: number; at: string } | null {
+  const p = points.findLast((x) => x.v != null && Number.isFinite(x.v));
+  if (!p || p.v == null) return null;
+  return {
+    v: p.v,
+    at:
+      dayOf(p.t, now, tz) === "today"
+        ? formatClock(p.t, tz, lang)
+        : formatDateTime(p.t, now, tz, lang),
+  };
+}
+
 /** « /volume1 » devient « Volume 1 » ; les autres chemins restent tels quels. */
 export function volumeName(path: string): string {
   const m = /^\/volume(\d+)$/.exec(path);
   return m ? `Volume ${m[1]}` : path;
 }
 
-/** « 46 860 h de marche (5 ans 4 mois) », « 46,860 power-on hours (5 years 4 months) ». */
-export function formatPowerOn(
+/** L'âge d'un disque en marche : « 5 ans 4 mois », « 5 years 4 months ». */
+export function powerOnAge(
   hours: number | null | undefined,
   lang: Locale,
 ): string {
@@ -305,23 +338,8 @@ export function formatPowerOn(
   const days = Math.floor(hours / 24);
   const years = Math.floor(days / 365.25);
   const months = Math.floor((days - years * 365.25) / 30.44);
-  const age = tr(lang, {
-    en:
-      years > 0
-        ? `${years} ${years === 1 ? "year" : "years"}${months ? ` ${months} ${months === 1 ? "month" : "months"}` : ""}`
-        : months > 0
-          ? `${months} ${months === 1 ? "month" : "months"}`
-          : `${days} ${days === 1 ? "day" : "days"}`,
-    fr:
-      years > 0
-        ? `${years} ${years > 1 ? "ans" : "an"}${months ? ` ${months} mois` : ""}`
-        : months > 0
-          ? `${months} mois`
-          : `${days} ${days > 1 ? "jours" : "jour"}`,
-  });
-  const n = formatInt(hours, lang);
-  return tr(lang, {
-    en: `${n} power-on hours (${age})`,
-    fr: `${n} h de marche (${age})`,
-  });
+  const y = plural(years, "an", "ans", lang, "year", "years");
+  const m = plural(months, "mois", "mois", lang, "month", "months");
+  if (years > 0) return months ? `${y} ${m}` : y;
+  return months > 0 ? m : plural(days, "jour", "jours", lang, "day", "days");
 }

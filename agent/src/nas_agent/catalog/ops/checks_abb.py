@@ -114,8 +114,8 @@ def _devices(b, r: Reads) -> Verdict:
         return Verdict(
             "failed",
             r.say(
-                fr="Active Backup n'est pas activé : aucune sauvegarde ne part.",
-                en="Active Backup is not activated: no backup runs.",
+                fr="Active Backup n'est pas activé. Aucune sauvegarde ne part.",
+                en="Active Backup is not activated. No backup runs.",
             ),
             advice=r.say(
                 fr="Ouvrir Active Backup for Business et l'activer avec un compte Synology.",
@@ -140,6 +140,7 @@ def _devices(b, r: Reads) -> Verdict:
             en=f"{plural(len(late), 'device', 'devices')} late or failed out of {total}.",
         ),
         tuple(text for _, text in late),
+        levels=tuple(level for level, _ in late),
     )
 
 
@@ -171,11 +172,10 @@ def _offsite(b, r: Reads) -> Verdict:
         return Verdict(
             "warning",
             r.say(
-                fr=f"Sauvegardes des appareils dans {plural(len(missing), 'dossier', 'dossiers')} "
-                "sans copie hors du NAS : un vol, un incendie ou un rançongiciel les emporterait "
-                "avec lui.",
-                en=f"Device backups in {plural(len(missing), 'folder', 'folders')} with no copy "
-                "off the NAS: a theft, a fire or ransomware would take them along.",
+                fr="Hyper Backup ne copie pas les sauvegardes des appareils hors du NAS. Un vol, "
+                "un incendie ou un rançongiciel les emporterait avec lui.",
+                en="Hyper Backup does not copy the device backups off the NAS. A theft, a fire or "
+                "ransomware would take them along.",
             ),
             tuple(missing),
         )
@@ -288,6 +288,7 @@ def _cloud(c, r: Reads) -> Verdict:
             "and Google Workspace backups.",
         ),
         tuple(text for _, text in found),
+        levels=tuple(level for level, _ in found),
     )
 
 

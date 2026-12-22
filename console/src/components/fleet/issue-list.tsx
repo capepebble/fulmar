@@ -2,15 +2,18 @@ import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { Locale } from "@/i18n";
+import { tr } from "@/i18n";
+import { adviceSteps } from "@/lib/fleet/headline";
 import type { Issue } from "@/lib/fleet/issues";
+import { readableItem } from "@/lib/fleet/items";
 import {
   formatSince,
   ISSUE_LEVEL_TONE,
   issueLevelLabel,
 } from "@/lib/fleet/present";
-import { CheckFacts } from "../nas/check-list";
+import type { Check } from "@/lib/fleet/types";
+import { frenchSpaces } from "@/lib/format";
 import { issueHref, nasHref } from "../shell/nav";
-import { ToneBadge } from "../ui/badge";
 import { TodoRow } from "./todo-row";
 
 /** La clé d'une ligne, pour lui donner son bouton (`actions`). */
@@ -18,9 +21,14 @@ export function issueKey(issue: Issue): string {
   return `${issue.nas.id}-${issue.checkId ?? issue.level}`;
 }
 
-/** Points à traiter : état, titre, NAS et depuis quand. Un point de contrôle se déplie sur place
- * et montre sa fiche (2026-12-21) ; avec `actions`, il porte à droite le bouton qui le règle. Un
- * NAS muet ou injoignable mène à sa page. */
+/** Ce que porte une ligne : le bouton qui la règle, et son menu (« Plus tard », « Ignorer »). */
+export interface IssueActions {
+  act: ReactNode;
+  menu: ReactNode;
+}
+
+/** Points à faire : le problème en titre, puis le NAS, le contrôle et depuis quand. Un point se
+ * déplie sur place (2026-12-21) ; un NAS muet mène à sa page. */
 export function IssueList({
   issues,
   now,
@@ -34,103 +42,134 @@ export function IssueList({
   tz: string;
   lang: Locale;
   showNas?: boolean;
-  actions?: Record<string, ReactNode>;
+  actions?: Record<string, IssueActions>;
 }) {
   return (
-    <div className="@container">
+    <ul className="todo-list">
       {issues.map((issue) => {
         const since = formatSince(issue.since, now, tz, lang);
-        const action = actions?.[issueKey(issue)];
         const check = issue.checkId
           ? issue.nas.checks.find((c) => c.id === issue.checkId)
           : undefined;
-        // Un point de contrôle se déplie sur place (2026-12-21) ; un NAS muet mène à sa page.
-        if (check)
-          return (
-            <TodoRow
-              key={issueKey(issue)}
-              actions={action}
-              info={
-                <>
-                  <span className="flex items-center justify-between gap-2 @xl:w-[132px] @xl:flex-none">
-                    <ToneBadge tone={ISSUE_LEVEL_TONE[issue.level]}>
-                      {issueLevelLabel(issue.level, lang)}
-                    </ToneBadge>
-                  </span>
-                  <span className="flex min-w-0 grow flex-col gap-0.5">
-                    <span className="font-semibold text-[14px] text-fg @max-xl:text-[15px]">
-                      {issue.title}
-                    </span>
-                    <span className="text-[13px] text-fg-2">
-                      {[showNas ? issue.nas.name : null, since || null]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </span>
-                </>
-              }
-              facts={
-                <div className="flex flex-col gap-2 pb-4">
-                  <CheckFacts
-                    check={check}
-                    lang={lang}
-                    className="m-0 grid gap-x-6 gap-y-2 px-[18px] text-[13.5px] md:grid-cols-[140px_1fr] @xl:pl-[166px]"
-                  />
-                  {showNas ? (
-                    <Link
-                      href={nasHref(issue.nas.id)}
-                      className="px-[18px] text-[13px] text-[var(--accent)] @xl:pl-[166px]"
-                    >
-                      {lang === "fr"
-                        ? `Ouvrir ${issue.nas.name}`
-                        : `Open ${issue.nas.name}`}
-                    </Link>
-                  ) : null}
-                </div>
-              }
-            />
-          );
-        return (
-          <Link
-            key={issueKey(issue)}
-            href={issueHref(issue.nas.id, issue.checkId)}
-            className="row flex-col items-stretch gap-1.5 @xl:flex-row @xl:items-center @xl:gap-4"
-          >
-            <span className="flex items-center justify-between gap-2 @xl:w-[132px] @xl:flex-none">
-              <ToneBadge tone={ISSUE_LEVEL_TONE[issue.level]}>
-                {issueLevelLabel(issue.level, lang)}
-              </ToneBadge>
-              <span className="meta @xl:hidden">
-                {[showNas ? issue.nas.name : null, since || null]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </span>
-            <span className="flex min-w-0 grow flex-col gap-0.5">
-              <span className="font-semibold text-[14px] text-fg @max-xl:text-[15px]">
-                {issue.title}
-              </span>
-              {issue.todo ? (
-                <span className="text-[13px] text-fg-2 @max-xl:text-[13.5px]">
-                  {issue.todo}
-                </span>
-              ) : null}
-            </span>
-            <span className="hidden w-[160px] flex-none flex-col items-end gap-0.5 text-right @xl:flex">
-              {showNas ? (
-                <span className="font-medium text-[13px] text-fg">
-                  {issue.nas.name}
-                </span>
-              ) : null}
-              {since ? <span className="meta">{since}</span> : null}
-            </span>
-            <ChevronRight
-              className="icon chev hidden @xl:block"
+        const line = [
+          showNas && check ? issue.nas.name : null,
+          check ? issue.about : issue.todo.replace(/\.$/, "") || null,
+          since || null,
+        ];
+        const info = (
+          <>
+            <span
+              className={`dot todo-dot d-${ISSUE_LEVEL_TONE[issue.level]}${issue.level === "offline" ? " d-ring" : ""}`}
               aria-hidden="true"
             />
-          </Link>
+            <span className="todo-text">
+              <span className="sr-only">
+                {issueLevelLabel(issue.level, lang)}.{" "}
+              </span>
+              <span className="todo-title">
+                {frenchSpaces(issue.title, lang)}
+              </span>
+              <span className="todo-sub">
+                {frenchSpaces(line.filter(Boolean).join(" · "), lang)}
+              </span>
+            </span>
+          </>
+        );
+        if (!check)
+          return (
+            <li key={issueKey(issue)} className="todo">
+              <Link
+                href={issueHref(issue.nas.id, issue.checkId)}
+                className="todo-line todo-open"
+              >
+                {info}
+                <span className="todo-more">
+                  {tr(lang, { en: "Open", fr: "Ouvrir" })}
+                  <ChevronRight className="size-4" aria-hidden="true" />
+                </span>
+              </Link>
+            </li>
+          );
+        const own = actions?.[issueKey(issue)];
+        return (
+          <TodoRow
+            key={issueKey(issue)}
+            act={own?.act}
+            menu={own?.menu}
+            info={info}
+            facts={
+              <HowTo issue={issue} check={check} lang={lang} open={showNas} />
+            }
+          />
         );
       })}
+    </ul>
+  );
+}
+
+/** La fiche dépliée : ce qui est en cause, pourquoi c'est important, puis quoi faire, en étapes ;
+ * ce que Fulmar attendait et où il l'a lu viennent en dernier. */
+function HowTo({
+  issue,
+  check,
+  lang,
+  open,
+}: {
+  issue: Issue;
+  check: Check;
+  lang: Locale;
+  /** Un lien vers le NAS : seulement hors de sa page. */
+  open: boolean;
+}) {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const text = (s: string) => frenchSpaces(s, lang);
+  const steps = adviceSteps(issue.todo);
+  return (
+    <div className="how">
+      {issue.detail || check.why ? (
+        <p>{text([issue.detail, check.why].filter(Boolean).join(" "))}</p>
+      ) : null}
+      {check.items.length ? (
+        <div>
+          <h3>{t("At fault", "En cause")}</h3>
+          <ul>
+            {check.items.map((i) => (
+              <li key={i}>{text(readableItem(i, lang))}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {issue.todo ? (
+        <div>
+          <h3>{t("What to do", "Que faire")}</h3>
+          {steps ? (
+            <ol>
+              {steps.map((s) => (
+                <li key={s}>{text(s)}</li>
+              ))}
+            </ol>
+          ) : (
+            <p>{text(issue.todo)}</p>
+          )}
+        </div>
+      ) : null}
+      {check.caution ? (
+        <p className="how-caution">
+          <strong>{t("Careful:", "Attention\u00a0:")}</strong>{" "}
+          {text(check.caution)}
+        </p>
+      ) : null}
+      <p className="how-foot">
+        {t("Expected:", "Attendu\u00a0:")} {text(check.expected)}
+        {open ? (
+          <>
+            {" "}
+            <Link href={nasHref(issue.nas.id)}>
+              {t(`Open ${issue.nas.name}`, `Ouvrir ${issue.nas.name}`)}
+            </Link>
+          </>
+        ) : null}
+      </p>
     </div>
   );
 }

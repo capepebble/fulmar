@@ -28,7 +28,7 @@ async function Add({ lang }: { lang: Locale }) {
   const status = await localSetupStatus();
   if (status.kind === "none" || !isHub())
     return (
-      <p className="m-0 text-[15px] text-fg-2">
+      <p className="m-0 text-body text-fg-2">
         {t(
           "This console has no hub: a NAS is added to the engine's hub (deploy/INSTALL.md).",
           "Cette console n'a pas de hub : un NAS s'ajoute au hub du moteur (deploy/INSTALL.md).",
@@ -38,7 +38,7 @@ async function Add({ lang }: { lang: Locale }) {
   if (status.kind === "unreachable")
     return (
       <>
-        <p className="m-0 text-[15px] text-fg-2">
+        <p className="m-0 text-body text-fg-2">
           {t(
             `The hub's agent is not answering: ${status.reason.en}.`,
             `L'agent du hub ne répond pas : ${status.reason.fr}.`,

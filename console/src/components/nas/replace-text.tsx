@@ -163,9 +163,9 @@ export function ReplaceText({
               <div className="flex flex-wrap gap-2">
                 <Link
                   href="/settings/actions"
-                  className="btn btn-primary h-8 px-3.5 text-[13px]"
+                  className="btn btn-primary h-8 px-3.5 text-small"
                 >
-                  {t("Switch to Perso or Pro", "Passer à Perso ou Pro")}
+                  {t("Switch to Personal or Pro", "Passer à Perso ou Pro")}
                 </Link>
               </div>
             ) : rights.missing === "key" ? (
@@ -196,7 +196,7 @@ export function ReplaceText({
         ))}
         <div className="srow plain flex-col items-stretch gap-3 py-4">
           {reason ? (
-            <p className="m-0 text-[14px] text-fg-2">
+            <p className="m-0 text-body text-fg-2">
               {reason === "older"
                 ? t(
                     "This NAS's task comes from an earlier version of Fulmar: replace its text, once. The old text keeps working until then.",
@@ -212,7 +212,7 @@ export function ReplaceText({
             <>
               <button
                 type="button"
-                className="btn btn-primary h-9 self-start px-4 text-[13.5px]"
+                className="btn btn-primary h-9 self-start px-4 text-small"
                 onClick={copy}
               >
                 {copied ? (
@@ -226,14 +226,14 @@ export function ReplaceText({
               </button>
               <details className="more">
                 <summary>{t("See the text", "Voir le texte")}</summary>
-                <pre className="m-0 max-h-[220px] overflow-auto rounded-[10px] bg-surface-2 p-3 font-mono text-[11.5px] leading-[1.5]">
+                <pre className="m-0 max-h-[220px] overflow-auto rounded-[10px] bg-surface-2 p-3 font-mono text-small leading-[1.5]">
                   {text}
                 </pre>
               </details>
-              <h4 className="m-0 mt-1 font-semibold text-[14px]">
+              <h4 className="m-0 mt-1 font-semibold text-body">
                 {t("In DSM", "Dans DSM")}
               </h4>
-              <ol className="m-0 flex list-none flex-col gap-2 p-0 text-[14px]">
+              <ol className="m-0 flex list-none flex-col gap-2 p-0 text-body">
                 {[
                   t(
                     "Control Panel › Task Scheduler: select the “Fulmar” task, then Edit.",
@@ -251,7 +251,7 @@ export function ReplaceText({
                   <li key={step} className="flex gap-3">
                     <span
                       aria-hidden="true"
-                      className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-bg font-semibold text-[11.5px] text-accent tabular-nums"
+                      className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-bg font-semibold text-caption text-accent tabular-nums"
                     >
                       {i + 1}
                     </span>
@@ -314,7 +314,7 @@ export function ReplaceText({
                 />
               ) : null}
               {error ? (
-                <p role="alert" className="m-0 text-[14px] text-crit-text">
+                <p role="alert" className="m-0 text-body text-crit-text">
                   {error[lang]}
                 </p>
               ) : null}
@@ -344,7 +344,7 @@ export function ReplaceText({
               <button
                 type="button"
                 className={
-                  reason ? "btn btn-primary h-9 px-4 text-[13.5px]" : "btn"
+                  reason ? "btn btn-primary h-9 px-4 text-small" : "btn"
                 }
                 onClick={() => setOpen(true)}
               >
@@ -361,7 +361,7 @@ export function ReplaceText({
       {licensed || rights ? null : (
         <p className="group-note">
           {t(
-            "Actions come with Perso or Pro; reading stays free. ",
+            "Actions come with Personal or Pro; reading stays free. ",
             "Les actions viennent avec Perso ou Pro ; la lecture reste gratuite. ",
           )}
           <Link href="/settings/actions">

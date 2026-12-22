@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { diskVerdict, wearText } from "./disks";
+import { makeNas } from "@/test/nas";
+import { diskSentence, diskVerdict, wearText } from "./disks";
 import type { Disk } from "./types";
 
 const disk = (over: Partial<Disk>): Disk => ({
@@ -59,9 +60,34 @@ describe("usure d'un disque (SMART, 2026-11-26)", () => {
     expect(wearText(wear({ reallocated: 8, pending: 2, crc: 1 }), "fr")).toBe(
       "8 secteurs réalloués, 2 en attente, 1 erreur de câble",
     );
-    expect(wearText(wear({ ssdLife: 37 }), "en")).toBe("37 % life left");
+    expect(wearText(wear({ ssdLife: 37 }), "en")).toBe("37% life left");
     expect(wearText(wear({ lastTest: "damage" }), "en")).toBe(
       "last SMART test: attention required",
     );
+  });
+});
+
+describe("les disques en une phrase", () => {
+  const weak = disk({
+    wear: {
+      reallocated: 281,
+      pending: 0,
+      uncorrectable: 15,
+      crc: 0,
+      ssdLife: null,
+      lastTest: null,
+      status: "failed",
+    },
+  });
+  test("le mot de la phrase est celui de la ligne", () => {
+    const nas = makeNas({ disks: [disk({}), weak, disk({ healthy: false })] });
+    expect(diskSentence(nas, "fr")).toBe(
+      "3 disques, 1 en mauvais état, 1 faiblit",
+    );
+    expect(diskSentence(nas, "en")).toBe(
+      "3 disks, 1 in bad health, 1 weakening",
+    );
+    const two = makeNas({ disks: [weak, weak] });
+    expect(diskSentence(two, "fr")).toBe("2 disques, 2 faiblissent");
   });
 });

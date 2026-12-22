@@ -147,7 +147,10 @@ class DepositCaller:
         if self._seen is not None and self._mute_s is not None:
             last = self._seen()
             if last is None or self._clock() - last > self._mute_s:
-                raise DsmUnreachable("This NAS's releveur is silent")
+                raise DsmUnreachable(
+                    "This NAS's releveur is silent",
+                    since=None if last is None else datetime.fromtimestamp(last, UTC),
+                )
         for read in self._index(survey).get(call_key(api, method, params, since), ()):
             if read.version == 0:
                 raise DsmUnsupported(api)

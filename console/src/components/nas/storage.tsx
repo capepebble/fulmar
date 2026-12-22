@@ -1,26 +1,30 @@
-import { HardDrive } from "lucide-react";
 import { type Locale, type Texts, tr } from "@/i18n";
-import { diskVerdict, wearText } from "@/lib/fleet/disks";
+import { bytes } from "@/lib/agents/time";
+import { front, inBay } from "@/lib/fleet/chassis";
+import { diskSentence, diskVerdict, wearText } from "@/lib/fleet/disks";
 import type { FillForecast } from "@/lib/fleet/forecast";
 import {
   formatMonthDay,
-  formatPowerOn,
+  powerOnAge,
   volumeName,
   volumeTone,
 } from "@/lib/fleet/present";
 import type { Point } from "@/lib/fleet/series";
 import type { Disk, Nas, Volume } from "@/lib/fleet/types";
 import { formatPct, formatTemp } from "@/lib/format";
-import { ToneBadge } from "../ui/badge";
-import { FillBar } from "../ui/bar";
 import { Card, CardHeader } from "../ui/card";
+import { NasFront } from "../ui/nas-front";
 import { Sparkline } from "../ui/sparkline";
+import { DataTable } from "../ui/table";
 
 const STATUS_TEXT: Record<string, Texts> = {
   normal: { en: "normal", fr: "normal" },
   degraded: { en: "degraded", fr: "dégradé" },
   crashed: { en: "crashed", fr: "en panne" },
   warning: { en: "warning", fr: "à surveiller" },
+  attention: { en: "needs attention", fr: "à vérifier" },
+  // DSM met le volume et son groupe en « attention » quand le volume se remplit.
+  almost_full: { en: "volume almost full", fr: "volume presque plein" },
 };
 
 function statusText(status: string, lang: Locale): string {
@@ -44,7 +48,8 @@ function forecastText(
   });
 }
 
-export function VolumeLine({
+/** Un volume : la place qui reste en grand, ce qui est pris, puis ses 30 derniers jours. */
+function VolumeBlock({
   lang,
   nas,
   volume,
@@ -57,100 +62,228 @@ export function VolumeLine({
   nas: Nas;
   volume: Volume;
   forecast?: FillForecast;
-  /** Remplissage sur 30 jours, en % (onglet Stockage). */
+  /** Remplissage sur 30 jours, en %. */
   history?: Point[];
   now: Date;
   tz: string;
 }) {
   const tone = volumeTone(nas, volume);
+  const name = volumeName(volume.path);
+  const free =
+    volume.totalBytes != null && volume.usedBytes != null
+      ? bytes(Math.max(0, volume.totalBytes - volume.usedBytes), lang)
+      : null;
+  const outlook = forecastText(forecast, now, tz, lang);
   const meta = [
-    volume.fs,
     volume.raid,
-    volume.status !== "normal"
+    volume.fs,
+    volume.status === "almost_full"
       ? tr(lang, {
-          en: `state ${statusText(volume.status, lang)}`,
-          fr: `état ${statusText(volume.status, lang)}`,
+          en: "almost full according to DSM",
+          fr: "presque plein selon DSM",
         })
-      : null,
-    forecastText(forecast, now, tz, lang),
+      : volume.status !== "normal"
+        ? statusText(volume.status, lang)
+        : null,
   ]
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="font-semibold">{volumeName(volume.path)}</span>
-        <span
-          className={`text-[13px] ${tone === "ok" ? "text-fg-2" : `t-${tone}`}`}
-        >
-          {tr(lang, {
-            en: `${volume.used} of ${volume.total}`,
-            fr: `${volume.used} sur ${volume.total}`,
-          })}{" "}
-          · {formatPct(volume.pct, lang, 1)}
+    <div className="grid items-center gap-x-10 gap-y-4 px-[18px] py-6 md:grid-cols-[minmax(180px,260px)_minmax(0,1fr)] md:px-8">
+      <div className="flex flex-col gap-1.5">
+        <span className="font-semibold text-display leading-none tracking-[-0.03em]">
+          {free ?? formatPct(volume.pct, lang)}
+        </span>
+        <span className="text-body text-fg-2">
+          {free
+            ? tr(lang, { en: `free on ${name}`, fr: `libres sur ${name}` })
+            : tr(lang, { en: `used on ${name}`, fr: `pris sur ${name}` })}
         </span>
       </div>
-      <FillBar pct={volume.pct} tone={tone} width="full" />
-      {meta ? <div className="meta">{meta}</div> : null}
-      {history?.length ? (
-        <Sparkline
-          lang={lang}
-          points={history}
-          max={100}
-          color="c1"
-          label={tr(lang, {
-            en: `Usage of ${volumeName(volume.path)} over 30 days`,
-            fr: `Remplissage de ${volumeName(volume.path)} sur 30 jours`,
-          })}
-          format={(v) => formatPct(v, lang, 1)}
-          width={240}
-          height={40}
-          fluid
-          span={{ from: now.getTime() - 30 * 86_400_000, to: now.getTime() }}
-        />
-      ) : null}
+      <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-small text-fg-2">
+          <span>
+            {tr(lang, {
+              en: `${volume.used} used of ${volume.total}`,
+              fr: `${volume.used} pris sur ${volume.total}`,
+            })}
+          </span>
+          <span className={tone === "ok" ? undefined : `t-${tone}`}>
+            {[formatPct(volume.pct, lang), outlook].filter(Boolean).join(", ")}
+          </span>
+        </div>
+        <span className="bar h-3.5" aria-hidden="true">
+          <span
+            className={`fill-${tone}`}
+            style={{ width: `${Math.max(1, Math.min(100, volume.pct))}%` }}
+          />
+        </span>
+        {history?.length ? (
+          <Sparkline
+            lang={lang}
+            points={history}
+            max={100}
+            color="c1"
+            label={tr(lang, {
+              en: `Usage of ${name} over 30 days`,
+              fr: `Remplissage de ${name} sur 30 jours`,
+            })}
+            format={(v) => formatPct(v, lang, 1)}
+            width={240}
+            height={40}
+            fluid
+            span={{ from: now.getTime() - 30 * 86_400_000, to: now.getTime() }}
+          />
+        ) : null}
+        {meta ? <div className="meta">{meta}</div> : null}
+      </div>
     </div>
   );
 }
 
-export function DiskLine({ disk, lang }: { disk: Disk; lang: Locale }) {
+/** Un disque, à côté du dessin : le numéro de sa baie, sa taille, son âge, sa température. */
+function DiskLine({
+  disk,
+  known,
+  lang,
+}: {
+  disk: Disk;
+  /** Faux quand le NAS ne répond plus : son état est celui de la dernière lecture. */
+  known: boolean;
+  lang: Locale;
+}) {
   const verdict = diskVerdict(disk, lang);
-  const title = [
-    `${tr(lang, { en: "Disk", fr: "Disque" })} ${disk.bay}`,
-    disk.model,
-    disk.size,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const wear = disk.wear ? wearText(disk.wear, lang) : null;
+  const age = powerOnAge(disk.hours, lang);
   const meta = [
-    disk.temp != null ? formatTemp(disk.temp, lang) : null,
-    formatPowerOn(disk.hours, lang) || null,
-    wear,
-    disk.wear && !wear
-      ? disk.wear.lastTest === "completed"
-        ? tr(lang, {
-            en: "S.M.A.R.T. test passed",
-            fr: "test S.M.A.R.T. réussi",
-          })
-        : tr(lang, { en: "no sign of wear", fr: "aucun signe d'usure" })
-      : `S.M.A.R.T. ${disk.smart}`,
+    disk.model,
+    wear ??
+      (disk.wear
+        ? disk.wear.lastTest === "completed"
+          ? tr(lang, {
+              en: "S.M.A.R.T. test passed",
+              fr: "test S.M.A.R.T. réussi",
+            })
+          : tr(lang, { en: "no sign of wear", fr: "aucun signe d'usure" })
+        : null),
   ]
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className="flex items-center gap-3">
-      <HardDrive className="icon text-fg-3" aria-hidden="true" />
-      <div className="flex min-w-0 grow flex-col">
-        <span className="font-medium">{title}</span>
+    <li className="grid grid-cols-[28px_minmax(0,1fr)_auto_auto] items-center gap-x-3.5 border-border-2 border-b-[0.5px] py-3 last:border-0">
+      <span className="grid size-7 place-items-center rounded-[8px] bg-surface-2 font-semibold text-small text-fg-2 tabular-nums">
+        <span className="sr-only">
+          {disk.slot === "m2" ? "M.2 " : tr(lang, { en: "Bay ", fr: "Baie " })}
+        </span>
+        {disk.bay}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="text-body">
+          <span className="font-semibold">{disk.size}</span>
+          {age ? (
+            <span className="text-fg-2">
+              {" · "}
+              {age}
+              <span className="max-md:sr-only">
+                {tr(lang, { en: " running", fr: " de marche" })}
+              </span>
+            </span>
+          ) : null}
+        </span>
         {meta ? <span className="meta">{meta}</span> : null}
-      </div>
-      <ToneBadge tone={verdict.tone}>{verdict.label}</ToneBadge>
-    </div>
+      </span>
+      <span className="text-small text-fg-2 tabular-nums">
+        {known && disk.temp ? formatTemp(disk.temp, lang) : null}
+      </span>
+      <span
+        className={
+          known
+            ? `font-semibold text-small t-${verdict.tone}`
+            : "text-small text-fg-3"
+        }
+      >
+        {verdict.label}
+      </span>
+    </li>
   );
 }
 
-/** Onglet Stockage : volumes, grappes, disques, dossiers partagés. */
+/** Les disques du NAS, à leur place : la façade dessinée, puis la liste, mêmes numéros. */
+function Disks({ nas, lang }: { nas: Nas; lang: Locale }) {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const known = nas.agent.kind === "ok";
+  const drawing = front(nas, known);
+  const model = nas.model && nas.model !== "–" ? nas.model : "";
+  const sentence = [model, diskSentence(nas, lang)].filter(Boolean).join(", ");
+  const groups = [
+    { id: "bay", title: null, disks: nas.disks.filter(inBay) },
+    {
+      id: "m2",
+      title: t("M.2 cache", "Cache M.2"),
+      disks: nas.disks.filter((d) => d.slot === "m2"),
+    },
+    {
+      id: "unit",
+      title: t("Expansion unit", "Unité d'extension"),
+      disks: nas.disks.filter((d) => d.slot === "unit"),
+    },
+  ].filter((g) => g.disks.length);
+  return (
+    <Card labelledBy="disques">
+      <CardHeader id="disques" title={t("Disks", "Disques")} meta={sentence} />
+      {nas.disks.length ? (
+        <div className="grid items-center gap-x-10 gap-y-6 px-[18px] pt-2 pb-5 md:px-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="flex flex-col items-center gap-3 py-3">
+            <NasFront
+              front={drawing}
+              label={sentence}
+              numbers
+              className={
+                drawing.rack
+                  ? "h-auto w-full max-w-[420px]"
+                  : "h-auto max-h-[240px] w-full max-w-[340px]"
+              }
+            />
+            {drawing.bays.length > drawing.perRow ? (
+              <p className="meta m-0 max-w-[340px] text-center">
+                {t(
+                  "Numbers are DSM's. Rows may be ordered differently on your model: check the number on the NAS before you remove a disk.",
+                  "Les numéros sont ceux de DSM. Sur votre modèle, les rangées peuvent suivre un autre ordre : vérifiez le numéro sur le NAS avant de retirer un disque.",
+                )}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            {groups.map((g) => (
+              <div key={g.id}>
+                {g.title ? (
+                  <h3 className="meta m-0 font-semibold">{g.title}</h3>
+                ) : null}
+                <ul className="m-0 list-none p-0">
+                  {g.disks.map((d) => (
+                    <DiskLine
+                      key={d.device ?? `${g.id}-${d.bay}`}
+                      disk={d}
+                      known={known}
+                      lang={lang}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="m-0 px-[18px] py-4 text-fg-2">
+          {t("No disk read.", "Aucun disque lu.")}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+/** Onglet Stockage (revue du 2026-12-21) : le NAS dessiné et ses disques, puis la place qui
+ * reste, les groupes de stockage et les dossiers partagés. */
 export function StorageSection({
   lang,
   nas,
@@ -169,19 +302,13 @@ export function StorageSection({
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   return (
     <>
+      <Disks nas={nas} lang={lang} />
       {nas.volumes.length ? (
         <Card labelledBy="volumes">
-          <CardHeader
-            id="volumes"
-            title="Volumes"
-            meta={t(
-              "usage, fill date over 30 days",
-              "remplissage, date de remplissage sur 30 jours",
-            )}
-          />
-          <div className="flex flex-col gap-5 px-[18px] py-4">
+          <CardHeader id="volumes" title="Volumes" />
+          <div className="divide-y-[0.5px] divide-border-2">
             {nas.volumes.map((v) => (
-              <VolumeLine
+              <VolumeBlock
                 key={v.path}
                 lang={lang}
                 nas={nas}
@@ -221,48 +348,28 @@ export function StorageSection({
           ))}
         </Card>
       ) : null}
-      <Card labelledBy="disques">
-        <CardHeader id="disques" title={t("Disks", "Disques")} />
-        {nas.disks.length ? (
-          <div className="flex flex-col gap-3.5 px-[18px] py-4">
-            {nas.disks.map((d) => (
-              <DiskLine key={d.device ?? d.bay} disk={d} lang={lang} />
-            ))}
-          </div>
-        ) : (
-          <p className="m-0 px-[18px] py-4 text-fg-2">
-            {t("No disk read.", "Aucun disque lu.")}
-          </p>
-        )}
-      </Card>
       {nas.shares.length ? (
         <Card labelledBy="partages">
           <CardHeader
             id="partages"
             title={t("Shared folders", "Dossiers partagés")}
           />
-          <div className="overflow-x-auto">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th scope="col">{t("Folder", "Dossier")}</th>
-                  <th scope="col">{t("Recycle bin", "Corbeille")}</th>
-                  <th scope="col">{t("Snapshots", "Instantanés")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {nas.shares.map((s) => (
-                  <tr key={s.name}>
-                    <td className="font-medium">{s.name}</td>
-                    <td>
-                      {s.recycleBin ? t("On", "Active") : t("Off", "Coupée")}
-                    </td>
-                    <td>{s.snapshots}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label={t("Shared folders", "Dossiers partagés")}
+            columns={[
+              { label: t("Folder", "Dossier"), kind: "name" },
+              { label: t("Recycle bin", "Corbeille") },
+              { label: t("Snapshots", "Instantanés") },
+            ]}
+            rows={nas.shares.map((s) => ({
+              key: s.name,
+              cells: [
+                s.name,
+                s.recycleBin ? t("On", "Active") : t("Off", "Coupée"),
+                s.snapshots,
+              ],
+            }))}
+          />
         </Card>
       ) : null}
     </>

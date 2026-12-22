@@ -10,6 +10,7 @@ enregistrées. Le nom du module est resté ; la passerelle qui se connectait à 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, Protocol
 
 
@@ -27,7 +28,11 @@ class DsmError(DsmGatewayError):
 
 
 class DsmUnreachable(DsmGatewayError):
-    pass
+    """`since` : le dernier signe du NAS, quand on le connaît."""
+
+    def __init__(self, *args: object, since: datetime | None = None):
+        super().__init__(*args)
+        self.since = since
 
 
 class DsmFirstReading(DsmUnreachable):

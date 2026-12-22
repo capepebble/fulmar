@@ -182,7 +182,7 @@ export function Sidebar({
             </form>
           ) : null}
         </div>
-        <LegalLine className="px-2.5 text-[11.5px]" />
+        <LegalLine className="px-2.5 text-caption" />
       </div>
     </aside>
   );
@@ -243,7 +243,7 @@ export function LanguageChoice({ labels = false }: { labels?: boolean }) {
           aria-pressed={code === lang}
           aria-current={code === lang ? "true" : undefined}
           className={
-            labels ? "seg-b" : "seg-b px-2 font-medium text-[11.5px] uppercase"
+            labels ? "seg-b" : "seg-b px-2 font-medium text-caption uppercase"
           }
           title={LOCALE_NAME[code]}
           onClick={() => code !== lang && switchLocale(code)}
@@ -270,7 +270,7 @@ function NasMark({ nas, lang }: { nas: FleetEntry; lang: Locale }) {
   if (!mark) return null;
   if (mark.kind === "count") return <span className="count">{mark.n}</span>;
   return (
-    <span className="meta shrink-0 text-[11.5px]">
+    <span className="meta shrink-0 text-caption">
       {mark.word === "waiting"
         ? tr(lang, { en: "waiting", fr: "en attente" })
         : tr(lang, { en: "offline", fr: "hors ligne" })}

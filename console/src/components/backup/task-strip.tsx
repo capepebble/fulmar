@@ -102,7 +102,7 @@ export function TaskStrip({
       {logNote ? <p className="meta m-0">{logNote}</p> : null}
       {task.result.status === "failed" || task.result.status === "warning" ? (
         <div
-          className={`rounded-[8px] px-2.5 py-2 text-[13px] ${task.result.status === "failed" ? "bg-crit-bg text-crit-text" : "bg-warn-bg text-warn-text"}`}
+          className={`rounded-[8px] px-2.5 py-2 text-small ${task.result.status === "failed" ? "bg-crit-bg text-crit-text" : "bg-warn-bg text-warn-text"}`}
         >
           {task.result.text}
         </div>

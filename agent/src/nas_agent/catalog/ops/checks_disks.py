@@ -61,7 +61,7 @@ def _wear(s, r: Reads) -> Verdict:
             bad.append(", ".join(d.failing_attributes))
         if d.ssd_life_pct is not None and d.ssd_life_pct < SSD_LIFE_WARNING:
             life = r.say(
-                fr=f"{d.ssd_life_pct} % de vie restante", en=f"{d.ssd_life_pct} % life left"
+                fr=f"{d.ssd_life_pct} % de vie restante", en=f"{d.ssd_life_pct}% life left"
             )
             (bad if d.ssd_life_pct < SSD_LIFE_FAILURE else soft).append(life)
         if d.reported_uncorrect:
@@ -91,6 +91,7 @@ def _wear(s, r: Reads) -> Verdict:
                 en=f"{plural(n, 'disk shows', 'disks show')} signs of wear.",
             ),
             tuple(failed + warned),
+            levels=("failed",) * len(failed) + ("warning",) * len(warned),
             advice=None
             if not failed
             else r.say(
@@ -250,10 +251,10 @@ def _redundancy(s, r: Reads) -> Verdict:
     return Verdict(
         "warning",
         r.say(
-            fr=f"{plural(len(alone), 'groupe', 'groupes')} sans redondance : un disque qui lâche "
-            "et le volume est perdu.",
-            en=f"{plural(len(alone), 'pool', 'pools')} without redundancy: one failing disk and "
-            "the volume is lost.",
+            fr=f"{plural(len(alone), 'groupe de stockage', 'groupes de stockage')} sans "
+            "redondance. Un disque qui lâche et le volume est perdu.",
+            en=f"{plural(len(alone), 'storage pool', 'storage pools')} without redundancy. One "
+            "failing disk and the volume is lost.",
         ),
         tuple(items),
     )
@@ -270,7 +271,7 @@ SPECS = (
             fr="Aucun secteur en attente ni illisible, aucun secteur réalloué en hausse, SSD à "
             "plus de 10 % de vie.",
             en="No pending or uncorrectable sector, no rising reallocated sectors, SSDs above "
-            "10 % life.",
+            "10% life.",
         ),
         Text(
             fr="1. Une sauvegarde à jour avant tout. 2. Gestionnaire de stockage, HDD/SSD : noter "

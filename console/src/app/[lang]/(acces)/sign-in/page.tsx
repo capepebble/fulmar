@@ -34,7 +34,7 @@ export default async function SignIn({ params, searchParams }: Props) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   return (
     <>
-      <h1 className="m-0 font-bold text-[28px] tracking-[-0.02em]">
+      <h1 className="m-0 font-bold text-title tracking-[-0.02em]">
         {t("Sign in", "Connexion")}
       </h1>
       <PasskeySignIn />

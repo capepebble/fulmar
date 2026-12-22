@@ -1,7 +1,9 @@
+import { Fragment } from "react";
 import { type Locale, type Texts, tr } from "@/i18n";
 import type { Nas, SettingState } from "@/lib/fleet/types";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
+import { DataTable } from "../ui/table";
 import type { Tone } from "../ui/tone";
 import { SynologyCard } from "./synology";
 
@@ -79,7 +81,7 @@ export function SecuritySection({
           ].map(([label, n]) => (
             <div key={label} className="flex flex-col">
               <span className="meta">{label}</span>
-              <span className="font-semibold text-[20px]">{n}</span>
+              <span className="font-semibold text-head">{n}</span>
             </div>
           ))}
         </div>
@@ -96,74 +98,70 @@ export function SecuritySection({
             id="certificats"
             title={t("Certificates", "Certificats")}
           />
-          <div className="overflow-x-auto">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th scope="col">{t("Name", "Nom")}</th>
-                  <th scope="col">{t("Issuer", "Émetteur")}</th>
-                  <th scope="col">{t("Expires", "Expire le")}</th>
-                  <th scope="col">Services</th>
-                </tr>
-              </thead>
-              <tbody>
-                {nas.certificates.map((c) => (
-                  <tr key={`${c.name}-${c.until}`}>
-                    <td className="font-medium">
-                      {c.name}
-                      {c.isDefault ? (
-                        <span className="tag ml-2">
-                          {t("default", "par défaut")}
-                        </span>
-                      ) : null}
-                    </td>
-                    <td>{c.issuer}</td>
-                    <td
-                      className={
-                        c.days < 0 ? "t-crit" : c.days < 30 ? "t-warn" : ""
-                      }
-                    >
-                      {c.until} (
-                      {c.days < 0
-                        ? t("expired", "expiré")
-                        : t(`${c.days} d`, `${c.days} j`)}
-                      )
-                    </td>
-                    <td>{c.services}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label={t("Certificates", "Certificats")}
+            columns={[
+              { label: t("Name", "Nom"), kind: "name" },
+              { label: t("Issuer", "Émetteur") },
+              { label: t("Expires", "Expire le"), kind: "state" },
+              { label: "Services" },
+            ]}
+            rows={nas.certificates.map((c) => ({
+              key: `${c.name}-${c.until}`,
+              cells: [
+                <Fragment key="n">
+                  {c.name}
+                  {c.isDefault ? (
+                    <span className="tag ml-2">
+                      {t("default", "par défaut")}
+                    </span>
+                  ) : null}
+                </Fragment>,
+                c.issuer,
+                <span
+                  key="u"
+                  className={
+                    c.days < 0 ? "t-crit" : c.days < 30 ? "t-warn" : ""
+                  }
+                >
+                  {c.until} (
+                  {c.days < 0
+                    ? t("expired", "expiré")
+                    : t(`${c.days} d`, `${c.days} j`)}
+                  )
+                </span>,
+                c.services,
+              ],
+            }))}
+          />
         </Card>
       ) : null}
       {nas.accounts.length ? (
         <Card labelledBy="comptes">
           <CardHeader id="comptes" title={t("Accounts", "Comptes")} />
-          <div className="overflow-x-auto">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th scope="col">{t("Account", "Compte")}</th>
-                  <th scope="col">{t("Role", "Rôle")}</th>
-                  <th scope="col">{t("State", "État")}</th>
-                  <th scope="col">
-                    {t("Two-factor authentication", "Double authentification")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {nas.accounts.map((c) => (
-                  <tr key={c.name}>
-                    <td className="font-medium">{c.name}</td>
-                    <td>{c.role}</td>
-                    <td>{c.state}</td>
-                    <td>{c.twoFactor ? t("On", "Activée") : t("No", "Non")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label={t("Accounts", "Comptes")}
+            columns={[
+              { label: t("Account", "Compte"), kind: "name" },
+              { label: t("Role", "Rôle") },
+              { label: t("State", "État"), kind: "state" },
+              {
+                label: t(
+                  "Two-factor authentication",
+                  "Double authentification",
+                ),
+              },
+            ]}
+            rows={nas.accounts.map((c) => ({
+              key: c.name,
+              cells: [
+                c.name,
+                c.role,
+                c.state,
+                c.twoFactor ? t("On", "Activée") : t("No", "Non"),
+              ],
+            }))}
+          />
         </Card>
       ) : null}
     </>

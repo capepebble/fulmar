@@ -160,7 +160,7 @@ export function reasonText(reason: string, lang: Locale): string {
       },
     };
     return (said[arg] ?? {
-      en: "No valid token: actions come with Perso or Pro",
+      en: "No valid token: actions come with Personal or Pro",
       fr: "Aucun jeton valable : les actions viennent avec Perso ou Pro",
     })[lang];
   }

@@ -1,6 +1,7 @@
 import { TimeChart } from "@/components/chart/time-chart";
 import { InProgress } from "@/components/nas/in-progress";
 import { MetricCard } from "@/components/nas/metric-card";
+import { SilentNotice } from "@/components/nas/silent-notice";
 import { VitalsDetail } from "@/components/nas/vitals-detail";
 import { nasHref } from "@/components/shell/nav";
 import { OverviewSkeleton } from "@/components/skeleton";
@@ -11,7 +12,7 @@ import { type Locale, tr } from "@/i18n";
 import { bytes, consoleTimeZone } from "@/lib/agents/time";
 import { type NasCurves, readCurves, vitalsDetail } from "@/lib/fleet/curves";
 import { inProgress } from "@/lib/fleet/in-progress";
-import { noCurvesReason, seriesSummary } from "@/lib/fleet/present";
+import { lastKnown, noCurvesReason, seriesSummary } from "@/lib/fleet/present";
 import { PERIODS, type Period, type Point } from "@/lib/fleet/series";
 import type { Nas } from "@/lib/fleet/types";
 import { formatPct, formatRate, formatTemp } from "@/lib/format";
@@ -70,50 +71,58 @@ async function Vitals({
   const shown = period === "24h" || !chosen ? day : chosen;
   const cp = shown.curves.get(nas.id) ?? null;
   const reason = noCurvesReason(nas, lang, shown.failure);
+  // Muet : ses constantes sont celles d'avant, dites comme telles ; sans courbe, rien à montrer.
+  const silent = nas.agent.kind === "down";
+  const empty = silent && !c24;
   return (
     <>
+      <SilentNotice nas={nas} now={now} tz={tz} lang={lang} />
       <InProgress
         items={inProgress(nas, lang)}
         readAt={nas.readAt}
         now={now}
         lang={lang}
       />
-      <MetricCards nas={nas} curves={c24} now={now} tz={tz} lang={lang} />
-      <Card labelledBy="charge">
-        <div className="card-h">
-          <div className="flex flex-wrap items-center gap-[18px]">
-            <h3 className="h2" id="charge">
-              {t("Processor and memory", "Processeur et mémoire")}
-            </h3>
-            <Legend color="c1" label={t("Processor", "Processeur")} />
-            <Legend color="c2" label={t("Memory", "Mémoire")} />
+      {empty ? null : (
+        <MetricCards nas={nas} curves={c24} now={now} tz={tz} lang={lang} />
+      )}
+      {empty ? null : (
+        <Card labelledBy="charge">
+          <div className="card-h">
+            <div className="flex flex-wrap items-center gap-[18px]">
+              <h3 className="h2" id="charge">
+                {t("Processor and memory", "Processeur et mémoire")}
+              </h3>
+              <Legend color="c1" label={t("Processor", "Processeur")} />
+              <Legend color="c2" label={t("Memory", "Mémoire")} />
+            </div>
+            <PeriodPicker value={period} hrefs={periodHrefs(nas.id)} />
           </div>
-          <PeriodPicker value={period} hrefs={periodHrefs(nas.id)} />
-        </div>
-        {cp ? (
-          <TimeChart
-            series={[
-              {
-                label: t("Processor", "Processeur"),
-                color: "c1",
-                points: cp.cpu,
-              },
-              { label: t("Memory", "Mémoire"), color: "c2", points: cp.mem },
-            ]}
-            period={period}
-            tz={tz}
-            now={now.toISOString()}
-            label={chartLabel(cp, period, lang)}
-          />
-        ) : (
-          <p className="m-0 px-[18px] py-6 text-fg-2">
-            {t(
-              `Charts unavailable: ${reason}.`,
-              `Courbes indisponibles : ${reason}.`,
-            )}
-          </p>
-        )}
-      </Card>
+          {cp ? (
+            <TimeChart
+              series={[
+                {
+                  label: t("Processor", "Processeur"),
+                  color: "c1",
+                  points: cp.cpu,
+                },
+                { label: t("Memory", "Mémoire"), color: "c2", points: cp.mem },
+              ]}
+              period={period}
+              tz={tz}
+              now={now.toISOString()}
+              label={chartLabel(cp, period, lang)}
+            />
+          ) : (
+            <p className="m-0 px-[18px] py-6 text-fg-2">
+              {t(
+                `Charts unavailable: ${reason}.`,
+                `Courbes indisponibles : ${reason}.`,
+              )}
+            </p>
+          )}
+        </Card>
+      )}
       <VitalsDetail lang={lang} detail={detail} now={now} tz={tz} />
     </>
   );
@@ -121,7 +130,7 @@ async function Vitals({
 
 function Legend({ color, label }: { color: "c1" | "c2"; label: string }) {
   return (
-    <span className="flex items-center gap-1.5 text-[12.5px] text-fg-2">
+    <span className="flex items-center gap-1.5 text-small text-fg-2">
       <span
         className="h-0.5 w-2.5 rounded"
         style={{ background: `var(--${color})` }}
@@ -198,6 +207,8 @@ function MetricCards({
             "Value read by the agent, no chart",
             "Valeur lue par l'agent, sans courbe",
           );
+  if (nas.agent.kind === "down" && curves)
+    return <LastKnownCards curves={curves} now={now} tz={tz} lang={lang} />;
   return (
     <section
       className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(220px,1fr))] md:gap-4"
@@ -271,6 +282,53 @@ function MetricCards({
         format={(x) => formatRate(x, lang)}
         now={now}
       />
+    </section>
+  );
+}
+
+/** Les constantes d'un NAS qui ne répond plus : la dernière valeur connue, avec son heure, en
+ * retrait ; jamais des tirets, jamais une valeur donnée pour actuelle. */
+function LastKnownCards({
+  curves,
+  now,
+  tz,
+  lang,
+}: {
+  curves: NasCurves;
+  now: Date;
+  tz: string;
+  lang: Locale;
+}) {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const cards = [
+    ["cpu", t("Processor", "Processeur"), formatPct, "c1", 100],
+    ["mem", t("Memory", "Mémoire"), formatPct, "c2", 100],
+    ["temp", t("Temperature", "Température"), formatTemp, "c1", 80],
+    ["net", t("Network", "Réseau"), formatRate, "c1", 1],
+  ] as const;
+  return (
+    <section
+      className="grid grid-cols-1 gap-2.5 text-fg-2 sm:grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(220px,1fr))] md:gap-4"
+      aria-label={t("Last known vitals", "Dernières constantes connues")}
+    >
+      {cards.map(([key, label, format, color, max]) => {
+        const last = lastKnown(curves[key], now, tz, lang);
+        if (!last) return null;
+        return (
+          <MetricCard
+            key={key}
+            lang={lang}
+            label={label}
+            value={format(last.v, lang)}
+            sub={t(`Last value, ${last.at}`, `Dernière valeur, ${last.at}`)}
+            points={curves[key]}
+            color={color}
+            max={max}
+            format={(x) => format(x, lang)}
+            now={now}
+          />
+        );
+      })}
     </section>
   );
 }

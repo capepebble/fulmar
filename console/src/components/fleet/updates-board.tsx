@@ -114,7 +114,7 @@ export function UpdatesBoard({
       ) : null}
       {waiting.length === 0 && fleet.length > 0 ? (
         <Card className="px-6 py-10 text-center">
-          <p className="m-0 font-semibold text-[17px]">
+          <p className="m-0 font-semibold text-lead">
             {unread.length
               ? t(
                   "Nothing to install on the NAS read",
@@ -215,7 +215,7 @@ export function UpdatesBoard({
               <span className="meta">
                 {ready.tier === "free"
                   ? t(
-                      "With Perso or Pro, update from here on an order you sign. Switch to Perso or Pro",
+                      "With Personal or Pro, update from here on an order you sign. Switch to Personal or Pro",
                       "Avec Perso ou Pro, mettez à jour d'ici sur un ordre que vous signez. Passer à Perso ou Pro",
                     )
                   : ready.left === 0

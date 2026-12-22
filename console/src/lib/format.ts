@@ -4,6 +4,14 @@ export function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
+/** Les espaces du français qui ne se coupent pas (avant « : », « ; », « ! », « ? », « % » et dans
+ * les guillemets) : le hub les écrit simples, et une ligne commençait par « : ». */
+export function frenchSpaces(text: string, locale: Locale): string {
+  return locale === "fr"
+    ? text.replace(/ (?=[:;!?%»])/g, "\u00a0").replace(/« /g, "«\u00a0")
+    : text;
+}
+
 /** « à l'instant », « il y a 4 min », « il y a 3 h 12 » ; « just now », « 4 min ago ». */
 export function ago(minutes: number, locale: Locale): string {
   if (locale === "en") {

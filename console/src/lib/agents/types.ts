@@ -54,6 +54,8 @@ export interface StorageOverview {
     size_total_bytes?: number | null;
     size_used_bytes?: number | null;
     used_pct?: number | null;
+    /** DSM le met en « attention » parce qu'il se remplit, pas parce qu'il est abîmé. */
+    status_from_space?: boolean | null;
   }[];
   pools?: {
     id?: string | null;
@@ -63,6 +65,7 @@ export interface StorageOverview {
     raid?: string | null;
     disks?: string[];
     /** Travail en cours : « scrubbing », ou l'état que DSM donne pendant qu'il travaille. */
+    status_from_space?: boolean | null;
     activity?: string | null;
     activity_pct?: number | null;
   }[];
@@ -448,6 +451,13 @@ export interface AuditChecks {
     caution?: string | null;
     items: string[];
     sources: string[];
+    /** Mis de côté au hub par la console (agent depuis la 0.5.0) ; absent d'un agent d'avant. */
+    aside?: {
+      kind: string;
+      scope: string;
+      until: string | null;
+      note: string;
+    } | null;
   }[];
 }
 

@@ -27,16 +27,16 @@ def _smb1(s, r: Reads) -> Verdict:
         return Verdict(
             "failed",
             r.say(
-                fr="SMB1 accepté : la porte qu'utilisent WannaCry et ses cousins.",
-                en="SMB1 accepted: the door WannaCry and its kin use.",
+                fr="SMB1 accepté. C'est la porte qu'utilisent WannaCry et ses cousins.",
+                en="SMB1 accepted. It is the door WannaCry and its kin use.",
             ),
         )
     if smb.ntlmv1:
         return Verdict(
             "warning",
             r.say(
-                fr="Authentification NTLMv1 acceptée : elle se casse en quelques heures.",
-                en="NTLMv1 authentication accepted: it can be cracked in hours.",
+                fr="Authentification NTLMv1 acceptée. Elle se casse en quelques heures.",
+                en="NTLMv1 authentication accepted. It can be cracked in hours.",
             ),
             advice=r.say(
                 fr="Désactiver NTLMv1 (Panneau de configuration, Services de fichiers, SMB, "
@@ -118,7 +118,10 @@ def _password_policy(s, r: Reads) -> Verdict:
     if gaps:
         return Verdict(
             "warning",
-            r.say(fr="Mots de passe trop faciles.", en="Passwords too easy."),
+            r.say(
+                fr="DSM accepte des mots de passe trop faciles.",
+                en="DSM accepts passwords that are too easy.",
+            ),
             tuple(gaps),
         )
     return Verdict(
@@ -140,9 +143,9 @@ def _protection(s, r: Reads) -> Verdict:
         return Verdict(
             "warning",
             r.say(
-                fr="Protection des comptes coupée : rien ne freine les essais de mots de passe "
+                fr="Protection des comptes coupée. Rien ne freine les essais de mots de passe "
                 "sur un compte.",
-                en="Account protection off: nothing slows down password guessing on an account.",
+                en="Account protection off. Nothing slows down password guessing on an account.",
             ),
         )
     return Verdict("ok", r.say(fr="Protection des comptes active.", en="Account protection on."))
@@ -153,9 +156,9 @@ def _ntp(t, r: Reads) -> Verdict:
         return Verdict(
             "warning",
             r.say(
-                fr="Heure réglée à la main : elle dérive, et avec elle les certificats, la "
+                fr="Heure réglée à la main. Elle dérive, et avec elle les certificats, la "
                 "double authentification et les journaux.",
-                en="Clock set by hand: it drifts, and with it certificates, two-factor codes and "
+                en="Clock set by hand. It drifts, and with it certificates, two-factor codes and "
                 "logs.",
             ),
         )
@@ -347,10 +350,10 @@ def _logins(a, r: Reads) -> Verdict:
         return Verdict(
             "failed",
             r.say(
-                fr=f"{count}, dont {a.max_burst} en 10 minutes : quelqu'un essaie des mots de "
-                "passe.",
-                en=f"{count}, {a.max_burst} of them within 10 minutes: someone is guessing "
-                "passwords.",
+                fr=f"Quelqu'un essaie des mots de passe. {count}, dont {a.max_burst} en 10 "
+                "minutes.",
+                en=f"Someone is guessing passwords. {count}, {a.max_burst} of them within 10 "
+                "minutes.",
             ),
             items,
         )
@@ -365,8 +368,8 @@ def _file_activity(f, r: Reads) -> Verdict:
         return Verdict(
             "unknown",
             r.say(
-                fr="Journal des transferts coupé : une suppression en masse passerait inaperçue.",
-                en="Transfer log off: a mass deletion would go unnoticed.",
+                fr="Journal des transferts coupé. Une suppression en masse passerait inaperçue.",
+                en="Transfer log off. A mass deletion would go unnoticed.",
             ),
             advice=r.say(
                 fr="Activer le journal des transferts de SMB et de File Station (Panneau de "
@@ -398,8 +401,10 @@ def _file_activity(f, r: Reads) -> Verdict:
         return Verdict(
             "failed",
             r.say(
-                fr=f"{count}, dont {f.max_burst} en 10 minutes par un même compte.",
-                en=f"{count}, {f.max_burst} of them within 10 minutes by one account.",
+                fr=f"Un compte a supprimé ou renommé {f.max_burst} fichiers en 10 minutes. "
+                f"{count}.",
+                en=f"One account deleted or renamed {f.max_burst} files within 10 minutes. "
+                f"{count}.",
             ),
             items,
         )

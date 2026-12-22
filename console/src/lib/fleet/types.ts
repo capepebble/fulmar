@@ -77,7 +77,10 @@ export interface Pool {
 }
 
 export interface Disk {
+  /** Le numéro que DSM lui donne (« Drive 3 »). */
   bay: number;
+  /** Ailleurs que dans une baie du NAS : cache M.2, unité d'extension. */
+  slot?: "m2" | "unit";
   /** Faux quand l'agent juge le disque en mauvais état (état ou SMART). */
   healthy: boolean;
   size: string;

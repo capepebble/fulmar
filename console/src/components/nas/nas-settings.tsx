@@ -262,7 +262,7 @@ export function StopGroup({
             )}
           </span>
           <More label={t("The three gestures", "Les trois gestes")}>
-            <ol className="m-0 flex list-decimal flex-col gap-1.5 pl-5 text-[13.5px] text-fg-2">
+            <ol className="m-0 flex list-decimal flex-col gap-1.5 pl-5 text-small text-fg-2">
               {steps.map((step) => (
                 <li key={step}>{step}</li>
               ))}

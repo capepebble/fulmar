@@ -94,7 +94,7 @@ export function VolumeLimitsGroup({
       id="volumes"
       label={t("Volumes", "Volumes")}
       note={t(
-        `By default a volume needs watching past ${d.warning_pct} % used with less than ${tbFromGb(d.warning_free_gb, lang)} TB free, and fails past ${d.failure_pct} % with less than ${tbFromGb(d.failure_free_gb, lang)} TB. Here you choose, volume by volume, below how much free space you want yellow, then red; left empty, the common rule applies. A hub setting: nothing is written on the NAS.`,
+        `By default a volume needs watching past ${d.warning_pct}% used with less than ${tbFromGb(d.warning_free_gb, lang)} TB free, and fails past ${d.failure_pct}% with less than ${tbFromGb(d.failure_free_gb, lang)} TB. Here you choose, volume by volume, below how much free space you want yellow, then red; left empty, the common rule applies. A hub setting: nothing is written on the NAS.`,
         `Par défaut, un volume est à surveiller passé ${d.warning_pct} % s'il lui reste moins de ${tbFromGb(d.warning_free_gb, lang)} To, et en échec passé ${d.failure_pct} % sous ${tbFromGb(d.failure_free_gb, lang)} To. Ici, vous choisissez, volume par volume, sous quelle place libre vous voulez du jaune, puis du rouge ; laissé vide, la règle commune s'applique. Un réglage du hub : rien ne s'écrit sur le NAS.`,
       )}
     >
@@ -105,7 +105,7 @@ export function VolumeLimitsGroup({
             <span className="srow-t">{v.name}</span>
             <span className="srow-d">{v.usage}</span>
           </span>
-          <span className="ml-auto flex flex-none flex-wrap items-center justify-end gap-x-3 gap-y-2 text-[13px] text-fg-2">
+          <span className="ml-auto flex flex-none flex-wrap items-center justify-end gap-x-3 gap-y-2 text-small text-fg-2">
             <Limit
               label={t("Yellow below", "Jaune sous")}
               value={fields[v.path]?.warning ?? ""}
@@ -129,11 +129,11 @@ export function VolumeLimitsGroup({
       ))}
       <div className="srow plain justify-end gap-3">
         {error ? (
-          <span className="t-crit text-[13px]" role="alert">
+          <span className="t-crit text-small" role="alert">
             {error}
           </span>
         ) : done ? (
-          <span className="text-[13px] text-fg-2" role="status">
+          <span className="text-small text-fg-2" role="status">
             {t(
               "Saved: the check uses it at once.",
               "Enregistré : le contrôle en tient compte tout de suite.",
@@ -142,7 +142,7 @@ export function VolumeLimitsGroup({
         ) : null}
         <button
           type="button"
-          className="btn btn-primary h-8 px-3.5 text-[13px]"
+          className="btn btn-primary h-8 px-3.5 text-small"
           disabled={demo || !changed || busy}
           onClick={save}
         >
@@ -169,7 +169,7 @@ function Limit({
     <label className="flex items-center gap-1.5">
       <span>{label}</span>
       <input
-        className="field h-8 w-16 px-2 text-right text-[13.5px] tabular-nums"
+        className="field h-8 w-16 px-2 text-right text-small tabular-nums"
         inputMode="decimal"
         placeholder="–"
         value={value}

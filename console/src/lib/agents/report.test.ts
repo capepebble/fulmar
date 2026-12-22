@@ -19,6 +19,7 @@ const REPORT = {
     failed: 1,
     failing: [
       { id: "backup.task_result", title: "Sauvegardes", status: "failed" },
+      { id: "access.ssh", title: "SSH", status: "warning", aside: "later" },
     ],
   },
   incidents: [
@@ -65,6 +66,7 @@ describe("mapReport", () => {
     expect(r?.incidents).toHaveLength(1);
     expect(r?.incidents[0].title).toBe("Sauvegardes");
     expect(r?.endState.failed).toBe(1);
+    expect(r?.endState.failing.map((f) => f.aside)).toEqual([null, "later"]);
     expect(r?.volumes[0].endPct).toBe(64.2);
     expect(r?.fulmar.writes).toEqual([{ op: "packages.update", count: 1 }]);
     expect(mapReport({ month: "nope" })).toBeNull();
@@ -94,9 +96,18 @@ describe("monthsBack", () => {
 
 describe("demoReport", () => {
   it("un exemple pour un NAS fictif", () => {
-    const r = demoReport("2026-11", "fr");
+    const r = demoReport("cabinet", "2026-11", "fr");
     expect(r.month).toBe("2026-11");
-    expect(r.incidents.length).toBeGreaterThan(0);
+    expect(r.endState?.ok).toBe(48);
+    expect(demoReport("cabinet", "2026-11", "fr")).toEqual(r);
+  });
+  it("chaque NAS et chaque mois a le sien", () => {
+    const all = ["essai", "cabinet", "atelier", "entrepot"].flatMap((id) =>
+      ["2026-10", "2026-11"].map((m) =>
+        JSON.stringify(demoReport(id, m, "fr").vitals),
+      ),
+    );
+    expect(new Set(all).size).toBe(8);
   });
 });
 
@@ -104,6 +115,9 @@ describe("writeWords", () => {
   it("dit chaque écriture en mots", () => {
     expect(writeWords({ op: "devices.revoke", count: 4 }, "fr")).toBe(
       "4 téléphones retirés",
+    );
+    expect(writeWords({ op: "devices.pair", count: 1 }, "fr")).toBe(
+      "1 code d'appairage ouvert",
     );
     expect(writeWords({ op: "devices.pair", count: 2 }, "en")).toBe(
       "2 pairing codes opened",

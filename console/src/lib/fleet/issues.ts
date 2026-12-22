@@ -3,8 +3,9 @@
 // autre verdict ; le « Que faire » d'un contrôle est son conseil, tel que l'agent le donne.
 
 import { type Locale, tr } from "@/i18n";
+import { headline } from "./headline";
 import { nasState } from "./state";
-import type { Check, Nas } from "./types";
+import type { CategoryId, Check, Nas } from "./types";
 
 export type IssueLevel =
   | "offline"
@@ -16,7 +17,12 @@ export type IssueLevel =
 export interface Issue {
   nas: Nas;
   level: IssueLevel;
+  /** Le problème, en une phrase courte (la première du constat). */
   title: string;
+  /** Le nom du contrôle, sous le titre ; rien pour un NAS muet. */
+  about: string | null;
+  /** Ce que le constat dit de plus que son titre. */
+  detail: string;
   todo: string;
   since: { label: "depuis" | "vu le"; at: string } | null;
   checkId: string | null;
@@ -30,6 +36,11 @@ const LEVEL_ORDER: IssueLevel[] = [
   "warning",
 ];
 const SEVERITY_ORDER = { high: 0, medium: 1, info: 2 } as const;
+/** À gravité égale, ce qui peut faire perdre des données passe d'abord. */
+const DATA_FIRST: Partial<Record<CategoryId, number>> = {
+  backup: 0,
+  storage: 1,
+};
 
 /** Point d'accessibilité d'un NAS, ou rien s'il répond. */
 function reachIssue(nas: Nas, lang: Locale): Issue | null {
@@ -44,18 +55,18 @@ function reachIssue(nas: Nas, lang: Locale): Issue | null {
       : null;
   const since = (at: string | null) =>
     at ? { label: "depuis" as const, at } : null;
-  const base = { nas, checkId: null };
+  const base = { nas, about: null, detail: "", checkId: null };
   if (state === "offline") {
     const todo = tr(lang, {
-      en: `The agent doesn’t answer. ${site}`,
-      fr: `L'agent ne répond pas. ${site}`,
+      en: `No more readings from this NAS. ${site}`,
+      fr: `Plus aucun relevé de ce NAS. ${site}`,
     });
     return {
       ...base,
       level: "offline",
       title: tr(lang, {
-        en: "The NAS no longer answers",
-        fr: "Le NAS ne répond plus",
+        en: `${nas.name} no longer answers`,
+        fr: `${nas.name} ne répond plus`,
       }),
       todo,
       since: since(agentAt),
@@ -122,11 +133,15 @@ function checkSince(nas: Nas, check: Check): Issue["since"] {
 }
 
 export function fleetIssues(fleet: Nas[], lang: Locale): Issue[] {
-  const issues: (Issue & { order: number; severity: number })[] = [];
+  const issues: (Issue & {
+    order: number;
+    severity: number;
+    data: number;
+  })[] = [];
   fleet.forEach((nas, order) => {
     const reach = reachIssue(nas, lang);
     if (reach) {
-      issues.push({ ...reach, order, severity: 0 });
+      issues.push({ ...reach, order, severity: 0, data: 0 });
       return;
     }
     if (nas.agent.kind !== "ok") return;
@@ -136,15 +151,19 @@ export function fleetIssues(fleet: Nas[], lang: Locale): Issue[] {
       if (check.followed === false) continue;
       // « À titre indicatif » : ni dans l'état du NAS, ni dans les points.
       if (check.severity === "info") continue;
+      const { title, rest } = headline(check.observed, check.title);
       issues.push({
         nas,
         level: check.status,
-        title: check.title,
+        title,
+        about: check.title,
+        detail: rest,
         todo: check.advice ?? "",
         since: checkSince(nas, check),
         checkId: check.id,
         order,
         severity: SEVERITY_ORDER[check.severity],
+        data: DATA_FIRST[check.category] ?? 2,
       });
     }
   });
@@ -153,9 +172,10 @@ export function fleetIssues(fleet: Nas[], lang: Locale): Issue[] {
       (a, b) =>
         LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level) ||
         a.severity - b.severity ||
+        a.data - b.data ||
         // Le plus ancien d'abord ; un point sans date passe après les points datés.
         (a.since?.at ?? "￿").localeCompare(b.since?.at ?? "￿") ||
         a.order - b.order,
     )
-    .map(({ order: _o, severity: _s, ...issue }) => issue);
+    .map(({ order: _o, severity: _s, data: _d, ...issue }) => issue);
 }

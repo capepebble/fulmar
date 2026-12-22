@@ -43,7 +43,7 @@ describe("le bouton d'une ligne à faire", () => {
     expect(b).toEqual({
       kind: "link",
       href: "/settings/actions",
-      label: { en: "Switch to Perso or Pro…", fr: "Passer à Perso ou Pro…" },
+      label: { en: "Switch to Personal or Pro…", fr: "Passer à Perso ou Pro…" },
     });
   });
 

@@ -56,6 +56,8 @@ MAX_CONTAINERS = 64
 _SUBJECT = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _PRUNE_EVERY = timedelta(hours=1)
 _LOG_EVERY = timedelta(minutes=10)
+# Tant de relevés manqués d'affilée : la machine du hub dormait.
+_ASLEEP_AFTER = 3
 
 Value = tuple[str, str, float]
 
@@ -188,6 +190,10 @@ class Sampler:
         self._clock = clock
         self._sleep = sleep
         self._last_prune: datetime | None = None
+        # Depuis quand le hub écoute sans interruption : ni son arrêt ni la veille de sa machine
+        # ne comptent dans le silence d'un NAS (2026-12-22).
+        self._listening: datetime | None = None
+        self._last_cycle: datetime | None = None
         # Heure de la dernière lecture notée des lectures notées une fois.
         self._slow_seen: dict[str, datetime] = {}
         # Dernier état journalisé de chaque lecture (None : en ordre) et heure de la ligne.
@@ -216,6 +222,10 @@ class Sampler:
     async def sample_once(self) -> int:
         """Un relevé : les lectures en parallèle, chacune peut échouer seule."""
         at = self._clock()
+        gap = None if self._last_cycle is None else (at - self._last_cycle).total_seconds()
+        if self._listening is None or gap is None or gap > _ASLEEP_AFTER * self._interval:
+            self._listening = at
+        self._last_cycle = at
         reads = await asyncio.gather(
             *(self._engine.read_internal(op_id) for op_id in SAMPLED_OPS),
             return_exceptions=True,
@@ -253,6 +263,11 @@ class Sampler:
         current = failing.get(op_id)
         if current is None or (current.code, current.dsm_code) != (code, dsm_code):
             since = current.since if current is not None else at
+            heard = getattr(exc, "since", None)
+            if heard is not None:
+                # Un NAS muet l'est depuis son dernier dépôt, pas depuis que le hub s'en aperçoit :
+                # l'alerte promise à 5 minutes tombait à 10.
+                since = min(at, max(heard, self._listening or at))
             failing[op_id] = FailingRead(code, dsm_code, since)
         self._transition(op_id, code, at, dsm_code)
 
