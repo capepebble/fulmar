@@ -1903,6 +1903,7 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
                 usedBytes: 412 * 1024 ** 3,
                 encrypted: true,
                 lastBackupAt: ago(9 * HOUR),
+                startedAt: null,
               },
             ],
           }

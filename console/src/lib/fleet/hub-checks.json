@@ -782,12 +782,12 @@
       "fr": "Copies reçues (Hyper Backup Vault)"
     },
     "expected": {
-      "en": "Every copy this NAS receives got a backup less than 8 days ago.",
-      "fr": "Chaque copie que ce NAS reçoit a reçu une sauvegarde depuis moins de 8 jours."
+      "en": "Every copy this NAS receives got a backup less than 8 days ago, and none is being received for too long.",
+      "fr": "Chaque copie que ce NAS reçoit a reçu une sauvegarde depuis moins de 8 jours, et aucune réception ne s'éternise."
     },
     "advice": {
-      "en": "1. On the NAS that sends this copy, open Hyper Backup: is the task failing, paused, deleted? 2. If that NAS no longer exists, delete the copy in Hyper Backup Vault, once sure it is no longer needed.",
-      "fr": "1. Sur le NAS qui envoie cette copie, ouvrir Hyper Backup : la tâche est-elle en échec, en pause, supprimée ? 2. Si ce NAS n'existe plus, supprimer la copie dans Hyper Backup Vault, une fois sûr de ne plus en avoir besoin."
+      "en": "1. On the NAS that sends this copy, open Hyper Backup: is the task failing, paused, deleted? 2. If the backup has been running for days and no longer moves, cancel it in Hyper Backup, then run it again. 3. If that NAS no longer exists, delete the copy in Hyper Backup Vault, once sure it is no longer needed.",
+      "fr": "1. Sur le NAS qui envoie cette copie, ouvrir Hyper Backup : la tâche est-elle en échec, en pause, supprimée ? 2. Si la sauvegarde est en cours depuis des jours et n'avance plus, l'annuler dans Hyper Backup, puis la relancer. 3. Si ce NAS n'existe plus, supprimer la copie dans Hyper Backup Vault, une fois sûr de ne plus en avoir besoin."
     },
     "why": {
       "en": "A copy that receives nothing any more often means the NAS sending it went silent: that NAS can no longer tell you.",

@@ -64,7 +64,7 @@ export function inProgress(nas: Nas, lang: Locale): Activity[] {
       short: tr(lang, { en: "Receiving", fr: "Réception" }),
       where: v.name,
       pct: v.pct,
-      since: null,
+      since: v.startedAt,
     }));
   return [...pools, ...hyper, ...abb, ...vault];
 }

@@ -74,6 +74,11 @@ class AuditThresholds:
     # Hyper Backup Vault (2026-12-21) : une copie reçue sans nouvelle sauvegarde depuis plus
     # longtemps ; Vault ne connaît pas le planning de la source, d'où une semaine et un jour.
     vault_max_age_days: int = 8
+    # Une réception qui n'en finit pas (2026-12-22, vue sur un vrai NAS : 100 % affichés depuis
+    # des jours) : au-delà de ces jours et de trois fois la durée de la précédente ; une toute
+    # première copie, sans durée à quoi la comparer, peut prendre des semaines.
+    vault_receiving_max_days: int = 2
+    vault_first_copy_max_days: int = 30
 
 
 @dataclass(frozen=True)

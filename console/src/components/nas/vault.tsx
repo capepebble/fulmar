@@ -21,7 +21,8 @@ export function VaultCard({
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const check = checks.find((c) => c.id === "backup.vault_received");
-  const stale = (name: string) =>
+  // Nommée par le contrôle : plus rien de neuf, ou une réception qui n'en finit pas.
+  const flagged = (name: string) =>
     check?.status === "warning" &&
     check.items.some(
       (i) => i.startsWith(`${name} :`) || i.startsWith(`${name}:`),
@@ -52,12 +53,20 @@ export function VaultCard({
                         `dernière sauvegarde ${since(v.lastBackupAt, now, lang)}`,
                       )
                     : null,
+                  v.running && v.startedAt
+                    ? t(
+                        `this one started ${since(v.startedAt, now, lang)}`,
+                        `celle-ci commencée ${since(v.startedAt, now, lang)}`,
+                      )
+                    : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>
             </span>
-            {v.running ? (
+            {v.running && flagged(v.name) ? (
+              <ToneBadge tone="warn">{t("Stuck?", "Bloquée ?")}</ToneBadge>
+            ) : v.running ? (
               <span className="flex items-center gap-2 text-small">
                 {v.pct !== null ? (
                   <span className="bar w-24">
@@ -73,7 +82,7 @@ export function VaultCard({
                     : t("receiving", "en réception")}
                 </span>
               </span>
-            ) : stale(v.name) ? (
+            ) : flagged(v.name) ? (
               <ToneBadge tone="warn">
                 {t("Nothing new", "Plus rien de neuf")}
               </ToneBadge>

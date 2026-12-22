@@ -244,6 +244,7 @@ export interface VaultRead {
     encrypted?: boolean | null;
     last_backup_at?: string | null;
     last_backup_duration_s?: number | null;
+    started_at?: string | null;
   }[];
 }
 

@@ -1,3 +1,4 @@
+import copy
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from tests.real_nas import SynologyPages, nas_responses, real
 READ_AT = datetime(2026, 11, 9, 9, 37, 57, tzinfo=UTC)
 
 
-async def run(audit, settings, responses=None, *scopes, at=READ_AT):
+async def run(audit, settings, responses=None, *scopes, at=READ_AT, lang=None):
     dsm = FakeDsm(nas_responses() if responses is None else responses)
     engine = Engine(build_catalog(), dsm, audit, settings, wall_clock=lambda: at)
     engine.synology = SynologyPages()
@@ -30,6 +31,7 @@ async def run(audit, settings, responses=None, *scopes, at=READ_AT):
         principal(*(scopes or ("audit:checks",))),
         channel="rest",
         client_ip=None,
+        lang=lang,
     )
     return env.data
 
@@ -136,6 +138,8 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "mass_change_count": 200,
         "pc_backup_max_age_days": 7,
         "vault_max_age_days": 8,
+        "vault_receiving_max_days": 2,
+        "vault_first_copy_max_days": 30,
     }
     checks = by_id(data)
     # Lu en Update 1 le 2026-11-09 : SA-26:21 (2026-11-19) le touche, l'Update 2 le corrige.
@@ -536,6 +540,64 @@ async def test_vault_copies_received_are_recent_or_not(audit, settings):
     assert by_id(await run(audit, settings))["backup.vault_received"]["observed"] == (
         "Sans objet : ce NAS ne reçoit aucune sauvegarde."
     )
+
+
+@pytest.mark.parametrize(
+    ("days", "previous", "item"),
+    [
+        # Vu le 2026-12-22 sur un vrai NAS : 100 % affichés, plus rien ne bouge depuis des jours.
+        (4.7, 30_037, "atelier_2.hbk : en cours depuis 5 jours, la précédente avait duré 8 h"),
+        (2.5, 900, "atelier_2.hbk : en cours depuis 2 jours, la précédente avait duré 15 min"),
+        # Une grosse sauvegarde a le droit d'être longue : trois fois la précédente, au moins.
+        (1.9, 900, None),
+        (5, 2 * 86_400, None),
+        # Une première copie peut durer des semaines : aucune durée à quoi la comparer.
+        (20, None, None),
+        (31, None, "atelier_2.hbk : première sauvegarde en cours depuis 31 jours"),
+    ],
+)
+async def test_a_copy_being_received_for_too_long_is_told(audit, settings, days, previous, item):
+    now = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
+    listing = copy.deepcopy(load_fixture("vault_target_list_synthetic"))
+    busy = next(t for t in listing["target_list"] if t["status"] == "backuping")
+    busy["start_time"] = int(now.timestamp() - days * 86_400)
+    if previous is None:
+        busy["last_backup_start_time"] = busy["last_backup_duration"] = 0
+    else:
+        busy["last_backup_start_time"] = busy["start_time"] - 86_400
+        busy["last_backup_duration"] = previous
+    listing["target_list"] = [listing["target_list"][0], busy]
+    responses = nas_responses()
+    responses["SYNO.Core.System.info"] = {**real("system_info"), "time": "2026-12-21 19:00:00"}
+    responses["SYNO.Backup.Service.VersionBackup.Target.list"] = listing
+    check = by_id(await run(audit, settings, responses, at=now))["backup.vault_received"]
+    if item is None:
+        assert check["status"] == "ok"
+        assert check["observed"] == "2 copies reçues, à jour, dont 1 en cours."
+    else:
+        assert check["status"] == "warning"
+        assert check["observed"] == "1 réception en cours depuis trop longtemps."
+        assert check["items"] == [item]
+
+
+async def test_late_copies_and_one_stuck_are_both_told(audit, settings):
+    now = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
+    listing = copy.deepcopy(load_fixture("vault_target_list_synthetic"))
+    busy = next(t for t in listing["target_list"] if t["status"] == "backuping")
+    busy["start_time"] = int(now.timestamp() - 5 * 86_400)
+    responses = nas_responses()
+    responses["SYNO.Core.System.info"] = {**real("system_info"), "time": "2026-12-21 19:00:00"}
+    responses["SYNO.Backup.Service.VersionBackup.Target.list"] = listing
+    check = by_id(await run(audit, settings, responses, at=now))["backup.vault_received"]
+    assert check["observed"] == (
+        "1 copie reçue sans nouvelle sauvegarde depuis plus de 8 jours. "
+        "1 réception en cours depuis trop longtemps."
+    )
+    assert [i.split(" : ")[0] for i in check["items"]] == ["atelier_2.hbk", "ancien_3.hbk"]
+    english = by_id(await run(audit, settings, responses, at=now, lang="en"))
+    check = english["backup.vault_received"]
+    assert check["observed"].endswith("1 backup being received for too long.")
+    assert check["items"][0] == "atelier_2.hbk: running for 5 days, the last one took 15 min"
 
 
 async def test_security_advisor_never_or_long_ago(audit, settings):

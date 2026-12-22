@@ -325,6 +325,8 @@ export interface VaultInfo {
     usedBytes: number | null;
     encrypted: boolean | null;
     lastBackupAt: string | null;
+    /** Début de la réception en cours ; `null` au repos. */
+    startedAt: string | null;
   }[];
 }
 

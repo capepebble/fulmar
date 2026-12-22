@@ -5,6 +5,12 @@ import { LOCALE_HEADER, LOCALES } from "./src/i18n/locales";
 const nextConfig: NextConfig = {
   // Construction autonome pour l'image de la console (console/deploy/Dockerfile).
   output: "standalone",
+  // Aucune image retaillée par le serveur : sharp, seule pièce propre à un processeur, reste
+  // hors de l'image, qui se construit une fois pour x86 et ARM (2026-12-22).
+  images: { unoptimized: true },
+  outputFileTracingExcludes: {
+    "*": ["node_modules/.pnpm/sharp@*/**/*", "node_modules/.pnpm/@img+*/**/*"],
+  },
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,

@@ -6,8 +6,11 @@
 # Construction en Node 24 (maintenu jusqu'en avril 2028) : Node 25 et suivants ne livrent plus
 # corepack, qui installe ici pnpm vérifié par l'empreinte de `packageManager`. L'image qui
 # tourne passe en Node 26, LTS depuis octobre 2026 (2026-11-30) : le code construit est du
-# JavaScript, et sharp passe par N-API, stable d'une version de Node à l'autre.
-FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS build
+# JavaScript, sans aucune pièce propre à un processeur (sharp écarté, voir next.config.ts).
+# Il se construit donc une seule fois, sur le processeur de la machine qui construit, pour x86 et
+# ARM : `next build` plantait par moments sous l'émulateur ARM (2026-12-22). Le contrôle qui suit
+# la construction refuse toute bibliothèque compilée, qui ne tournerait que sur l'un des deux.
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -15,6 +18,7 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
+RUN ! find .next/standalone -type f \( -name '*.node' -o -name '*.so' -o -name '*.so.*' \) | grep .
 
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 RUN addgroup -S -g 10001 console \

@@ -40,7 +40,12 @@ const nas = {
   },
   vault: {
     targets: [
-      { name: "bureau_1.hbk", running: true, pct: 37 },
+      {
+        name: "bureau_1.hbk",
+        running: true,
+        pct: 37,
+        startedAt: "2026-12-21T16:20:00Z",
+      },
       { name: "atelier_2.hbk", running: false, pct: null },
     ],
   },
@@ -75,7 +80,7 @@ describe("ce qui est en cours", () => {
         short: "Réception",
         where: "bureau_1.hbk",
         pct: 37,
-        since: null,
+        since: "2026-12-21T16:20:00Z",
       },
     ]);
   });

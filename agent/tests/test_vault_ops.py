@@ -38,8 +38,10 @@ async def test_vault_targets_state_progress_and_last_backup(audit, settings):
         "encrypted": True,
         "last_backup_at": "2026-12-20T21:00:00Z",
         "last_backup_duration_s": 1260,
+        "started_at": None,
     }
     assert (busy["running"], busy["progress_pct"]) == (True, 37.0)
+    assert busy["started_at"] == "2026-12-21T16:20:00Z"
     # Une adresse de la source ne sort jamais : la sauvegarde se nomme par son dossier.
     assert "client_ip" not in busy
     assert (odd["used_bytes"], odd["running"]) == (None, False)

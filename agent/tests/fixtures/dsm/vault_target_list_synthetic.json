@@ -1,13 +1,13 @@
 {
   "_synthetic": true,
-  "_source": "Champs lus dans l'interface de Hyper Backup Vault 4 (backup_server.js), valeurs inventées ; à confirmer sur une vraie réponse.",
+  "_source": "Champs et types d'une vraie réponse de Hyper Backup Vault 4 (relevé du 2026-12-22, 34 copies reçues), valeurs inventées. used_size est en Kio : l'interface du paquet le multiplie par 1024.",
   "target_list": [
     {
-      "target_id": "bureau_1.hbk",
+      "target_id": 1,
       "share": "sauvegardes",
       "target_name": "bureau_1.hbk",
       "target_path": "/volume1/sauvegardes/bureau_1.hbk",
-      "used_size": 1932735283200,
+      "used_size": 1887436800,
       "computing_size": false,
       "status": "idle",
       "client_ip": "192.0.2.10",
@@ -20,11 +20,11 @@
       "uni_key": "u1"
     },
     {
-      "target_id": "atelier_2.hbk",
+      "target_id": 2,
       "share": "sauvegardes",
       "target_name": "atelier_2.hbk",
       "target_path": "/volume1/sauvegardes/atelier_2.hbk",
-      "used_size": 536870912000,
+      "used_size": 524288000,
       "computing_size": false,
       "status": "backuping",
       "client_ip": "192.0.2.11",
@@ -35,10 +35,19 @@
       "is_resumable": false,
       "is_enc": false,
       "uni_key": "u2",
-      "progress": {"step": "data_backup", "progress": 37}
+      "progress": {
+        "step": "data_backup",
+        "progress": 37,
+        "current_app": "",
+        "current_app_stage": "",
+        "current_app_percent": "0",
+        "current_app_action_percent": "0",
+        "processed_size": "198642237440",
+        "total_size": "536870912000"
+      }
     },
     {
-      "target_id": "ancien_3.hbk",
+      "target_id": 3,
       "share": "archives",
       "target_name": "ancien_3.hbk",
       "target_path": "/volume2/archives/ancien_3.hbk",

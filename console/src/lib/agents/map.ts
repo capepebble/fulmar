@@ -827,6 +827,7 @@ export function vaultFrom(reads: AgentReads): VaultInfo | null {
       usedBytes: t.used_bytes ?? null,
       encrypted: t.encrypted ?? null,
       lastBackupAt: t.last_backup_at ?? null,
+      startedAt: t.started_at ?? null,
     })),
   };
 }

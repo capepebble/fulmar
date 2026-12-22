@@ -9,7 +9,16 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from nas_agent.catalog.ops.checks_base import Reads, Spec, Verdict, ago, hours_between, plural
+from nas_agent.catalog.ops.checks_base import (
+    Reads,
+    Spec,
+    Verdict,
+    ago,
+    hours_between,
+    minutes_text,
+    pair,
+    plural,
+)
 from nas_agent.i18n import Lang, Text, say
 
 # Dossiers qui reçoivent eux-mêmes des sauvegardes, ou des enregistrements qui se gardent
@@ -184,9 +193,39 @@ def _no_vault(lang: Lang) -> Verdict:
     )
 
 
+# Une sauvegarde plus longue que la précédente n'a rien d'anormal ; trois fois plus longue, si.
+_LONGER_THAN_LAST = 3
+
+
+def _dragging(t, now, r: Reads) -> str | None:
+    """Une réception qui n'en finit pas, dite avec sa durée ; `None` quand elle est normale ou
+    que Vault ne dit pas son début."""
+    hours = hours_between(now, datetime.fromisoformat(t.started_at) if t.started_at else None)
+    if hours is None:
+        return None
+    if not t.last_backup_at or not t.last_backup_duration_s:
+        if hours <= r.limits.vault_first_copy_max_days * 24:
+            return None
+        return r.say(
+            fr=f"première sauvegarde en cours depuis {ago(hours, 'fr')}",
+            en=f"first backup running for {ago(hours, 'en')}",
+        )
+    last_minutes = t.last_backup_duration_s / 60
+    if hours <= r.limits.vault_receiving_max_days * 24:
+        return None
+    if hours * 60 <= last_minutes * _LONGER_THAN_LAST:
+        return None
+    return r.say(
+        fr=f"en cours depuis {ago(hours, 'fr')}, la précédente avait duré "
+        f"{minutes_text(last_minutes, 'fr')}",
+        en=f"running for {ago(hours, 'en')}, the last one took {minutes_text(last_minutes, 'en')}",
+    )
+
+
 def _vault_received(v, r: Reads) -> Verdict:
     """Hyper Backup Vault (2026-12-21) : chaque copie reçue l'a été récemment. Le NAS qui reçoit
-    voit qu'une source ne dépose plus, même quand cette source s'est tue."""
+    voit qu'une source ne dépose plus, même quand cette source s'est tue. Une réception en cours
+    ne se juge que sur sa durée : bloquée, elle ne deviendrait sinon jamais « ancienne »."""
     if not v.targets:
         return Verdict(
             "ok",
@@ -196,11 +235,13 @@ def _vault_received(v, r: Reads) -> Verdict:
             ),
         )
     now, limit = r.read_at("backup.vault"), r.limits.vault_max_age_days
-    stale = []
+    stale, stuck = [], []
     for t in v.targets:
-        if t.running:
-            continue
         name = t.name or "?"
+        if t.running:
+            if dragging := _dragging(t, now, r):
+                stuck.append(pair(r, name, dragging))
+            continue
         last = datetime.fromisoformat(t.last_backup_at) if t.last_backup_at else None
         hours = hours_between(now, last)
         if last is None:
@@ -215,18 +256,27 @@ def _vault_received(v, r: Reads) -> Verdict:
                 )
             )
     n = len(v.targets)
+    said = []
     if stale:
         k = len(stale)
-        return Verdict(
-            "warning",
+        said.append(
             r.say(
                 fr=f"{plural(k, 'copie reçue', 'copies reçues')} sans nouvelle sauvegarde depuis "
                 f"plus de {limit} jours.",
                 en=f"{plural(k, 'copy received', 'copies received')} with no new backup for over "
                 f"{limit} days.",
-            ),
-            tuple(stale),
+            )
         )
+    if stuck:
+        k = len(stuck)
+        said.append(
+            r.say(
+                fr=f"{plural(k, 'réception', 'réceptions')} en cours depuis trop longtemps.",
+                en=f"{plural(k, 'backup', 'backups')} being received for too long.",
+            )
+        )
+    if said:
+        return Verdict("warning", " ".join(said), (*stuck, *stale))
     busy = sum(t.running for t in v.targets)
     return Verdict(
         "ok",
@@ -303,17 +353,20 @@ SPECS = (
         lambda t, lang: say(
             lang,
             fr=f"Chaque copie que ce NAS reçoit a reçu une sauvegarde depuis moins de "
-            f"{t.vault_max_age_days} jours.",
+            f"{t.vault_max_age_days} jours, et aucune réception ne s'éternise.",
             en=f"Every copy this NAS receives got a backup less than {t.vault_max_age_days} "
-            "days ago.",
+            "days ago, and none is being received for too long.",
         ),
         Text(
             fr="1. Sur le NAS qui envoie cette copie, ouvrir Hyper Backup : la tâche est-elle "
-            "en échec, en pause, supprimée ? 2. Si ce NAS n'existe plus, supprimer la copie dans "
-            "Hyper Backup Vault, une fois sûr de ne plus en avoir besoin.",
+            "en échec, en pause, supprimée ? 2. Si la sauvegarde est en cours depuis des jours et "
+            "n'avance plus, l'annuler dans Hyper Backup, puis la relancer. 3. Si ce NAS n'existe "
+            "plus, supprimer la copie dans Hyper Backup Vault, une fois sûr de ne plus en avoir "
+            "besoin.",
             en="1. On the NAS that sends this copy, open Hyper Backup: is the task failing, "
-            "paused, deleted? 2. If that NAS no longer exists, delete the copy in Hyper Backup "
-            "Vault, once sure it is no longer needed.",
+            "paused, deleted? 2. If the backup has been running for days and no longer moves, "
+            "cancel it in Hyper Backup, then run it again. 3. If that NAS no longer exists, delete "
+            "the copy in Hyper Backup Vault, once sure it is no longer needed.",
         ),
         _vault_received,
         when_unsupported=_no_vault,
