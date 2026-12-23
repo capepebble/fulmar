@@ -135,6 +135,8 @@ class BuiltState:
     """Contrôles sans objet : bons, mais jamais annoncés « rétablis »."""
     subjects: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     """Ce qui est en cause dans un contrôle : empreinte du disque, du volume… -> gravité."""
+    quiet: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    """Ce qui y est mis de côté un par un (un disque) : connu, mais sans alerte."""
 
     def encode(self) -> bytes:
         return _compact(self.content)
@@ -242,6 +244,7 @@ async def build_state(
     muted: set[str] = set()
     idle: set[str] = set()
     at_fault: dict[str, dict[str, str]] = {}
+    quiet: dict[str, dict[str, str]] = {}
     summary = None
     if report is not None:
         summary = report.summary.model_dump(mode="json")
@@ -263,8 +266,15 @@ async def build_state(
             if c.aside is not None:
                 muted.add(c.id)
             if c.severity != "info":
-                alerting[c.id] = (c.status, c.title, c.observed)
-                at_fault[c.id] = {_print(name): level for name, level in c.subjects().items()}
+                alerting[c.id] = (c.whole_status, c.title, c.observed)
+                # Un disque mis de côté puis revenu parce qu'il a empiré est neuf pour les alertes ;
+                # repris à la main, ou à la date dite, il est déjà connu.
+                at_fault[c.id] = {
+                    _print(f"{name}|back" if name in c.came_back else name): level
+                    for name, level in c.subjects().items()
+                }
+                if hushed := c.hushed():
+                    quiet[c.id] = {_print(name): level for name, level in hushed.items()}
                 if not c.applies:
                     idle.add(c.id)
     else:
@@ -393,6 +403,7 @@ async def build_state(
         frozenset(muted),
         frozenset(idle),
         at_fault,
+        quiet,
     )
 
 

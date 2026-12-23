@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   ORDER_REASONS,
+  type OrderRow,
   orderRows,
+  outcomeText,
   prepared,
   reasonText,
   submitted,
@@ -97,6 +99,48 @@ describe("les réponses du hub", () => {
         detail: "closed",
       },
     ]);
+  });
+});
+
+describe("l'issue d'un ordre, en mots", () => {
+  const row = (
+    act: string,
+    state: string,
+    detail: string | null,
+  ): OrderRow => ({ id: "0d", act, at: "", state, code: null, detail });
+  const said = (r: OrderRow, lang: "en" | "fr" = "fr") =>
+    outcomeText(r, lang, "Europe/Paris");
+
+  it("SSH ouvert pour un temps : jusqu'à quelle heure, et par quel port", () => {
+    // 1 800 000 000 : le 15 janvier 2027 à 9 h, à Paris.
+    const r = row("access.open", "done", "open:1800000000:6922");
+    expect(said(r)).toBe(
+      "Ouvert, port 6922 ; le NAS le referme lui-même à 9:00",
+    );
+    expect(said(r, "en")).toBe(
+      "Open, port 6922; the NAS closes it by itself at 9:00 AM",
+    );
+  });
+
+  it("la suite d'une ouverture se dit aussi", () => {
+    expect(said(row("access.open", "done", "closed"))).toBe("Refermé");
+    expect(said(row("access.open", "done", "extended"))).toMatch(/Prolongé/);
+    expect(said(row("access.open", "done", "stopped"))).toMatch(
+      /Refermé avant l'heure/,
+    );
+    expect(said(row("access.close", "done", "closed"))).toBe("Fermé");
+    expect(said(row("access.open", "failed", "still_open"))).toMatch(
+      /réessaie chaque minute/,
+    );
+    expect(said(row("access.open", "failed", "already_open"))).toMatch(
+      /déjà ouvert dans DSM/,
+    );
+  });
+
+  it("les autres issues gardent leurs mots, rien ne se dit de rien", () => {
+    expect(said(row("dsm.update", "done", "7.2.2-72806"))).toBe("7.2.2-72806");
+    expect(said(row("dsm.update", "expired", null))).toMatch(/pas répondu/);
+    expect(said(row("dsm.update", "queued", null))).toBeNull();
   });
 });
 

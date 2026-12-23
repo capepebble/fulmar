@@ -126,13 +126,15 @@ def _hold(memory: Memory, event: dict[str, Any]) -> None:
         memory.held[key] = {k: event[k] for k in ("kind", "id", "from", "to", "level")}
 
 
-def _worse(memory: Memory, check_id: str, seen: Mapping[str, str]) -> dict[str, str]:
+def _worse(
+    memory: Memory, check_id: str, seen: Mapping[str, str], quiet: Mapping[str, str]
+) -> dict[str, str]:
     """Les sujets nouveaux ou aggravés depuis le dernier tour ; rien la première fois (mémoire
-    d'un hub d'avant). Retient ce qui est vu."""
+    d'un hub d'avant). Retient ce qui est vu, et ce qui est mis de côté (`quiet`) sans le dire."""
     if check_id not in BY_SUBJECT:
         return {}
     known = memory.subjects.get(check_id)
-    memory.subjects[check_id] = dict(seen)
+    memory.subjects[check_id] = {**seen, **quiet}
     if known is None:
         return {}
     return {
@@ -245,7 +247,9 @@ def detect(
             continue
         before = memory.checks.get(check_id)
         memory.checks[check_id] = status
-        worse = _worse(memory, check_id, built.subjects.get(check_id, {}))
+        worse = _worse(
+            memory, check_id, built.subjects.get(check_id, {}), built.quiet.get(check_id, {})
+        )
         if first or before is None or check_id in built.muted:
             continue
         key = f"check:{check_id}"

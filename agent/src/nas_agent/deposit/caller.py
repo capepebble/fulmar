@@ -67,11 +67,14 @@ class DepositCaller:
         transient: frozenset[str] = frozenset(),
         refused: Callable[[], tuple[str, int, float] | None] | None = None,
         known: Callable[[str], bool] | None = None,
+        ssh: Callable[[], tuple[bool | None, float | None]] | None = None,
     ):
         self._latest = latest
         # Le hub reconnaît-il ce texte pour sa version (libre, à actions, ou épinglant un programme
         # qu'il sert encore) : la règle du parc, pour le contrôle « Tâche Fulmar » (2026-12-21).
         self.known = known
+        # SSH ouvert pour un temps par un ordre signé (`Fleet.ssh_order`).
+        self.ssh = ssh
         # Les appels que le hub ne garde qu'en mémoire (`DepositStore.transient`) : absents d'un
         # relevé relu sur le disque après un redémarrage, ils ne sont pas « non pris en charge ».
         self._transient = transient

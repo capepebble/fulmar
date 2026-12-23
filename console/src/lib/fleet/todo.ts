@@ -13,6 +13,17 @@ export interface TodoAct {
   label: Texts;
 }
 
+/** Les deux gestes de la carte « SSH » d'un NAS (conception 2026-12-22-ouvrir-ssh). */
+export const OPEN_SSH: TodoAct = {
+  act: "access.open",
+  label: { en: "Open SSH", fr: "Ouvrir SSH" },
+};
+export const CLOSE_SSH: TodoAct = {
+  act: "access.close",
+  service: "ssh",
+  label: { en: "Close SSH", fr: "Fermer SSH" },
+};
+
 const ACTS: Record<string, TodoAct> = {
   "updates.dsm": {
     act: "dsm.update",
@@ -22,11 +33,7 @@ const ACTS: Record<string, TodoAct> = {
     act: "packages.update",
     label: { en: "Update packages", fr: "Mettre à jour les paquets" },
   },
-  "access.ssh": {
-    act: "access.close",
-    service: "ssh",
-    label: { en: "Close SSH", fr: "Fermer SSH" },
-  },
+  "access.ssh": CLOSE_SSH,
   "access.telnet": {
     act: "access.close",
     service: "telnet",
@@ -60,7 +67,15 @@ export function todoButton(
       label: { en: "Replace the text…", fr: "Remplacer le texte…" },
     };
   const act = todoAct(checkId);
-  if (!act || !rights) return null;
+  return act && rights ? orderButton(act, rights, nas) : null;
+}
+
+/** Le bouton d'un ordre sur ce NAS : l'ordre, ou le lien vers ce qui manque pour l'envoyer. */
+export function orderButton(
+  act: TodoAct,
+  rights: NasRights,
+  nas: { id: string; name: string },
+): Exclude<TodoButton, null> {
   if (rights.missing === "plan")
     return {
       kind: "link",
@@ -108,8 +123,8 @@ export function todoBatches(
     const button = todoButton(row.checkId, row.rights, row.nas);
     if (button?.kind !== "order") continue;
     const act = button.act.act;
-    if (act === "access.close" || out[act].includes(row.nas.id)) continue;
-    out[act].push(row.nas.id);
+    if (act !== "dsm.update" && act !== "packages.update") continue;
+    if (!out[act].includes(row.nas.id)) out[act].push(row.nas.id);
   }
   return out;
 }

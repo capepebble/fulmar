@@ -7,6 +7,7 @@ import {
   endLater,
   readAside,
   saveIgnored,
+  saveItem,
   saveLater,
 } from "@/lib/agents/setup";
 import { memory } from "@/lib/store/memory";
@@ -91,6 +92,28 @@ export async function resumeCheck(
   return hubNas()?.has(nasId)
     ? result(await endLater(nasId, checkId), [nasId])
     : { ok: true };
+}
+
+const NOT_HELD: Texts = {
+  en: "Fictitious NAS, or one this hub does not hold: nothing is kept.",
+  fr: "NAS fictif, ou que ce hub ne tient pas : rien n'est retenu.",
+};
+
+/** Un disque seul, depuis Stockage (2026-12-23) : ses compteurs sont gardés par le hub, qui le
+ * fait revenir dès que l'un d'eux monte. La console n'en garde rien. */
+export async function setItemAside(
+  nasId: string,
+  checkId: string,
+  name: string,
+  kind: "ignored" | "later" | "follow",
+  until: string | null,
+  note: string,
+): Promise<AsideResult> {
+  if (!hubNas()?.has(nasId)) return { ok: false, reason: NOT_HELD };
+  return result(
+    await saveItem(nasId, checkId, name, kind, until, cleanNote(note)),
+    [nasId],
+  );
 }
 
 /** Tout ce qu'on ne suit plus, du hub et de la console, pour le filtre « Ignorés ». */

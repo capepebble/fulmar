@@ -81,6 +81,7 @@ async function Vitals({
         items={inProgress(nas, lang)}
         readAt={nas.readAt}
         now={now}
+        tz={tz}
         lang={lang}
       />
       {empty ? null : (

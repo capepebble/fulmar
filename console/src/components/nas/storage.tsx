@@ -10,12 +10,15 @@ import {
   volumeTone,
 } from "@/lib/fleet/present";
 import type { Point } from "@/lib/fleet/series";
-import type { Disk, Nas, Volume } from "@/lib/fleet/types";
+import type { Disk, Nas, Share, Volume } from "@/lib/fleet/types";
+import type { VolumeLimits } from "@/lib/fleet/volume-limits";
 import { formatPct, formatTemp } from "@/lib/format";
+import { TodoMenu } from "../fleet/todo-gestures";
 import { Card, CardHeader } from "../ui/card";
 import { NasFront } from "../ui/nas-front";
 import { Sparkline } from "../ui/sparkline";
 import { DataTable } from "../ui/table";
+import { VolumeLimitLine } from "./volume-limits";
 
 const STATUS_TEXT: Record<string, Texts> = {
   normal: { en: "normal", fr: "normal" },
@@ -55,12 +58,15 @@ function VolumeBlock({
   volume,
   forecast,
   history,
+  limits,
   now,
   tz,
 }: {
   lang: Locale;
   nas: Nas;
   volume: Volume;
+  /** Les seuils du NAS ; `null` : ce NAS n'en a pas (agent d'un fichier). */
+  limits: VolumeLimits | null;
   forecast?: FillForecast;
   /** Remplissage sur 30 jours, en %. */
   history?: Point[];
@@ -136,6 +142,15 @@ function VolumeBlock({
           />
         ) : null}
         {meta ? <div className="meta">{meta}</div> : null}
+        {limits && volume.path.startsWith("/volume") ? (
+          <VolumeLimitLine
+            nasId={nas.id}
+            path={volume.path}
+            name={name}
+            limits={limits}
+            demo={!nas.live}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -143,11 +158,20 @@ function VolumeBlock({
 
 /** Un disque, à côté du dessin : le numéro de sa baie, sa taille, son âge, sa température. */
 function DiskLine({
+  nas,
   disk,
   known,
+  menus,
+  now,
+  tz,
   lang,
 }: {
+  nas: Nas;
   disk: Disk;
+  /** Vrai quand un disque de ce NAS porte un geste : la colonne se réserve pour tous. */
+  menus: boolean;
+  now: Date;
+  tz: string;
   /** Faux quand le NAS ne répond plus : son état est celui de la dernière lecture. */
   known: boolean;
   lang: Locale;
@@ -155,6 +179,19 @@ function DiskLine({
   const verdict = diskVerdict(disk, lang);
   const wear = disk.wear ? wearText(disk.wear, lang) : null;
   const age = powerOnAge(disk.hours, lang);
+  const aside = disk.wear?.aside;
+  const parked =
+    aside?.kind === "later" && aside.until
+      ? tr(lang, {
+          en: `back on ${formatMonthDay(aside.until, now, tz, lang)}, or if it gets worse`,
+          fr: `revient le ${formatMonthDay(aside.until, now, tz, lang)}, ou s'il empire`,
+        })
+      : aside
+        ? tr(lang, {
+            en: "comes back if it gets worse",
+            fr: "revient s'il empire",
+          })
+        : null;
   const meta = [
     disk.model,
     wear ??
@@ -166,11 +203,15 @@ function DiskLine({
             })
           : tr(lang, { en: "no sign of wear", fr: "aucun signe d'usure" })
         : null),
+    parked,
+    aside?.note || null,
   ]
     .filter(Boolean)
     .join(" · ");
   return (
-    <li className="grid grid-cols-[28px_minmax(0,1fr)_auto_auto] items-center gap-x-3.5 border-border-2 border-b-[0.5px] py-3 last:border-0">
+    <li
+      className={`grid ${menus ? "grid-cols-[28px_minmax(0,1fr)_auto_auto_32px]" : "grid-cols-[28px_minmax(0,1fr)_auto_auto]"} items-center gap-x-3.5 border-border-2 border-b-[0.5px] py-3 last:border-0`}
+    >
       <span className="grid size-7 place-items-center rounded-[8px] bg-surface-2 font-semibold text-small text-fg-2 tabular-nums">
         <span className="sr-only">
           {disk.slot === "m2" ? "M.2 " : tr(lang, { en: "Bay ", fr: "Baie " })}
@@ -198,21 +239,44 @@ function DiskLine({
       <span
         className={
           known
-            ? `font-semibold text-small t-${verdict.tone}`
+            ? `min-w-[74px] text-right font-semibold text-small t-${verdict.tone}`
             : "text-small text-fg-3"
         }
       >
         {verdict.label}
       </span>
+      {known && disk.wear?.name && (disk.wear.status || aside) ? (
+        <TodoMenu
+          nasId={nas.id}
+          nasName={nas.name}
+          checkId="storage.disk_wear"
+          disk={disk.wear.name}
+          aside={
+            aside ? (aside.whole ? { whole: aside.kind } : "disk") : undefined
+          }
+          about={disk.wear.name}
+        />
+      ) : null}
     </li>
   );
 }
 
 /** Les disques du NAS, à leur place : la façade dessinée, puis la liste, mêmes numéros. */
-function Disks({ nas, lang }: { nas: Nas; lang: Locale }) {
+function Disks({
+  nas,
+  now,
+  tz,
+  lang,
+}: {
+  nas: Nas;
+  now: Date;
+  tz: string;
+  lang: Locale;
+}) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const known = nas.agent.kind === "ok";
   const drawing = front(nas, known);
+  const menus = known && nas.disks.some((d) => d.wear?.status || d.wear?.aside);
   const model = nas.model && nas.model !== "–" ? nas.model : "";
   const sentence = [model, diskSentence(nas, lang)].filter(Boolean).join(", ");
   const groups = [
@@ -263,8 +327,12 @@ function Disks({ nas, lang }: { nas: Nas; lang: Locale }) {
                   {g.disks.map((d) => (
                     <DiskLine
                       key={d.device ?? `${g.id}-${d.bay}`}
+                      nas={nas}
                       disk={d}
                       known={known}
+                      menus={menus}
+                      now={now}
+                      tz={tz}
                       lang={lang}
                     />
                   ))}
@@ -282,6 +350,95 @@ function Disks({ nas, lang }: { nas: Nas; lang: Locale }) {
   );
 }
 
+/** Les dossiers partagés, le plus lourd d'abord (2026-12-23 : « combien pèse chacun ? ») : le poids
+ * que DSM tient pour chacun, et sa part de ce qui est pris sur son volume. */
+function Shares({ nas, lang }: { nas: Nas; lang: Locale }) {
+  if (!nas.shares.length) return null;
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const weighed = nas.shares.some((s) => s.usedBytes != null);
+  const several = new Set(nas.shares.map((s) => s.volume)).size > 1;
+  return (
+    <Card labelledBy="partages">
+      <CardHeader
+        id="partages"
+        title={t("Shared folders", "Dossiers partagés")}
+        meta={weighed ? t("Heaviest first", "Le plus lourd d'abord") : null}
+      />
+      <DataTable
+        label={t("Shared folders", "Dossiers partagés")}
+        columns={[
+          { label: t("Folder", "Dossier"), kind: "name" },
+          ...(weighed ? [{ label: t("Size", "Poids") }] : []),
+          { label: t("Recycle bin", "Corbeille") },
+          { label: t("Snapshots", "Instantanés") },
+        ]}
+        rows={nas.shares.map((s) => ({
+          key: s.name,
+          cells: [
+            several && s.volume ? (
+              <span key="n" className="flex flex-col">
+                {s.name}
+                <span className="meta font-normal">{volumeName(s.volume)}</span>
+              </span>
+            ) : (
+              s.name
+            ),
+            ...(weighed
+              ? [<ShareSize key="p" nas={nas} share={s} lang={lang} />]
+              : []),
+            s.recycleBin ? t("On", "Active") : t("Off", "Coupée"),
+            s.snapshots,
+          ],
+        }))}
+      />
+    </Card>
+  );
+}
+
+function ShareSize({
+  nas,
+  share,
+  lang,
+}: {
+  nas: Nas;
+  share: Share;
+  lang: Locale;
+}) {
+  if (share.usedBytes == null)
+    return (
+      <span className="text-fg-3">
+        {tr(lang, { en: "not counted by DSM", fr: "non compté par DSM" })}
+      </span>
+    );
+  const used = nas.volumes.find((v) => v.path === share.volume)?.usedBytes;
+  const pct = used ? Math.min(100, (share.usedBytes / used) * 100) : null;
+  return (
+    <span className="flex max-w-[220px] flex-col gap-1.5">
+      <span className="flex items-baseline justify-between gap-3 tabular-nums">
+        <span className="font-medium">
+          {share.usedBytes === 0
+            ? tr(lang, { en: "empty", fr: "vide" })
+            : bytes(share.usedBytes, lang)}
+        </span>
+        {pct ? (
+          <span className="text-fg-2 text-small">
+            {pct < 1
+              ? tr(lang, { en: "under 1%", fr: "moins de 1 %" })
+              : formatPct(pct, lang)}
+          </span>
+        ) : null}
+      </span>
+      {pct ? (
+        <span className="bar h-1.5" aria-hidden="true">
+          <span
+            style={{ width: `${Math.max(1, pct)}%`, background: "var(--c1)" }}
+          />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 /** Onglet Stockage (revue du 2026-12-21) : le NAS dessiné et ses disques, puis la place qui
  * reste, les groupes de stockage et les dossiers partagés. */
 export function StorageSection({
@@ -289,11 +446,13 @@ export function StorageSection({
   nas,
   forecasts,
   histories,
+  limits,
   now,
   tz,
 }: {
   lang: Locale;
   nas: Nas;
+  limits: VolumeLimits | null;
   forecasts: Map<string, FillForecast>;
   histories: Map<string, Point[]>;
   now: Date;
@@ -302,7 +461,7 @@ export function StorageSection({
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   return (
     <>
-      <Disks nas={nas} lang={lang} />
+      <Disks nas={nas} now={now} tz={tz} lang={lang} />
       {nas.volumes.length ? (
         <Card labelledBy="volumes">
           <CardHeader id="volumes" title="Volumes" />
@@ -315,6 +474,7 @@ export function StorageSection({
                 volume={v}
                 forecast={forecasts.get(v.path)}
                 history={histories.get(v.path)}
+                limits={limits}
                 now={now}
                 tz={tz}
               />
@@ -339,6 +499,12 @@ export function StorageSection({
                     {p.activity.pct !== null
                       ? ` ${formatPct(p.activity.pct, lang, 1)}`
                       : ""}
+                    {p.activity.scheduled
+                      ? t(
+                          ", started by DSM's schedule",
+                          ", lancé par le calendrier de DSM",
+                        )
+                      : ""}
                   </span>
                 ) : (
                   statusText(p.status, lang)
@@ -348,30 +514,7 @@ export function StorageSection({
           ))}
         </Card>
       ) : null}
-      {nas.shares.length ? (
-        <Card labelledBy="partages">
-          <CardHeader
-            id="partages"
-            title={t("Shared folders", "Dossiers partagés")}
-          />
-          <DataTable
-            label={t("Shared folders", "Dossiers partagés")}
-            columns={[
-              { label: t("Folder", "Dossier"), kind: "name" },
-              { label: t("Recycle bin", "Corbeille") },
-              { label: t("Snapshots", "Instantanés") },
-            ]}
-            rows={nas.shares.map((s) => ({
-              key: s.name,
-              cells: [
-                s.name,
-                s.recycleBin ? t("On", "Active") : t("Off", "Coupée"),
-                s.snapshots,
-              ],
-            }))}
-          />
-        </Card>
-      ) : null}
+      <Shares nas={nas} lang={lang} />
     </>
   );
 }

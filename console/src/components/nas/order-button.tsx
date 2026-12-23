@@ -1,24 +1,45 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
-import { prepareOrderAction, submitOrderAction } from "@/app/actions";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
+import {
+  orderStateAction,
+  prepareOrderAction,
+  submitOrderAction,
+} from "@/app/actions";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
-import type { OrderAct, Prepared } from "@/lib/agents/orders";
-import { reasonText } from "@/lib/agents/orders";
+import {
+  OPEN_FOR,
+  type OpenMinutes,
+  ORDER_STATES,
+  type OrderAct,
+  type OrderRow,
+  outcomeText,
+  type Prepared,
+  reasonText,
+  settled,
+} from "@/lib/agents/orders";
 import { NO_SIGNATURE } from "@/lib/auth/passkey-words";
 import { passkeyGesture, passkeysPossible } from "@/lib/auth/webauthn-browser";
+import { useTextWatch } from "./text-watch";
 
 // Un ordre signé depuis un point (conception 2026-12-11-ecritures-ordre-signe, section 9) : le hub
 // le rédige, la page montre ce qui va se passer, la clé d'accès signe (Touch ID, Face ID ou clé de
-// sécurité), le hub puis le NAS le vérifient. Le NAS l'exécute à son dépôt suivant.
+// sécurité), le hub puis le NAS le vérifient. Le NAS l'exécute à son dépôt suivant, et le bouton
+// suit l'ordre jusqu'à son issue (2026-12-22).
+
+const FOLLOW_MS = 3_000;
+// Une mise à jour de DSM dure plus longtemps : son issue se lit alors dans « À faire ».
+const FOLLOW_AT_MOST_MS = 30 * 60_000;
 
 type Phase =
   | { kind: "idle" }
   | { kind: "plan"; prepared: Prepared; keys: string[] }
   | {
       kind: "sent";
+      id: string;
       queued: number;
       refused: { nas: string; reason: string }[];
     };
@@ -28,6 +49,7 @@ export function OrderButton({
   nas,
   names = {},
   service,
+  minutes,
   ack,
   allowed,
   label,
@@ -38,6 +60,8 @@ export function OrderButton({
   /** Les noms des NAS, pour dire le plan d'un ordre groupé. */
   names?: Record<string, string>;
   service?: "ssh" | "telnet";
+  /** Combien de temps SSH reste ouvert (`access.open`). */
+  minutes?: OpenMinutes;
   ack?: string[];
   /** Le texte collé sur ce NAS permet-il cette action ? */
   allowed: boolean;
@@ -73,7 +97,11 @@ export function OrderButton({
   function prepare() {
     setError(null);
     start(async () => {
-      const result = await prepareOrderAction(act, nas, { service, ack });
+      const result = await prepareOrderAction(act, nas, {
+        service,
+        minutes,
+        ack,
+      });
       if (!result.ok) return setError(result.error[lang]);
       if (!result.prepared.order)
         return setError(
@@ -105,6 +133,7 @@ export function OrderButton({
       if (!result.ok) return setError(result.error[lang]);
       setPhase({
         kind: "sent",
+        id: result.submitted.id,
         queued: result.submitted.queued.length,
         refused: result.submitted.refused,
       });
@@ -164,14 +193,20 @@ export function OrderButton({
           </span>
         </span>
       ) : null}
-      {phase.kind === "sent" ? (
+      {phase.kind === "sent" && !phase.queued ? (
+        <span role="alert" className="text-small text-crit-text">
+          {phase.refused.map((r) => reasonText(r.reason, lang)).join(" ; ")}
+        </span>
+      ) : null}
+      {phase.kind === "sent" && phase.queued && nas.length === 1 ? (
+        <OrderProgress nas={nas[0]} id={phase.id} act={act} />
+      ) : null}
+      {phase.kind === "sent" && phase.queued && nas.length > 1 ? (
         <span role="status" className="text-small">
-          {phase.queued
-            ? t(
-                "Sent. The NAS checks it and runs it within 30 seconds; the outcome shows in its To do tab. The line clears at the next full reading: a minute after the action from Fulmar 0.4.3 on, ten minutes before.",
-                "Envoyé. Le NAS le vérifie et l'exécute dans les 30 secondes ; l'issue s'affiche dans son onglet À faire. La ligne s'efface au relevé complet suivant : une minute après l'action à partir de Fulmar 0.4.3, dix minutes avant.",
-              )
-            : phase.refused.map((r) => reasonText(r.reason, lang)).join(" ; ")}
+          {t(
+            "Sent. Each NAS checks it and runs it within 30 seconds; the outcome shows in its To do tab.",
+            "Envoyé. Chaque NAS le vérifie et l'exécute dans les 30 secondes ; l'issue s'affiche dans son onglet À faire.",
+          )}
         </span>
       ) : null}
       {error ? (
@@ -179,6 +214,69 @@ export function OrderButton({
           {error}
         </span>
       ) : null}
+    </span>
+  );
+}
+
+/** Un ordre envoyé à un NAS, suivi jusqu'à ce qu'il en dise l'issue ; la page se relit alors, et
+ * encore au relevé complet qui suit l'action. */
+function OrderProgress({
+  nas,
+  id,
+  act,
+}: {
+  nas: string;
+  id: string;
+  act: OrderAct;
+}) {
+  const lang = useLocale();
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const router = useRouter();
+  const [row, setRow] = useState<OrderRow | null>(null);
+  const over = row !== null && settled(row.state);
+  useTextWatch(nas, true);
+  useEffect(() => {
+    if (over) return;
+    const since = Date.now();
+    let stop = false;
+    const timer = setInterval(async () => {
+      if (Date.now() - since > FOLLOW_AT_MOST_MS) return clearInterval(timer);
+      const got = await orderStateAction(nas, id).catch(() => null);
+      if (stop || !got) return;
+      setRow(got);
+      if (settled(got.state)) router.refresh();
+    }, FOLLOW_MS);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+    };
+  }, [nas, id, over, router]);
+  if (!row || !over)
+    return (
+      <span role="status" className="text-small">
+        {!row || row.state === "queued"
+          ? t(
+              "Sent. The NAS takes it within 30 seconds, checks it, then runs it.",
+              "Envoyé. Le NAS le prend dans les 30 secondes, le vérifie, puis l'exécute.",
+            )
+          : act === "dsm.update"
+            ? t(
+                "The NAS is running it. It restarts: count about ten minutes.",
+                "Le NAS l'exécute. Il redémarre : comptez une dizaine de minutes.",
+              )
+            : t("The NAS is running it…", "Le NAS l'exécute…")}
+      </span>
+    );
+  const state = ORDER_STATES[row.state] ?? ORDER_STATES.queued;
+  const said = outcomeText(
+    row,
+    lang,
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
+  return (
+    <span role="status" className={`text-small ${state.tone}`}>
+      {state[lang]}
+      {said ? (lang === "fr" ? ` : ${said}.` : `: ${said}.`) : "."}
     </span>
   );
 }
@@ -200,6 +298,12 @@ function planText(
             .map((a) => (Array.isArray(a) ? `${a[0]} ${a[1]}` : String(a)))
             .join(", ")
         : String(args);
+    if (act === "access.open") {
+      const minutes = Array.isArray(args) ? (args[1] as OpenMinutes) : 15;
+      return lang === "fr"
+        ? `SSH s'ouvrira, et ce NAS le refermera lui-même dans ${OPEN_FOR[minutes].fr}, même si ce hub est éteint`
+        : `SSH will open, and this NAS will close it by itself in ${OPEN_FOR[minutes].en}, even if this hub is off`;
+    }
     const name = args === "telnet" ? "Telnet" : "SSH";
     return lang === "fr" ? `${name} sera fermé` : `${name} will be closed`;
   };
@@ -218,9 +322,13 @@ function planText(
         ? lang === "fr"
           ? " Chaque paquet s'arrête le temps de sa mise à jour."
           : " Each package stops while it updates."
-        : lang === "fr"
-          ? " Rien d'autre ne change ; le rouvrir se fait dans DSM."
-          : " Nothing else changes; reopening it is done in DSM.";
+        : act === "access.open"
+          ? lang === "fr"
+            ? " Entrer demande toujours un compte administrateur du NAS. Si votre routeur renvoie ce port, il est visible d'Internet pendant ce temps."
+            : " Signing in still takes an administrator account of the NAS. If your router forwards this port, it is visible from the Internet meanwhile."
+          : lang === "fr"
+            ? " Rien d'autre ne change."
+            : " Nothing else changes.";
   const lead =
     act === "packages.update"
       ? lang === "fr"

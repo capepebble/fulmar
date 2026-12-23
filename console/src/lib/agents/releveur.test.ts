@@ -9,6 +9,7 @@ import {
   NO_WRITER_KEY,
   nextReading,
   textWaiting,
+  toggleAct,
   validDeposit,
   viaTailscale,
 } from "./releveur";
@@ -118,6 +119,8 @@ describe("où en est un NAS relié", () => {
       textPendingSince: null,
       againPending: false,
       programN: null,
+      sshClosesAt: null,
+      sshClosed: false,
     });
   });
 
@@ -137,6 +140,8 @@ describe("où en est un NAS relié", () => {
     expect(depositState(asked, "3f9a2c10")).toMatchObject({
       againPending: true,
       programN: 4003,
+      sshClosesAt: null,
+      sshClosed: false,
     });
   });
 
@@ -206,6 +211,8 @@ describe("où en est un NAS relié", () => {
       textPendingSince: null,
       againPending: false,
       programN: null,
+      sshClosesAt: null,
+      sshClosed: false,
     });
   });
 
@@ -249,6 +256,8 @@ describe("un NAS qui ne dépose pas", () => {
     textPendingSince: null,
     againPending: false,
     programN: null,
+    sshClosesAt: null,
+    sshClosed: false,
   });
 
   it("n'a encore rien déposé", () => {
@@ -282,6 +291,25 @@ describe("les actions cochées à la préparation d'un texte", () => {
     expect(allowFrom(form("dsm.update", "access.close", "dsm.update"))).toEqual(
       ["access.close", "dsm.update"],
     );
+  });
+
+  it("ouvrir SSH ne va jamais sans pouvoir le fermer", () => {
+    expect(allowFrom(form("access.open"))).toBeNull();
+    expect(allowFrom(form("access.open", "access.close"))).toEqual([
+      "access.close",
+      "access.open",
+    ]);
+    // L'interrupteur « Ouvrir » allume « Fermer » ; éteindre « Fermer » éteint « Ouvrir ».
+    expect(toggleAct([], "access.open")).toEqual([
+      "access.close",
+      "access.open",
+    ]);
+    expect(
+      toggleAct(["access.close", "access.open", "dsm.update"], "access.close"),
+    ).toEqual(["dsm.update"]);
+    expect(toggleAct(["access.close", "access.open"], "access.open")).toEqual([
+      "access.close",
+    ]);
   });
 
   it("refusent une action inconnue", () => {
@@ -343,6 +371,8 @@ describe("un texte préparé qui attend son NAS", () => {
     textPendingSince: "2026-12-16T09:15:22+00:00",
     againPending: false,
     programN: null,
+    sshClosesAt: null,
+    sshClosed: false,
   };
 
   it("rien n'attend sans texte préparé", () => {
@@ -403,6 +433,8 @@ describe("le prochain relevé complet", () => {
     textPendingSince: null,
     againPending: false,
     programN: 4003,
+    sshClosesAt: null,
+    sshClosed: false,
   };
 
   it("dix minutes après le dernier, ou au réveil des disques, six heures au plus", () => {

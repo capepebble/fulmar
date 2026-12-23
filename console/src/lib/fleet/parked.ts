@@ -3,7 +3,7 @@
 // ce qu'elle cache et se reprend d'un geste.
 
 import type { FollowRule } from "./follow";
-import type { Nas } from "./types";
+import type { Check, Nas } from "./types";
 
 export interface LaterRow {
   nas: Nas;
@@ -12,6 +12,8 @@ export interface LaterRow {
   level: "failed" | "warning";
   until: string;
   note: string;
+  /** Un disque mis de côté seul, depuis Stockage ; absent : le contrôle entier. */
+  item?: string;
 }
 
 export interface IgnoredRow {
@@ -22,6 +24,31 @@ export interface IgnoredRow {
   title: string;
   /** Combien de NAS ont ce contrôle en échec ou à surveiller, caché par la règle. */
   hidden: number;
+  item?: string;
+}
+
+/** Le hub met le contrôle entier de côté quand chacun de ses disques l'est : ce sont alors eux
+ * qu'on montre, pas le contrôle une fois de plus. */
+function byItems(c: Check): boolean {
+  return (c.itemsAside ?? []).some((a) =>
+    c.items.some(
+      (i) => i.startsWith(`${a.name} :`) || i.startsWith(`${a.name}:`),
+    ),
+  );
+}
+
+const open = (c: Check) => c.status === "failed" || c.status === "warning";
+
+/** Combien de lignes sont écartées de « À faire » sur ce NAS. */
+export function parkedCounts(nas: Nas): { later: number; ignored: number } {
+  const kinds = nas.checks.flatMap((c) => [
+    ...(c.itemsAside ?? []).map((i) => i.kind),
+    ...(open(c) && c.severity !== "info" && c.followed === false && !byItems(c)
+      ? [c.snoozed ? "later" : "ignored"]
+      : []),
+  ]);
+  const later = kinds.filter((k) => k === "later").length;
+  return { later, ignored: kinds.length - later };
 }
 
 export function parked(
@@ -30,8 +57,23 @@ export function parked(
 ): { later: LaterRow[]; ignored: IgnoredRow[] } {
   const later: LaterRow[] = [];
   for (const nas of fleet)
-    for (const c of nas.checks)
-      if (c.snoozed && (c.status === "failed" || c.status === "warning"))
+    for (const c of nas.checks) {
+      for (const i of c.itemsAside ?? [])
+        if (i.kind === "later" && i.until)
+          later.push({
+            nas,
+            checkId: c.id,
+            title: c.title,
+            level: i.level,
+            until: i.until,
+            note: i.note,
+            item: i.name,
+          });
+      if (
+        c.snoozed &&
+        (c.status === "failed" || c.status === "warning") &&
+        !byItems(c)
+      )
         later.push({
           nas,
           checkId: c.id,
@@ -40,9 +82,24 @@ export function parked(
           until: c.snoozed.until,
           note: c.snoozed.note,
         });
+    }
   later.sort((x, y) => x.until.localeCompare(y.until));
 
-  const ignored = rules.map((r) => {
+  const alone: IgnoredRow[] = fleet.flatMap((nas) =>
+    nas.checks.flatMap((c) =>
+      (c.itemsAside ?? [])
+        .filter((i) => i.kind === "ignored")
+        .map((i) => ({
+          scope: nas.id,
+          nasName: nas.name,
+          checkId: c.id,
+          title: c.title,
+          hidden: 1,
+          item: i.name,
+        })),
+    ),
+  );
+  const whole: IgnoredRow[] = rules.map((r) => {
     const scoped =
       r.scope === "*" ? fleet : fleet.filter((n) => n.id === r.scope);
     const checks = scoped.flatMap((n) =>
@@ -61,5 +118,5 @@ export function parked(
       ).length,
     };
   });
-  return { later, ignored };
+  return { later, ignored: [...whole, ...alone] };
 }

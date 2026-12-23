@@ -870,8 +870,8 @@
       "fr": "Remplissage des volumes"
     },
     "expected": {
-      "en": "Volumes less than 80% full, or with more than 5 TB free; failure at 90% with less than 1 TB free. A volume can have its own limits (NAS settings).",
-      "fr": "Volumes remplis à moins de 80 %, ou avec plus de 5 To libres ; échec à 90 % avec moins de 1 To libres. Un volume peut avoir ses propres seuils (réglages du NAS)."
+      "en": "Volumes less than 80% full, or with more than 5 TB free; failure at 90% with less than 1 TB free. A volume can have its own limits (Storage page).",
+      "fr": "Volumes remplis à moins de 80 %, ou avec plus de 5 To libres ; échec à 90 % avec moins de 1 To libres. Un volume peut avoir ses propres seuils (page Stockage)."
     },
     "advice": {
       "en": "Free up space (recycle bins, snapshots, old Hyper Backup versions) or expand the volume.",

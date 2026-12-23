@@ -164,8 +164,10 @@ async def test_audit_real_ds420p_dsm741(audit, settings):
         "why": WHY["accounts.admin_two_factor"]("fr"),
         "caution": CAUTION["accounts.admin_two_factor"]("fr"),
         "items": [],
+        "levels": [],
         "sources": ["users.list", "security.settings"],
         "aside": None,
+        "items_aside": [],
     }
     # « Essai local » : planifiée chaque jour, dernière réussite le 6 à 16 h 15 (heure du NAS).
     assert checks["backup.recent_success"]["items"] == [
@@ -545,12 +547,22 @@ async def test_vault_copies_received_are_recent_or_not(audit, settings):
 @pytest.mark.parametrize(
     ("days", "previous", "item"),
     [
-        # Vu le 2026-12-22 sur un vrai NAS : 100 % affichés, plus rien ne bouge depuis des jours.
+        # Vu le 2026-12-22 sur un vrai NAS (terminée seule après 4 jours et 20 heures).
         (4.7, 30_037, "atelier_2.hbk : en cours depuis 5 jours, la précédente avait duré 8 h"),
         (2.5, 900, "atelier_2.hbk : en cours depuis 2 jours, la précédente avait duré 15 min"),
-        # Une grosse sauvegarde a le droit d'être longue : trois fois la précédente, au moins.
+        # Une grosse sauvegarde a le droit d'être longue : jusqu'à trois fois la précédente…
         (1.9, 900, None),
-        (5, 2 * 86_400, None),
+        (2.9, 86_400, None),
+        # … sans la dépasser de plus de deux jours : une copie déjà très longue ne devient pas une
+        # référence qui ferait taire la suivante pendant deux semaines.
+        (3.9, 2 * 86_400, None),
+        (
+            4.1,
+            2 * 86_400,
+            "atelier_2.hbk : en cours depuis 4 jours, la précédente avait duré 2 jours",
+        ),
+        (6.7, 418_042, None),
+        (7, 418_042, "atelier_2.hbk : en cours depuis 7 jours, la précédente avait duré 5 jours"),
         # Une première copie peut durer des semaines : aucune durée à quoi la comparer.
         (20, None, None),
         (31, None, "atelier_2.hbk : première sauvegarde en cours depuis 31 jours"),
@@ -576,11 +588,11 @@ async def test_a_copy_being_received_for_too_long_is_told(audit, settings, days,
         assert check["observed"] == "2 copies reçues, à jour, dont 1 en cours."
     else:
         assert check["status"] == "warning"
-        assert check["observed"] == "1 réception en cours depuis trop longtemps."
+        assert check["observed"] == "1 réception anormalement longue."
         assert check["items"] == [item]
 
 
-async def test_late_copies_and_one_stuck_are_both_told(audit, settings):
+async def test_late_copies_and_one_too_long_are_both_told(audit, settings):
     now = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
     listing = copy.deepcopy(load_fixture("vault_target_list_synthetic"))
     busy = next(t for t in listing["target_list"] if t["status"] == "backuping")
@@ -591,12 +603,12 @@ async def test_late_copies_and_one_stuck_are_both_told(audit, settings):
     check = by_id(await run(audit, settings, responses, at=now))["backup.vault_received"]
     assert check["observed"] == (
         "1 copie reçue sans nouvelle sauvegarde depuis plus de 8 jours. "
-        "1 réception en cours depuis trop longtemps."
+        "1 réception anormalement longue."
     )
     assert [i.split(" : ")[0] for i in check["items"]] == ["atelier_2.hbk", "ancien_3.hbk"]
     english = by_id(await run(audit, settings, responses, at=now, lang="en"))
     check = english["backup.vault_received"]
-    assert check["observed"].endswith("1 backup being received for too long.")
+    assert check["observed"].endswith("1 backup taking unusually long to arrive.")
     assert check["items"][0] == "atelier_2.hbk: running for 5 days, the last one took 15 min"
 
 

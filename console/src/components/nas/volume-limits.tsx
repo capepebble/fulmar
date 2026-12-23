@@ -1,6 +1,5 @@
 "use client";
 
-import { HardDrive } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { volumeLimitsAction } from "@/app/[lang]/(console)/nas/add/actions";
@@ -8,30 +7,26 @@ import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import {
   limitsBody,
+  limitText,
   tbFromGb,
   type VolumeLimits,
 } from "@/lib/fleet/volume-limits";
-import { Glyph, Group } from "../ui/settings";
 
-export interface VolumeLine {
-  path: string;
-  name: string;
-  /** « 87 % · 11,3 To libres sur 87 To ». */
-  usage: string;
-}
-
-/** Réglages d'un NAS › Volumes (retour d'essai du 2026-12-21) : par défaut, un volume est à
- * surveiller passé 80 % s'il lui reste moins de 5 To ; ici, chacun dit lui-même, volume par
- * volume, sous quelle place libre il veut du jaune, puis du rouge. Un réglage du hub, jamais une
- * écriture sur le NAS. */
-export function VolumeLimitsGroup({
+/** Stockage › sous chaque volume (retour d'essai du 2026-12-23 : « ça sert à rien de venir dans les
+ * réglages ») : sous quelle place libre il passe au jaune, puis au rouge. La règle en cours se lit
+ * toujours ; « Modifier » ouvre les deux champs sur place. Un réglage du hub, jamais une écriture
+ * sur le NAS. */
+export function VolumeLimitLine({
   nasId,
-  volumes,
+  path,
+  name,
   limits,
   demo = false,
 }: {
   nasId: string;
-  volumes: VolumeLine[];
+  path: string;
+  name: string;
+  /** Les seuils de tous les volumes du NAS : le hub les garde ensemble. */
   limits: VolumeLimits;
   /** NAS fictif : on voit le réglage, rien ne s'enregistre. */
   demo?: boolean;
@@ -39,117 +34,123 @@ export function VolumeLimitsGroup({
   const lang = useLocale();
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const router = useRouter();
-  const initial = () =>
-    Object.fromEntries(
-      volumes.map((v) => [
-        v.path,
-        {
-          warning: tbFromGb(
-            limits.volumes[v.path]?.warning_free_gb ?? null,
-            lang,
-          ),
-          failure: tbFromGb(
-            limits.volumes[v.path]?.failure_free_gb ?? null,
-            lang,
-          ),
-        },
-      ]),
-    );
-  const [fields, setFields] = useState(initial);
-  const [saved, setSaved] = useState(initial);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
-  const [busy, start] = useTransition();
-  const changed = JSON.stringify(fields) !== JSON.stringify(saved);
+  const own = limits.volumes[path];
   const d = limits.defaults;
-  const set = (path: string, key: "warning" | "failure", value: string) => {
-    setDone(false);
+  const [open, setOpen] = useState(false);
+  const [warning, setWarning] = useState("");
+  const [failure, setFailure] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+
+  const edit = () => {
+    setWarning(tbFromGb(own?.warning_free_gb ?? d.warning_free_gb, lang));
+    setFailure(tbFromGb(own?.failure_free_gb ?? d.failure_free_gb, lang));
     setError(null);
-    setFields((f) => ({ ...f, [path]: { ...f[path], [key]: value } }));
+    setOpen(true);
   };
-  const save = () => {
-    const body = limitsBody(fields);
-    if (!body.ok) {
-      setError(
+  const send = (fields: { warning: string; failure: string }) => {
+    const mine = limitsBody({ [path]: fields });
+    if (!mine.ok)
+      return setError(
         t(
-          `${body.path}: type a size in TB, red below yellow.`,
-          `${body.path} : tapez une place en To, le rouge sous le jaune.`,
+          "Type a size in TB, red below yellow.",
+          "Tapez une place en To, le rouge sous le jaune.",
         ),
       );
-      return;
-    }
+    // Les autres volumes gardent les leurs ; vide, celui-ci reprend la règle commune.
+    const { [path]: _mine, ...others } = limits.volumes;
     start(async () => {
-      const r = await volumeLimitsAction(nasId, body.volumes);
-      if (!r.ok) {
-        setError(tr(lang, r.error));
-        return;
-      }
-      setSaved(fields);
-      setDone(true);
+      const r = await volumeLimitsAction(nasId, { ...others, ...mine.volumes });
+      if (!r.ok) return setError(tr(lang, r.error));
+      setOpen(false);
       router.refresh();
     });
   };
+
+  if (!open)
+    return (
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <span className="meta">{limitText(own, d, lang)}</span>
+        <button
+          type="button"
+          className="text-[var(--accent)] text-small"
+          aria-label={t(
+            `Change the alert thresholds of ${name}`,
+            `Modifier les seuils d'alerte de ${name}`,
+          )}
+          onClick={edit}
+        >
+          {t("Change", "Modifier")}
+        </button>
+      </div>
+    );
   return (
-    <Group
-      id="volumes"
-      label={t("Volumes", "Volumes")}
-      note={t(
-        `By default a volume needs watching past ${d.warning_pct}% used with less than ${tbFromGb(d.warning_free_gb, lang)} TB free, and fails past ${d.failure_pct}% with less than ${tbFromGb(d.failure_free_gb, lang)} TB. Here you choose, volume by volume, below how much free space you want yellow, then red; left empty, the common rule applies. A hub setting: nothing is written on the NAS.`,
-        `Par défaut, un volume est à surveiller passé ${d.warning_pct} % s'il lui reste moins de ${tbFromGb(d.warning_free_gb, lang)} To, et en échec passé ${d.failure_pct} % sous ${tbFromGb(d.failure_free_gb, lang)} To. Ici, vous choisissez, volume par volume, sous quelle place libre vous voulez du jaune, puis du rouge ; laissé vide, la règle commune s'applique. Un réglage du hub : rien ne s'écrit sur le NAS.`,
-      )}
+    <form
+      className="flex flex-col gap-3 rounded-[14px] bg-surface-2 p-3.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send({ warning, failure });
+      }}
     >
-      {volumes.map((v) => (
-        <div key={v.path} className="srow flex-wrap gap-y-2.5">
-          <Glyph icon={HardDrive} />
-          <span className="flex min-w-[11rem] flex-1 basis-[11rem] flex-col gap-0.5">
-            <span className="srow-t">{v.name}</span>
-            <span className="srow-d">{v.usage}</span>
-          </span>
-          <span className="ml-auto flex flex-none flex-wrap items-center justify-end gap-x-3 gap-y-2 text-small text-fg-2">
-            <Limit
-              label={t("Yellow below", "Jaune sous")}
-              value={fields[v.path]?.warning ?? ""}
-              onChange={(x) => set(v.path, "warning", x)}
-              aria={t(
-                `${v.name}, yellow below, in TB free`,
-                `${v.name}, jaune sous, en To libres`,
-              )}
-            />
-            <Limit
-              label={t("Red below", "Rouge sous")}
-              value={fields[v.path]?.failure ?? ""}
-              onChange={(x) => set(v.path, "failure", x)}
-              aria={t(
-                `${v.name}, red below, in TB free`,
-                `${v.name}, rouge sous, en To libres`,
-              )}
-            />
-          </span>
-        </div>
-      ))}
-      <div className="srow plain justify-end gap-3">
-        {error ? (
-          <span className="t-crit text-small" role="alert">
-            {error}
-          </span>
-        ) : done ? (
-          <span className="text-small text-fg-2" role="status">
-            {t(
-              "Saved: the check uses it at once.",
-              "Enregistré : le contrôle en tient compte tout de suite.",
-            )}
-          </span>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-small">
+        <Limit
+          label={t("Yellow below", "Jaune sous")}
+          value={warning}
+          onChange={setWarning}
+          aria={t(
+            `${name}, yellow below, in TB free`,
+            `${name}, jaune sous, en To libres`,
+          )}
+        />
+        <Limit
+          label={t("Red below", "Rouge sous")}
+          value={failure}
+          onChange={setFailure}
+          aria={t(
+            `${name}, red below, in TB free`,
+            `${name}, rouge sous, en To libres`,
+          )}
+        />
+      </div>
+      {error ? (
+        <span className="t-crit text-small" role="alert">
+          {error}
+        </span>
+      ) : demo ? (
+        <span className="meta">
+          {t(
+            "Fictitious NAS: nothing is saved.",
+            "NAS fictif : rien ne s'enregistre.",
+          )}
+        </span>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {own ? (
+          <button
+            type="button"
+            className="mr-auto text-[var(--accent)] text-small"
+            disabled={demo || busy}
+            onClick={() => send({ warning: "", failure: "" })}
+          >
+            {t("Use the common rule", "Reprendre la règle commune")}
+          </button>
         ) : null}
         <button
           type="button"
+          className="btn h-8 px-3 text-small"
+          onClick={() => setOpen(false)}
+        >
+          {t("Cancel", "Annuler")}
+        </button>
+        <button
+          type="submit"
           className="btn btn-primary h-8 px-3.5 text-small"
-          disabled={demo || !changed || busy}
-          onClick={save}
+          disabled={demo || busy}
         >
           {busy ? t("Saving…", "Enregistrement…") : t("Save", "Enregistrer")}
         </button>
       </div>
-    </Group>
+    </form>
   );
 }
 
@@ -176,7 +177,7 @@ function Limit({
         aria-label={aria}
         onChange={(e) => onChange(e.target.value)}
       />
-      <span>{lang === "fr" ? "To" : "TB"}</span>
+      <span>{lang === "fr" ? "To libres" : "TB free"}</span>
     </label>
   );
 }

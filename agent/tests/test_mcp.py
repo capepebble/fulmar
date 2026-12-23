@@ -109,9 +109,12 @@ async def test_public_host_accepted(stack, tokens):
     assert r.status_code == 200
 
 
-def test_instructions_do_not_claim_read_only():
-    """Un jeton qui en a le droit voit aussi les écritures : les consignes ne disent pas « Read-only »."""
+def test_instructions_say_that_no_tool_changes_the_nas():
+    """Aucune écriture sur le NAS par un jeton : une action passe par un ordre signé, depuis la
+    console ; restent les téléphones, gardés par l'agent, qui n'appellent pas DSM."""
+    from nas_agent.catalog.ops import build_catalog
     from nas_agent.mcp_server import INSTRUCTIONS
 
-    assert "read-only" not in INSTRUCTIONS.lower()
-    assert "only with a token granted" in INSTRUCTIONS
+    assert "No tool changes the NAS" in INSTRUCTIONS and "signed with a passkey" in INSTRUCTIONS
+    actions = [op for op in build_catalog() if op.kind != "read"]
+    assert actions and all(op.id.startswith("devices.") for op in actions), actions

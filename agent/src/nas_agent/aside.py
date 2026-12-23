@@ -9,6 +9,8 @@ elle disait « tout va bien » pendant que le téléphone sonnait.
   ce moment-là : son état et ses sujets en cause (le volume, le disque), sans leurs valeurs, qui
   bougent à chaque relevé. Un état qui change, un sujet de plus ou qui s'aggrave, et la ligne
   revient.
+- **Un disque** (2026-12-23) : l'un ou l'autre, pour ce disque seul, depuis Stockage. Ses compteurs
+  du moment sont gardés avec : un secteur de plus, et il revient, même « ignoré ».
 
 Des réglages du hub, jamais une écriture sur le NAS. Rien de ce que dit le NAS n'est gardé : une
 empreinte de la situation, la date et la note qu'on a écrite.
@@ -34,6 +36,8 @@ _SUBJECT = re.compile(r" ?: ")
 
 
 _LEVEL = {"unknown": 0, "warning": 1, "failed": 2}
+_HEX = re.compile(r"^[0-9a-f]{32}$")
+_COUNT = re.compile(r"^[a-z_]{1,30}$")
 
 
 def subjects(status: str, items: Iterable[str], levels: Iterable[str] = ()) -> dict[str, str]:
@@ -69,6 +73,45 @@ class Later:
 
 
 @dataclass(frozen=True)
+class Fact:
+    """Un élément en cause qui peut être mis de côté seul : un disque et ses compteurs."""
+
+    name: str
+    # Empreinte de son numéro de série : un disque neuf dans la même baie n'hérite de rien.
+    key: str
+    level: str
+    counts: Mapping[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ItemRule:
+    """Un élément mis de côté, avec ce qu'on en savait à ce moment-là."""
+
+    kind: Literal["ignored", "later"]
+    until: datetime | None
+    note: str
+    level: str
+    counts: Mapping[str, int]
+
+    def over(self, now: datetime) -> bool:
+        return self.until is not None and self.until <= now
+
+    def risen(self, fact: Fact) -> tuple[str, int, int] | None:
+        """Le premier compteur qui a monté : son nom, sa valeur d'alors, celle de maintenant."""
+        for name, value in fact.counts.items():
+            if value > self.counts.get(name, 0):
+                return name, self.counts.get(name, 0), value
+        return None
+
+    def worse(self, fact: Fact) -> bool:
+        return self.risen(fact) is not None or _LEVEL.get(fact.level, 0) > _LEVEL.get(self.level, 0)
+
+
+def item_key(identity: str) -> str:
+    return hashlib.sha256(identity.encode()).hexdigest()[:32]
+
+
+@dataclass(frozen=True)
 class Mark:
     """Ce qui met un contrôle de côté maintenant."""
 
@@ -85,6 +128,8 @@ class Aside:
     everywhere: frozenset[str] = frozenset()
     here: frozenset[str] = frozenset()
     later: Mapping[str, Later] = field(default_factory=dict)
+    # Par contrôle, puis par empreinte de l'élément.
+    items: Mapping[str, Mapping[str, ItemRule]] = field(default_factory=dict)
 
     def of(self, check_id: str, status: str, key: Callable[[], str], now: datetime) -> Mark | None:
         """La marque de ce contrôle, ou rien. `key` n'est calculée que s'il est en pause."""
@@ -131,11 +176,62 @@ def read_later(directory: Path) -> dict[str, Later]:
     return out
 
 
-def dump(ignored: Iterable[str], later: Mapping[str, Later], now: datetime) -> str:
+def _rule(raw: object) -> ItemRule | None:
+    try:
+        until = datetime.fromisoformat(raw["until"]) if raw["until"] is not None else None
+        rule = ItemRule(
+            raw["kind"], until, clean_note(str(raw["note"])), str(raw["level"]), dict(raw["counts"])
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    if rule.kind not in ("ignored", "later") or (rule.kind == "later") != (until is not None):
+        return None
+    if until is not None and until.tzinfo is None:
+        return None
+    if not all(_COUNT.match(str(k)) and type(v) is int for k, v in rule.counts.items()):
+        return None
+    return rule
+
+
+def read_items(directory: Path) -> dict[str, dict[str, ItemRule]]:
+    raw = _load(directory).get("items")
+    out: dict[str, dict[str, ItemRule]] = {}
+    for check_id, rules in raw.items() if isinstance(raw, dict) else ():
+        if not CHECK_ID.match(check_id) or not isinstance(rules, dict):
+            continue
+        kept = {k: r for k, v in rules.items() if _HEX.match(k) and (r := _rule(v)) is not None}
+        if kept:
+            out[check_id] = kept
+    return out
+
+
+def dump(
+    ignored: Iterable[str],
+    later: Mapping[str, Later],
+    now: datetime,
+    items: Mapping[str, Mapping[str, ItemRule]] | None = None,
+) -> str:
     """Le fichier d'un dossier ; les pauses finies n'y restent pas."""
     kept = {
         k: {"until": v.until.astimezone(UTC).isoformat(), "note": v.note, "key": v.key}
         for k, v in sorted(later.items())
         if v.until > now
     }
-    return json.dumps({"ignored": sorted(ignored), "later": kept}, indent=2) + "\n"
+    body: dict[str, object] = {"ignored": sorted(ignored), "later": kept}
+    alone = {
+        check_id: {
+            key: {
+                "kind": r.kind,
+                "until": r.until.astimezone(UTC).isoformat() if r.until else None,
+                "note": r.note,
+                "level": r.level,
+                "counts": dict(r.counts),
+            }
+            for key, r in sorted(rules.items())
+            if not r.over(now)
+        }
+        for check_id, rules in sorted((items or {}).items())
+    }
+    if any(alone.values()):
+        body["items"] = {k: v for k, v in alone.items() if v}
+    return json.dumps(body, indent=2) + "\n"

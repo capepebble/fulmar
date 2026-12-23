@@ -59,6 +59,7 @@ export const TAILSCALE_OUTBOUND =
 // 2026-12-11-ecritures-ordre-signe) ; aucune : lecture seule.
 export const WRITE_ACTS = [
   "access.close",
+  "access.open",
   "packages.update",
   "dsm.update",
 ] as const;
@@ -69,23 +70,45 @@ export const WRITE_ACT_ORDER: readonly WriteAct[] = [
   "dsm.update",
   "packages.update",
   "access.close",
+  "access.open",
 ];
 export const WRITE_ACT_LABEL: Record<WriteAct, Texts> = {
   "dsm.update": { en: "Update DSM", fr: "Mettre à jour DSM" },
   "packages.update": { en: "Update packages", fr: "Mettre à jour les paquets" },
   "access.close": { en: "Close SSH and Telnet", fr: "Fermer SSH et Telnet" },
+  "access.open": {
+    en: "Open SSH for a limited time",
+    fr: "Ouvrir SSH pour un temps limité",
+  },
 };
 export const WRITE_ACT_SHORT: Record<WriteAct, Texts> = {
   "dsm.update": { en: "DSM", fr: "DSM" },
   "packages.update": { en: "Packages", fr: "Paquets" },
   "access.close": { en: "SSH and Telnet", fr: "SSH et Telnet" },
+  "access.open": { en: "Opening SSH", fr: "Ouverture de SSH" },
 };
+
+/** Un interrupteur touché. Ouvrir SSH ne va jamais sans pouvoir le fermer (conception
+ * 2026-12-22-ouvrir-ssh) : allumer l'un allume l'autre, éteindre « Fermer » éteint les deux. */
+export function toggleAct(value: readonly WriteAct[], act: WriteAct) {
+  const next = new Set(value);
+  if (next.has(act)) {
+    next.delete(act);
+    if (act === "access.close") next.delete("access.open");
+  } else {
+    next.add(act);
+    if (act === "access.open") next.add("access.close");
+  }
+  return WRITE_ACTS.filter((a) => next.has(a));
+}
 
 /** Les cases « Autoriser » d'un formulaire, chacune une fois, dans l'ordre du texte ; null si
  * une valeur est inconnue. */
 export function allowFrom(form: FormData): WriteAct[] | null {
   const asked = form.getAll("allow").map(String);
   if (!asked.every((a) => (WRITE_ACTS as readonly string[]).includes(a)))
+    return null;
+  if (asked.includes("access.open") && !asked.includes("access.close"))
     return null;
   return WRITE_ACTS.filter((a) => asked.includes(a));
 }
@@ -167,6 +190,11 @@ export interface DepositState {
   againPending: boolean;
   /** La version (entière) du programme qui tourne sur le NAS ; `null` : pas encore dite. */
   programN: number | null;
+  /** Quand ce NAS referme SSH, ouvert pour un temps par un ordre signé ; `null` : rien à
+   * refermer (conception 2026-12-22-ouvrir-ssh). */
+  sshClosesAt: string | null;
+  /** Il l'a refermé depuis son dernier relevé complet. */
+  sshClosed: boolean;
 }
 
 /** Où en est un NAS relié par le releveur, lu dans `GET /v1/fleet`. */
@@ -209,6 +237,8 @@ export function depositState(
       typeof d.text_pending_since === "string" ? d.text_pending_since : null,
     againPending: d.again_pending === true,
     programN: typeof d.program_n === "number" ? d.program_n : null,
+    sshClosesAt: typeof d.ssh_closes_at === "string" ? d.ssh_closes_at : null,
+    sshClosed: d.ssh_closed === true,
   };
 }
 

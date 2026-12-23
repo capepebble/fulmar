@@ -1,5 +1,5 @@
 import { type Locale, tr } from "@/i18n";
-import { since } from "@/lib/agents/time";
+import { formatClock, since } from "@/lib/agents/time";
 import type { Activity } from "@/lib/fleet/in-progress";
 import { formatPct } from "@/lib/format";
 import { Card, CardHeader } from "../ui/card";
@@ -10,11 +10,13 @@ export function InProgress({
   items,
   readAt,
   now,
+  tz,
   lang,
 }: {
   items: Activity[];
   readAt: string | null;
   now: Date;
+  tz: string;
   lang: Locale;
 }) {
   if (!items.length) return null;
@@ -42,7 +44,7 @@ export function InProgress({
             <span className="flex min-w-0 grow flex-col gap-0.5">
               <span className="font-semibold">{a.what}</span>
               <span className="text-small text-fg-2">
-                {a.where}
+                {[a.where, a.by].filter(Boolean).join(" · ")}
                 {a.since
                   ? t(
                       ` · started ${since(a.since, now, lang)}`,
@@ -68,7 +70,14 @@ export function InProgress({
                 </span>
               </span>
             ) : (
-              <span className="meta">{t("running", "en marche")}</span>
+              <span className="meta">
+                {a.until
+                  ? t(
+                      `closes by itself at ${formatClock(a.until, tz, lang)}`,
+                      `se referme à ${formatClock(a.until, tz, lang)}`,
+                    )
+                  : t("running", "en marche")}
+              </span>
             )}
           </li>
         ))}

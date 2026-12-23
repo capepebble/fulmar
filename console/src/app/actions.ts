@@ -7,7 +7,15 @@ import { isLocale } from "@/i18n/locales";
 import { loadAgents } from "@/lib/agents/config";
 import { forgetDeposit, rememberDeposit } from "@/lib/agents/deposit-memory";
 import type { LicenceState } from "@/lib/agents/licence";
-import type { OrderAct, Prepared, Submitted } from "@/lib/agents/orders";
+import {
+  OPEN_MINUTES,
+  type OpenMinutes,
+  type OrderAct,
+  type OrderRow,
+  type Prepared,
+  type Submitted,
+  settled,
+} from "@/lib/agents/orders";
 import type { PhonesView } from "@/lib/agents/phones";
 import {
   openPairing,
@@ -15,12 +23,13 @@ import {
   readPhones,
   revokePhone,
 } from "@/lib/agents/phones-read";
-import { forgetReads } from "@/lib/agents/read";
+import { dropReads, forgetReads } from "@/lib/agents/read";
 import {
   type AddReleveurResult,
   allowFrom,
   NO_WRITER_KEY,
   validDeposit,
+  WRITE_ACTS,
 } from "@/lib/agents/releveur";
 import {
   type AiToken,
@@ -29,6 +38,7 @@ import {
   createAiToken,
   forgetLicence,
   listAiTokens,
+  ordersOf,
   type ProgramPrepared,
   prepareOrder,
   prepareProgramUpdate,
@@ -45,7 +55,12 @@ import { requireSession } from "@/lib/auth/guard";
 import type { AssertionInput } from "@/lib/auth/webauthn";
 import { rawKey, writerKeys } from "@/lib/auth/writer-keys";
 import { getFleet, listNasIds } from "@/lib/fleet";
-import { ignoreCheck, postponeCheck, resumeCheck } from "@/lib/fleet/aside";
+import {
+  ignoreCheck,
+  postponeCheck,
+  resumeCheck,
+  setItemAside,
+} from "@/lib/fleet/aside";
 import {
   cleanFolderName,
   FOLDER_ID,
@@ -191,6 +206,54 @@ export async function wakeCheck(
   revalidatePath("/", "layout");
   if (kept.ok) return { ok: true };
   return { ok: false, reason: kept.reason[isLocale(locale) ? locale : "en"] };
+}
+
+/** « Ignorer », « Plus tard » ou « Suivre de nouveau » pour un seul disque, depuis Stockage
+ * (2026-12-23). `choice` : « ignored », « follow », ou l'échéance d'une pause. */
+export async function setDiskAside(
+  nasId: string,
+  name: string,
+  choice: string,
+  note: string,
+  locale?: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  if (
+    typeof nasId !== "string" ||
+    typeof name !== "string" ||
+    typeof choice !== "string" ||
+    typeof note !== "string" ||
+    !name.trim() ||
+    name.length > 200 ||
+    !listNasIds().includes(nasId)
+  )
+    return {
+      ok: false,
+      reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
+    };
+  const kind =
+    choice === "ignored" || choice === "follow" ? choice : ("later" as const);
+  const until = kind === "later" ? untilFrom(choice, new Date()) : null;
+  if (kind === "later" && !until)
+    return {
+      ok: false,
+      reason: tr(lang, {
+        en: "Choose a date after today, within a year.",
+        fr: "Choisissez une date après aujourd'hui, dans l'année.",
+      }),
+    };
+  const kept = await setItemAside(
+    nasId,
+    "storage.disk_wear",
+    name,
+    kind,
+    until,
+    note,
+  );
+  if (!kept.ok) return { ok: false, reason: kept.reason[lang] };
+  revalidatePath("/", "layout");
+  return { ok: true };
 }
 
 /** Suivre ou ne plus suivre un contrôle, sur un NAS ou sur tout le parc (« * ») : un réglage du
@@ -513,13 +576,19 @@ export async function replaceTextAction(
 export async function prepareOrderAction(
   act: OrderAct,
   nas: string[],
-  opts: { service?: "ssh" | "telnet"; ack?: string[] } = {},
+  opts: {
+    service?: "ssh" | "telnet";
+    minutes?: OpenMinutes;
+    ack?: string[];
+  } = {},
 ): Promise<
   { ok: true; prepared: Prepared; keys: string[] } | { ok: false; error: Texts }
 > {
   await requireSession();
   if (
-    !["access.close", "packages.update", "dsm.update"].includes(act) ||
+    !(WRITE_ACTS as readonly string[]).includes(act) ||
+    (act === "access.open" &&
+      !(OPEN_MINUTES as readonly unknown[]).includes(opts.minutes)) ||
     !Array.isArray(nas) ||
     !nas.length ||
     !nas.every((n) => typeof n === "string" && /^[0-9a-f]{8}$/.test(n))
@@ -536,6 +605,25 @@ export async function prepareOrderAction(
   if (!keys.length) return { ok: false, error: NO_WRITER_KEY };
   const result = await prepareOrder({ act, nas, ...opts });
   return result.ok ? { ...result, keys } : result;
+}
+
+/** Où en est un ordre envoyé à ce NAS : le bouton qui l'a envoyé le suit jusqu'à son issue
+ * (2026-12-22). Une fois rendu, l'état du NAS se relit, pas une lecture d'avant l'ordre. */
+export async function orderStateAction(
+  nas: string,
+  id: string,
+): Promise<OrderRow | null> {
+  await requireSession();
+  if (
+    typeof nas !== "string" ||
+    !/^[0-9a-f]{8}$/.test(nas) ||
+    typeof id !== "string" ||
+    !/^[0-9a-f]{64}$/.test(id)
+  )
+    return null;
+  const row = (await ordersOf(nas)).find((r) => r.id === id) ?? null;
+  if (row && settled(row.state)) dropReads([nas]);
+  return row;
 }
 
 /** Envoyer un ordre signé : le hub refait les vérifications du NAS, puis l'ordre attend le dépôt

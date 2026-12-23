@@ -106,6 +106,57 @@ def test_bad_argument_for_the_action_is_refused():
     assert check(raw, s.sign(raw), s)[0] == "format"
 
 
+OPEN = {"act": "access.open", "args": {ME: ["ssh", 60]}}
+
+
+@pytest.mark.parametrize("minutes", [15, 60, 240])
+def test_opening_ssh_for_a_fixed_time_passes(minutes):
+    s = Signer()
+    raw = raw_of(order(act="access.open", args={ME: ["ssh", minutes]}))
+    assert check(raw, s.sign(raw), s, allow={"access.open"})[0] == ""
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "ssh",
+        ["ssh"],
+        ["ssh", 0],
+        ["ssh", 61],
+        ["ssh", 1440],
+        ["ssh", True],
+        ["ssh", 60.0],
+        ["ssh", "60"],
+        ["telnet", 60],
+        ["ssh", 60, 1],
+        ["22", 60],
+        {"ssh": 60},
+        None,
+    ],
+)
+def test_opening_anything_else_is_refused(arg):
+    s = Signer()
+    raw = raw_of(order(act="access.open", args={ME: arg}))
+    assert check(raw, s.sign(raw), s, allow={"access.open"})[0] == "format"
+
+
+def test_an_opening_names_a_single_nas():
+    """Une signature obtenue par tromperie n'ouvre pas tout un parc."""
+    s = Signer()
+    raw = raw_of(
+        order(
+            act="access.open", nas=[ME, "11112222"], args={ME: ["ssh", 60], "11112222": ["ssh", 60]}
+        )
+    )
+    assert check(raw, s.sign(raw), s, allow={"access.open"})[0] == "format"
+
+
+def test_a_text_that_allows_closing_does_not_allow_opening():
+    s = Signer()
+    raw = raw_of(order(**OPEN))
+    assert check(raw, s.sign(raw), s, allow={"access.close"})[0] == "action"
+
+
 def test_order_for_another_nas_is_refused():
     s = Signer()
     raw = raw_of(order())

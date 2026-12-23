@@ -55,6 +55,11 @@ export function setupProblem(reply: SetupReply): Texts {
         en: "The actions program is not available yet: try again in a moment.",
         fr: "Le programme des actions n'est pas encore disponible : réessayez dans un instant.",
       };
+    case "program_too_old":
+      return {
+        en: "This hub's actions program cannot open SSH yet: the hub could not fetch the newer one from Cape Pebble. Check its Internet connection and try again, or switch off “Open SSH for a limited time” to go on without it.",
+        fr: "Le programme des actions de ce hub ne sait pas encore ouvrir SSH : le hub n'a pas pu prendre le nouveau chez Cape Pebble. Vérifiez sa connexion à Internet et réessayez, ou éteignez « Ouvrir SSH pour un temps limité » pour continuer sans.",
+      };
     case "bad_code":
       return {
         en: "Wrong or expired code: ask for a new one.",

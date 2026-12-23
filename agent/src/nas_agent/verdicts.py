@@ -156,7 +156,7 @@ class VerdictLog:
             try:
                 report, _at = await engine.read_internal("audit.checks", None, READER)
                 self.observe(
-                    [(c.id, c.status) for c in report.checks],
+                    [(c.id, c.whole_status) for c in report.checks],
                     datetime.now(UTC),
                     {c.id: c.aside.kind for c in report.checks if c.aside},
                 )

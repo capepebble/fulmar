@@ -9,6 +9,7 @@ import { type Texts, tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import type { NasRights } from "@/lib/agents/actions-ready";
 import {
+  toggleAct,
   WRITE_ACT_LABEL,
   WRITE_ACT_ORDER,
   WRITE_ACT_SHORT,
@@ -186,6 +187,19 @@ export function ReplaceText({
                   <span className="b-dot" />
                   {t("Allowed", "Autorisé")}
                 </span>
+              ) : licensed && !text ? (
+                // Le formulaire s'ouvre avec ce droit déjà allumé, les autres gardés.
+                <button
+                  type="button"
+                  className="btn"
+                  aria-label={`${t("Allow", "Autoriser")} : ${WRITE_ACT_LABEL[act][lang]}`}
+                  onClick={() => {
+                    if (!allow.includes(act)) setAllow(toggleAct(allow, act));
+                    setOpen(true);
+                  }}
+                >
+                  {t("Allow…", "Autoriser…")}
+                </button>
               ) : (
                 <span className="b b-off">
                   {t("Not allowed", "Non autorisé")}
@@ -333,8 +347,8 @@ export function ReplaceText({
               <span className="srow-d min-w-[200px] flex-1">
                 {licensed
                   ? t(
-                      "What a NAS allows is written in its text: changing it means a new text, pasted once in its DSM.",
-                      "Ce qu'un NAS permet est écrit dans son texte : le changer, c'est un nouveau texte, collé une fois dans son DSM.",
+                      "What a NAS allows is written in its own text, out of this hub's reach: even a hacked hub could not give itself one more right. Changing it means a new text, pasted once in its DSM.",
+                      "Ce qu'un NAS permet est écrit dans son propre texte, hors de portée de ce hub : même piraté, il ne pourrait pas se donner un droit de plus. Le changer, c'est un nouveau texte, collé une fois dans son DSM.",
                     )
                   : t(
                       "A new text is only needed if the hub changed address, or if the task was deleted in DSM.",

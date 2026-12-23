@@ -172,6 +172,8 @@ async def test_overview_pool_says_what_it_is_doing(audit, settings):
     data, _ = await run({LOAD: busy}, audit, settings, op="storage.overview")
     (pool,) = data["pools"]
     assert (pool["activity"], pool["activity_pct"]) == ("scrubbing", 7.63)
+    # C'est la planification de DSM qui l'a lancé : ni une panne, ni quelqu'un (2026-12-23).
+    assert pool["activity_scheduled"] is True
     # Une reconstruction donne son propre état ; un pourcentage absurde n'est pas repris.
     busy["storagePools"][0].update(
         status="repairing", scrubbingStatus="ready", progress={"percent": "142"}
@@ -179,6 +181,7 @@ async def test_overview_pool_says_what_it_is_doing(audit, settings):
     data, _ = await run({LOAD: busy}, audit, settings, op="storage.overview")
     (pool,) = data["pools"]
     assert (pool["activity"], pool["activity_pct"]) == ("repairing", None)
+    assert pool["activity_scheduled"] is False
 
 
 async def test_volumes_and_pools_come_in_their_own_order(audit, settings):
@@ -198,3 +201,53 @@ async def test_volumes_and_pools_come_in_their_own_order(audit, settings):
 def test_a_size_never_shows_a_thousand():
     assert size_text(1004 * 1024**3) == "1 To"
     assert size_text(999 * 1024**3, "en") == "999 GB"
+
+
+# Ce que DSM rend d'un disque M.2 (relevé du 2026-12-23, valeurs changées) : sa propre liste, dont
+# les numéros sont ceux des lignes de « nvme smart-log », pas ceux des attributs SMART.
+NVME = (
+    ("Critical Warning", "0"),
+    ("Temperature", "31 C"),
+    ("Available Spare", "100%"),
+    ("Available Spare Threshold", "5%"),
+    ("Percentage Used", "23%"),
+    ("Data Units Read", "1755350"),
+    ("Data Units Written", "1646806"),
+    ("Host Read Commands", "28278"),
+    ("Host Write Commands", "42791"),
+    ("Controller Busy Time", "24678"),
+    ("Power Cycles", "79"),
+    ("Power On Hours", "48169"),
+    ("Unsafe Shutdowns", "53"),
+    ("Media errors", "0"),
+    ("Number of error log entries", "52"),
+)
+
+
+def nvme(**raw):
+    load = load_fixture("ds420p_dsm741_storage_load_info_20261126")
+    load["disks"] = [{**load["disks"][0], "device": "/dev/nvme0n1", "id": "nvme0n1"}]
+    health = load_fixture("ds420p_dsm741_smart_health_sata1")
+    overview = health["healthInfo"]["overview"]
+    overview.update(isSsd=True, remain_life={"trustable": True, "value": 77}, poweron="")
+    health["healthInfo"]["smartInfo"] = [
+        {"id": str(i), "name": name, "raw": raw.get(name.replace(" ", "_"), value), "status": "OK"}
+        for i, (name, value) in enumerate(NVME, start=1)
+    ]
+    return {**real(), LOAD: load, HEALTH: lambda p: health}
+
+
+async def test_nvme_wear_is_never_read_as_bad_sectors(audit, settings):
+    """« Percentage Used » porte le numéro 5, comme les secteurs réalloués d'un disque SATA : un
+    SSD sain, usé à 23 %, était dit « 23 secteurs réalloués » (2026-12-23)."""
+    data, _ = await run(nvme(), audit, settings)
+    (disk,) = data["disks"]
+    sectors = ("reallocated_sectors", "pending_sectors", "uncorrectable_sectors", "crc_errors")
+    assert [disk[k] for k in sectors] == [None] * 4
+    assert (disk["ssd_life_pct"], disk["power_on_hours"]) == (77, 48169)
+    assert (disk["reported_uncorrect"], disk["command_timeouts"]) == (0, None)
+
+
+async def test_nvme_media_errors_are_reported(audit, settings):
+    data, _ = await run(nvme(Media_errors="4"), audit, settings)
+    assert data["disks"][0]["reported_uncorrect"] == 4

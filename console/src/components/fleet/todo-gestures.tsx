@@ -1,9 +1,9 @@
 "use client";
 
-import { Clock, Ellipsis, EyeOff } from "lucide-react";
+import { Clock, Ellipsis, Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { setFollow, snoozeCheck, wakeCheck } from "@/app/actions";
+import { setDiskAside, setFollow, snoozeCheck, wakeCheck } from "@/app/actions";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 
@@ -25,11 +25,18 @@ export function TodoMenu({
   nasId,
   nasName,
   checkId,
+  disk,
+  aside,
   about,
 }: {
   nasId: string;
   nasName: string;
   checkId: string;
+  /** Un seul disque (« Drive 7 »), depuis Stockage : le hub garde ses compteurs, et il revient
+   * dès que l'un d'eux monte (2026-12-23). Absent : le contrôle entier. */
+  disk?: string;
+  /** Déjà mis de côté : seul (« disk »), ou avec tout le contrôle (`whole`, et comment). */
+  aside?: "disk" | { whole: "ignored" | "later" };
   /** Le problème de la ligne, pour nommer le menu aux lecteurs d'écran. */
   about: string;
 }) {
@@ -69,13 +76,10 @@ export function TodoMenu({
   function later() {
     setError(null);
     start(async () => {
-      const r = await snoozeCheck(
-        nasId,
-        checkId,
-        choice === "date" ? date : choice,
-        note,
-        lang,
-      );
+      const until = choice === "date" ? date : choice;
+      const r = disk
+        ? await setDiskAside(nasId, disk, until, note, lang)
+        : await snoozeCheck(nasId, checkId, until, note, lang);
       if (!r.ok) return setError(r.reason ?? t("Not kept.", "Non retenu."));
       setOpen(null);
       router.refresh();
@@ -85,7 +89,24 @@ export function TodoMenu({
   function ignore(scope: string) {
     setError(null);
     start(async () => {
-      const r = await setFollow(scope, checkId, false, lang);
+      const r = disk
+        ? await setDiskAside(nasId, disk, "ignored", note, lang)
+        : await setFollow(scope, checkId, false, lang);
+      if (!r.ok) return setError(r.reason ?? t("Not kept.", "Non retenu."));
+      setOpen(null);
+      router.refresh();
+    });
+  }
+
+  function follow() {
+    setError(null);
+    start(async () => {
+      const r =
+        aside === "disk" && disk
+          ? await setDiskAside(nasId, disk, "follow", "", lang)
+          : aside !== "disk" && aside?.whole === "later"
+            ? await wakeCheck(nasId, checkId, lang)
+            : await setFollow(nasId, checkId, true, lang);
       if (!r.ok) return setError(r.reason ?? t("Not kept.", "Non retenu."));
       setOpen(null);
       router.refresh();
@@ -120,6 +141,12 @@ export function TodoMenu({
           aria-label={t("Later or ignore", "Plus tard ou ignorer")}
           className="menu"
         >
+          {aside ? (
+            <button type="button" disabled={busy} onClick={follow}>
+              <Eye aria-hidden="true" />
+              {t("Follow again", "Suivre de nouveau")}
+            </button>
+          ) : null}
           <button type="button" onClick={() => go("later")}>
             <Clock aria-hidden="true" />
             {t("Later…", "Plus tard…")}
@@ -128,6 +155,14 @@ export function TodoMenu({
             <EyeOff aria-hidden="true" />
             {t("Ignore…", "Ignorer…")}
           </button>
+          {error ? (
+            <span
+              role="alert"
+              className="px-2.5 py-1 text-crit-text text-small"
+            >
+              {error}
+            </span>
+          ) : null}
         </span>
       ) : open ? (
         <span
@@ -143,10 +178,15 @@ export function TodoMenu({
           {open === "later" ? (
             <>
               <span className="text-small text-fg-2">
-                {t(
-                  "Out of To do until then, with no alert. It comes back by itself at that date, or at once if it gets worse.",
-                  "Hors de « À faire » jusque-là, sans alerte. La ligne revient d'elle-même à cette date, ou tout de suite si la situation empire.",
-                )}
+                {disk
+                  ? t(
+                      "No color, no line in To do, no alert until then. This disk comes back at that date, or at once if one of its counts goes up.",
+                      "Ni couleur, ni ligne dans « À faire », ni alerte jusque-là. Ce disque revient à cette date, ou tout de suite si l'un de ses compteurs monte.",
+                    )
+                  : t(
+                      "Out of To do until then, with no alert. It comes back by itself at that date, or at once if it gets worse.",
+                      "Hors de « À faire » jusque-là, sans alerte. La ligne revient d'elle-même à cette date, ou tout de suite si la situation empire.",
+                    )}
               </span>
               <span className="seg self-start">
                 {CHOICES.map((c) => (
@@ -211,29 +251,54 @@ export function TodoMenu({
           ) : (
             <>
               <span className="text-small text-fg-2">
-                {t(
-                  "This check stops counting: no color, no line in To do, no alert. It stays under Ignored, to follow again in one click.",
-                  "Ce contrôle ne compte plus : ni couleur, ni ligne dans « À faire », ni alerte. Il reste sous « Ignorés », à suivre de nouveau d'un clic.",
-                )}
+                {disk
+                  ? t(
+                      "No color, no line in To do, no alert for this disk. If one of its counts goes up, it comes back and says so: ignore it again, or postpone it.",
+                      "Ni couleur, ni ligne dans « À faire », ni alerte pour ce disque. Si l'un de ses compteurs monte, il revient et le dit : à ignorer de nouveau, ou à reporter.",
+                    )
+                  : t(
+                      "This check stops counting: no color, no line in To do, no alert. It stays under Ignored, to follow again in one click.",
+                      "Ce contrôle ne compte plus : ni couleur, ni ligne dans « À faire », ni alerte. Il reste sous « Ignorés », à suivre de nouveau d'un clic.",
+                    )}
               </span>
-              <span className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  className="btn justify-start"
-                  disabled={busy}
-                  onClick={() => ignore(nasId)}
-                >
-                  {t(`On ${nasName} only`, `Sur ${nasName} seulement`)}
-                </button>
-                <button
-                  type="button"
-                  className="btn justify-start"
-                  disabled={busy}
-                  onClick={() => ignore("*")}
-                >
-                  {t("On every NAS", "Sur tous les NAS")}
-                </button>
-              </span>
+              {disk ? (
+                <span className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    className="btn h-8 px-3 text-small"
+                    onClick={() => setOpen(null)}
+                  >
+                    {t("Cancel", "Annuler")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary h-8 px-3 text-small"
+                    disabled={busy}
+                    onClick={() => ignore(nasId)}
+                  >
+                    {t("Ignore this disk", "Ignorer ce disque")}
+                  </button>
+                </span>
+              ) : (
+                <span className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    className="btn justify-start"
+                    disabled={busy}
+                    onClick={() => ignore(nasId)}
+                  >
+                    {t(`On ${nasName} only`, `Sur ${nasName} seulement`)}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn justify-start"
+                    disabled={busy}
+                    onClick={() => ignore("*")}
+                  >
+                    {t("On every NAS", "Sur tous les NAS")}
+                  </button>
+                </span>
+              )}
             </>
           )}
           {error ? (
@@ -289,19 +354,25 @@ function ReturnButton({
   );
 }
 
-/** « Plus tard » : reprendre une ligne en pause. */
+/** « Plus tard » : reprendre une ligne en pause ; `disk` : un disque mis de côté seul. */
 export function WakeButton({
   nasId,
   checkId,
+  disk,
 }: {
   nasId: string;
   checkId: string;
+  disk?: string;
 }) {
   const lang = useLocale();
   return (
     <ReturnButton
       label={tr(lang, { en: "Back to To do", fr: "Remettre à faire" })}
-      run={() => wakeCheck(nasId, checkId, lang)}
+      run={() =>
+        disk
+          ? setDiskAside(nasId, disk, "follow", "", lang)
+          : wakeCheck(nasId, checkId, lang)
+      }
     />
   );
 }
@@ -310,15 +381,21 @@ export function WakeButton({
 export function FollowAgainButton({
   scope,
   checkId,
+  disk,
 }: {
   scope: string;
   checkId: string;
+  disk?: string;
 }) {
   const lang = useLocale();
   return (
     <ReturnButton
       label={tr(lang, { en: "Follow again", fr: "Suivre de nouveau" })}
-      run={() => setFollow(scope, checkId, true, lang)}
+      run={() =>
+        disk
+          ? setDiskAside(scope, disk, "follow", "", lang)
+          : setFollow(scope, checkId, true, lang)
+      }
     />
   );
 }

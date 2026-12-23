@@ -55,6 +55,15 @@ describe("refus de la licence des actions", () => {
       /place/,
     );
   });
+  it("dit qu'un programme trop ancien ne sait pas ouvrir SSH", () => {
+    const texts = setupProblem({ status: 409, code: "program_too_old" });
+    expect(texts.fr).toMatch(/ne sait pas encore ouvrir SSH/);
+    expect(texts.en).toMatch(/cannot open SSH yet/);
+    // La version qui sait l'ouvrir est publiée : c'est ce hub qui n'a pas joint Cape Pebble.
+    expect(texts.fr).toMatch(/réessayez/);
+    expect(texts.fr).not.toMatch(/prochaine version/);
+    expect(texts.en).not.toMatch(/next version/);
+  });
   it("dit un code faux, un hub de trop, un service injoignable", () => {
     expect(setupProblem({ status: 401, code: "bad_code" }).fr).toMatch(/code/i);
     expect(setupProblem({ status: 409, code: "too_many_keys" }).fr).toMatch(

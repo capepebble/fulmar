@@ -3,13 +3,15 @@
 # tel quel, inséré avant son propre code. Python 3.8 de DSM, bibliothèque standard seule, plus
 # cryptography (présente dans DSM) dans check_order seulement. Écrit serré, comme le releveur.
 import base64,hashlib,json,re
-# Les trois actions, la forme d'un ordre et ses bornes. UPDATE n'est pas une action : l'accord
+# Les quatre actions, la forme d'un ordre et ses bornes. UPDATE n'est pas une action : l'accord
 # d'une clé d'accès à une mise à jour du programme (conception 2026-12-13-mise-a-jour-signee), que
 # la ligne A ne peut pas permettre.
-ACTS=("access.close","packages.update","dsm.update")
+ACTS=("access.close","access.open","packages.update","dsm.update")
 UPDATE="program.update"
 ORDER_KEYS={"v","nas","act","args","ack","nonce","nb","na"}
 MAX_ORDER=16384
+# Les seules durées d'un SSH ouvert, en minutes (conception 2026-12-22-ouvrir-ssh) : le NAS referme.
+OPEN_MINUTES=(15,60,240)
 SKEW=300
 WINDOW=600
 B64=re.compile(r"^[A-Za-z0-9_-]*$")
@@ -62,6 +64,8 @@ def _arg(act,a):
         return isinstance(a,str) and re.match(r"^[0-9a-f]{64}$",a) is not None and len(a)==64
     if act=="access.close":
         return a in ("ssh","telnet")
+    if act=="access.open":
+        return isinstance(a,list) and len(a)==2 and a[0]=="ssh" and type(a[1]) is int and a[1] in OPEN_MINUTES
     if act=="dsm.update":
         return isinstance(a,str) and 0<len(a)<=64
     return isinstance(a,list) and 0<len(a)<=64 and all(
@@ -77,6 +81,9 @@ def _form(o):
     if not all(isinstance(n,str) and NAS_ID.match(n) for n in nas):
         return False
     if o["act"] not in ACTS+(UPDATE,) or not isinstance(args,dict) or set(args)!=set(nas):
+        return False
+    # Ouvrir : un seul NAS par signature.
+    if o["act"]=="access.open" and len(nas)!=1:
         return False
     if not isinstance(ack,list) or len(ack)>32 or not all(isinstance(a,str) and 0<len(a)<=64 for a in ack):
         return False

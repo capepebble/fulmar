@@ -25,8 +25,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         "--allow",
         action="append",
         default=[],
-        choices=["access.close", "packages.update", "dsm.update"],
-        help="Action the NAS accepts on a signed order; none: read only.",
+        choices=["access.close", "access.open", "packages.update", "dsm.update"],
+        help="Action the NAS accepts on a signed order; none: read only. access.open opens SSH "
+        "for a limited time and needs access.close.",
     )
     text.add_argument(
         "--key",

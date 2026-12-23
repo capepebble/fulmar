@@ -4,6 +4,9 @@ import { type Locale, tr } from "@/i18n";
 import { plural } from "@/lib/format";
 import type { Disk, DiskWear, Nas } from "./types";
 
+/** L'état que DSM donne à un disque qui n'est dans aucun groupe de stockage. */
+const unused = (disk: Disk) => disk.status === "not_use";
+
 /** Verdict d'un disque, d'après l'agent : son contrôle d'usure d'abord, puis l'état de DSM. */
 export function diskVerdict(
   disk: Disk,
@@ -14,6 +17,15 @@ export function diskVerdict(
 } {
   // Le contrôle « Disques qui faiblissent » de l'agent nomme le disque : son verdict d'abord.
   const wear = disk.wear?.status;
+  // Mis de côté : ni vert ni rouge, on l'a choisi. Un disque que DSM dit en panne reste rouge.
+  if (disk.healthy && disk.wear?.aside)
+    return {
+      tone: "off",
+      label:
+        disk.wear.aside.kind === "later"
+          ? tr(lang, { en: "Later", fr: "Plus tard" })
+          : tr(lang, { en: "Ignored", fr: "Ignoré" }),
+    };
   if (wear === "failed")
     return {
       tone: "crit",
@@ -23,6 +35,12 @@ export function diskVerdict(
     return {
       tone: "warn",
       label: tr(lang, { en: "Watch", fr: "À surveiller" }),
+    };
+  // Dans aucun groupe de stockage : il ne stocke rien, il n'est pas malade.
+  if (disk.healthy && unused(disk))
+    return {
+      tone: "off",
+      label: tr(lang, { en: "Unused", fr: "Inutilisé" }),
     };
   return disk.healthy
     ? { tone: "ok", label: tr(lang, { en: "Healthy", fr: "Sain" }) }
@@ -41,10 +59,14 @@ export function diskSentence(nas: Nas, lang: Locale): string {
   const weak = nas.disks.filter((d) => d.wear?.status === "failed").length;
   const bad = tones.filter((t) => t === "crit").length - weak;
   const watch = tones.filter((t) => t === "warn").length;
+  const idle = nas.disks.filter(
+    (d, i) => tones[i] === "off" && unused(d) && !d.wear?.aside,
+  ).length;
+  const parked = tones.filter((t) => t === "off").length - idle;
   const all = plural(n, "disque", "disques", lang, "disk", "disks");
   // Un NAS muet : on dit ce qu'il a, pas comment ça va.
   if (nas.agent.kind !== "ok") return all;
-  if (!bad && !weak && !watch)
+  if (!bad && !weak && !watch && !parked && !idle)
     return tr(lang, {
       en: `${n} healthy ${n === 1 ? "disk" : "disks"}`,
       fr: `${all} ${n > 1 ? "sains" : "sain"}`,
@@ -65,6 +87,18 @@ export function diskSentence(nas: Nas, lang: Locale): string {
       : null,
     watch
       ? tr(lang, { en: `${watch} to watch`, fr: `${watch} à surveiller` })
+      : null,
+    idle
+      ? tr(lang, {
+          en: `${idle} unused`,
+          fr: `${idle} inutilisé${idle > 1 ? "s" : ""}`,
+        })
+      : null,
+    parked
+      ? tr(lang, {
+          en: `${parked} set aside`,
+          fr: `${parked} mis de côté`,
+        })
       : null,
   ]
     .filter(Boolean)

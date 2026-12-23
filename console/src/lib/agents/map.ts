@@ -2,6 +2,11 @@
 // réseau ni horloge cachée, l'heure courante est passée en paramètre.
 
 import { type Locale, type Texts, tr } from "@/i18n";
+import {
+  type FulmarLine,
+  fulmarEvent,
+  withoutEchoes,
+} from "@/lib/fleet/fulmar-log";
 import { LAST_RESULT, ruleTitle } from "@/lib/fleet/items";
 import { specs } from "@/lib/fleet/specs";
 import type {
@@ -15,11 +20,14 @@ import type {
   Check,
   CloudBackupsInfo,
   Disk,
+  DiskWear,
   FileLogState,
+  ItemAside,
   Nas,
   SecuritySetting,
   SettingState,
   Severity,
+  SshState,
   Status,
   SynologyInfo,
   VaultInfo,
@@ -41,6 +49,7 @@ import {
 import type {
   AgentConfig,
   AgentReads,
+  AuditChecks,
   BackupSchedule,
   FileLogs,
   Payloads,
@@ -125,9 +134,25 @@ function checksFrom(reads: AgentReads, lang: Locale): Check[] {
           }
         : {}),
       items: c.items ?? [],
+      ...(c.levels?.length ? { levels: c.levels as Status[] } : {}),
+      ...(c.items_aside?.length
+        ? { itemsAside: c.items_aside.map(itemAside) }
+        : {}),
       sources: c.sources?.length ? c.sources : spec.sources,
     };
   });
+}
+
+function itemAside(
+  i: NonNullable<NonNullable<AuditChecks["checks"]>[number]["items_aside"]>[0],
+): ItemAside {
+  return {
+    name: i.name,
+    kind: i.kind === "later" ? "later" : "ignored",
+    level: i.level === "failed" ? "failed" : "warning",
+    until: i.until,
+    note: i.note,
+  };
 }
 
 function checkStatus(checks: Check[], id: string): Status | null {
@@ -325,6 +350,17 @@ function tasksFrom(
 
 // Sécurité ----------------------------------------------------------------------------------
 
+/** SSH et l'heure où le NAS le referme (2026-12-22) ; `null` : réglages non lus. */
+function sshFrom(reads: AgentReads): SshState | null {
+  const s = get(reads, "security.settings")?.ssh;
+  if (!s) return null;
+  return {
+    open: s.enabled ?? null,
+    port: s.port ?? null,
+    closesAt: s.enabled ? (s.closes_at ?? null) : null,
+  };
+}
+
 function securityFrom(
   reads: AgentReads,
   checks: Check[],
@@ -400,8 +436,8 @@ function securityFrom(
       state: st("access.ssh", s.ssh?.enabled ? "warning" : "ok"),
       value: s.ssh?.enabled
         ? tr(lang, {
-            en: `Open, port ${s.ssh.port ?? "?"}`,
-            fr: `Ouvert, port ${s.ssh.port ?? "?"}`,
+            en: `Open${s.ssh.closes_at ? " for a limited time" : ""}, port ${s.ssh.port ?? "?"}`,
+            fr: `Ouvert${s.ssh.closes_at ? " pour un temps" : ""}, port ${s.ssh.port ?? "?"}`,
           })
         : off,
     },
@@ -778,18 +814,39 @@ function smartOf(reads: AgentReads, id: string | null | undefined) {
 }
 
 /** Le verdict du contrôle « Disques qui faiblissent » sur ce disque, s'il le nomme : ses
- * éléments commencent par le nom du disque (« Drive 1 : 8 secteurs en attente »). */
-function wearStatus(
+ * éléments commencent par le nom du disque (« Drive 1 : 8 secteurs en attente »). Chacun a sa
+ * gravité : un disque à surveiller n'est pas « en échec » parce qu'un autre l'est. */
+function wearOf(
   checks: Check[],
   name: string | null | undefined,
-): "failed" | "warning" | null {
+): Pick<DiskWear, "status" | "aside"> {
+  const none = { status: null, aside: null };
   const check = checks.find((c) => c.id === "storage.disk_wear");
-  if (!check || !name) return null;
-  if (check.status !== "failed" && check.status !== "warning") return null;
-  const named = check.items.some(
+  if (!check || !name) return none;
+  const alone = check.itemsAside?.find((i) => i.name === name);
+  if (alone)
+    return {
+      status: null,
+      aside: { kind: alone.kind, until: alone.until, note: alone.note },
+    };
+  if (check.status !== "failed" && check.status !== "warning") return none;
+  const at = check.items.findIndex(
     (i) => i.startsWith(`${name} :`) || i.startsWith(`${name}:`),
   );
-  return named ? check.status : null;
+  if (at < 0) return none;
+  // Le contrôle entier mis de côté : ses disques le sont avec lui.
+  if (check.followed === false)
+    return {
+      status: null,
+      aside: {
+        kind: check.snoozed ? "later" : "ignored",
+        until: check.snoozed?.until ?? null,
+        note: check.snoozed?.note ?? "",
+        whole: true,
+      },
+    };
+  const level = check.levels?.[at] ?? check.status;
+  return { status: level === "warning" ? "warning" : "failed", aside: null };
 }
 
 /** Active Backup for Business, appareil par appareil ; `null` sans le paquet. */
@@ -1001,7 +1058,12 @@ export function mapNas(
     }),
   );
 
-  const events: (ActivityEvent & { at: string })[] = [];
+  const system = systemFrom(reads, lang);
+  const packages = system.packages ?? [];
+  const events: (ActivityEvent & {
+    at: string;
+    stage?: FulmarLine["stage"];
+  })[] = [];
   for (const [key, source] of [
     ["logs.connection", "connections"],
     ["logs.system", "settings"],
@@ -1017,6 +1079,7 @@ export function mapNas(
         source,
         who: e.account ?? "–",
         text: e.event ?? "",
+        ...fulmarEvent(e, packages, lang, tz),
       });
     }
   }
@@ -1041,15 +1104,14 @@ export function mapNas(
       ? "on"
       : "off";
   const seen = new Set<string>();
-  const activity = events
+  const activity = withoutEchoes(events)
     .sort((a, b) => b.at.localeCompare(a.at))
     .filter((e) => {
       const key = `${e.at}|${e.who}|${e.text}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    })
-    .map(({ at: _at, ...e }) => e);
+    });
 
   const backupLog: BackupLogEntry[] = [];
   for (const e of get(reads, "backup.hyperbackup.logs")?.entries ?? []) {
@@ -1080,7 +1142,7 @@ export function mapNas(
     agent: { kind: "ok", readAt: readAt ?? now.toISOString() },
     tzOffsetMin: offsetKnown ? offset : null,
     ramMb: info?.ram_mb ?? null,
-    ...systemFrom(reads, lang),
+    ...system,
     // L'agent du projet : le NAS porte le nom que lui donne DSM.
     name:
       (agent.autoName && get(reads, "network.overview")?.hostname) ||
@@ -1128,6 +1190,7 @@ export function mapNas(
               label: poolActivity(p.activity, lang),
               short: poolActivity(p.activity, lang, true),
               pct: p.activity_pct ?? null,
+              ...(p.activity_scheduled ? { scheduled: true } : {}),
             },
           }
         : {}),
@@ -1153,7 +1216,8 @@ export function mapNas(
               crc: sm.crc_errors ?? null,
               ssdLife: sm.ssd_life_pct ?? null,
               lastTest: sm.last_test_result ?? null,
-              status: wearStatus(checks, sm.name),
+              name: sm.name ?? null,
+              ...wearOf(checks, sm.name),
             }
           : null,
       };
@@ -1163,11 +1227,15 @@ export function mapNas(
     activeBackup: activeBackupFrom(reads),
     cloudBackups: cloudBackupsFrom(reads),
     vault: vaultFrom(reads),
-    shares: (get(reads, "shares.list")?.shares ?? []).map((s) => {
+    // Le plus lourd d'abord : « lequel prend toute la place ? » (2026-12-23).
+    shares: byWeight(get(reads, "shares.list")?.shares ?? []).map((s) => {
       const snap = s.snapshots;
       const count = snap?.count ?? 0;
       return {
         name: s.name,
+        usedBytes:
+          s.used_mib == null ? null : Math.round(s.used_mib * 1024 ** 2),
+        volume: s.volume ?? null,
         recycleBin: Boolean(s.recycle_bin),
         snapshots:
           snap?.supported === false
@@ -1184,6 +1252,7 @@ export function mapNas(
     }),
     tasks: tasksFrom(reads, checks, { now, tz, offset, lang }),
     security: securityFrom(reads, checks, lang),
+    ssh: sshFrom(reads),
     advisor: advisor
       ? {
           group:
@@ -1259,6 +1328,27 @@ const POOL_ACTIVITY: Record<string, [Texts, Texts]> = {
     { en: "RAID change", fr: "Changement de RAID" },
   ],
 };
+
+/** Les dossiers, du plus lourd au plus léger. Un volume dont chaque dossier pèse 0 est un volume
+ * que DSM ne compte pas : « 0 » y serait faux. */
+function byWeight<
+  T extends {
+    name: string;
+    volume?: string | null;
+    used_mib?: number | null;
+  },
+>(shares: T[]): T[] {
+  const counted = new Set(
+    shares.filter((s) => s.used_mib).map((s) => s.volume),
+  );
+  const real = shares.map((s) =>
+    counted.has(s.volume) ? s : { ...s, used_mib: null },
+  );
+  return real.sort(
+    (a, b) =>
+      (b.used_mib ?? -1) - (a.used_mib ?? -1) || a.name.localeCompare(b.name),
+  );
+}
 
 function poolActivity(activity: string, lang: Locale, short = false): string {
   const known = POOL_ACTIVITY[activity];

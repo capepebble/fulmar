@@ -289,6 +289,7 @@ def build_runtime(
         link="releveur" if caller is not None else "fixtures" if fixtures is not None else "none",
         releveur_text=getattr(caller, "text", None),
         releveur_known=getattr(caller, "known", None),
+        ssh_order=getattr(caller, "ssh", None),
     )
 
     @asynccontextmanager

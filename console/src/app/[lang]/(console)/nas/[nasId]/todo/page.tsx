@@ -13,8 +13,10 @@ import { hubReadiness } from "@/lib/agents/rights";
 import { ordersOf, releveurState } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { fillDates } from "@/lib/fleet/curves";
+import { openOrders } from "@/lib/fleet/fulmar-log";
 import { fleetIssues } from "@/lib/fleet/issues";
 import { tabMetadata } from "@/lib/fleet/page";
+import { parkedCounts } from "@/lib/fleet/parked";
 import { withFillDates } from "@/lib/fleet/present";
 import type { Nas } from "@/lib/fleet/types";
 
@@ -68,12 +70,7 @@ async function NasTodo({
     ? await Promise.all([ordersOf(nas.id), releveurState(nas.id)])
     : [[], null];
   // Ce qui est écarté de « À faire » sur ce NAS (2026-12-21) : dit, jamais caché.
-  const open = (c: Nas["checks"][number]) =>
-    (c.status === "failed" || c.status === "warning") && c.severity !== "info";
-  const postponed = nas.checks.filter((c) => open(c) && c.snoozed).length;
-  const ignored = nas.checks.filter(
-    (c) => open(c) && c.followed === false && !c.snoozed,
-  ).length;
+  const { later: postponed, ignored } = parkedCounts(nas);
   const parkedLine =
     postponed || ignored ? (
       <p className="meta m-0 px-1">
@@ -113,7 +110,13 @@ async function NasTodo({
           againPending={state.againPending}
         />
       ) : null}
-      <OrderOutcomes nas={nas.id} rows={rows} lang={lang} tz={tz} />
+      <OrderOutcomes
+        nas={nas.id}
+        rows={openOrders(rows, nas, now)}
+        packages={nas.packages ?? []}
+        lang={lang}
+        tz={tz}
+      />
       {issues.length ? (
         <IssueGroups
           issues={issues}

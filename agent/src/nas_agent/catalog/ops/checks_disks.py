@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from nas_agent.aside import Fact, item_key
 from nas_agent.catalog.ops.checks_base import Reads, Spec, Verdict, pair, plural
 from nas_agent.i18n import Text, say
 
@@ -25,13 +26,43 @@ def _rise(r: Reads, disk_id: str | None) -> int:
     return max(0, round(points[-1].max - points[0].avg))
 
 
+# Les compteurs gardés avec un disque mis de côté : l'un d'eux monte, et le disque revient.
+COUNT_WORDS = {
+    "reallocated": Text(fr="secteurs réalloués", en="reallocated sectors"),
+    "uncorrectable": Text(fr="secteurs illisibles", en="uncorrectable sectors"),
+    "pending": Text(fr="secteurs en attente", en="pending sectors"),
+    "reported": Text(fr="erreurs signalées", en="reported errors"),
+    "cable": Text(fr="erreurs de câble", en="cable errors"),
+    "failing": Text(fr="attributs en échec", en="failing attributes"),
+}
+
+
+def _fact(d, name: str, level: str) -> Fact:
+    return Fact(
+        name,
+        item_key(f"serial:{d._serial}" if d._serial else f"disk:{name}:{d.model}"),
+        level,
+        {
+            "reallocated": d.reallocated_sectors or 0,
+            "uncorrectable": d.uncorrectable_sectors or 0,
+            "pending": d.pending_sectors or 0,
+            "reported": d.reported_uncorrect or 0,
+            "cable": d.crc_errors or 0,
+            "failing": len(d.failing_attributes),
+        },
+    )
+
+
 def _wear(s, r: Reads) -> Verdict:
     if not s.disks:
         return Verdict("unknown", r.say(fr="Aucun disque lu.", en="No disk read."))
     failed: list[str] = []
     warned: list[str] = []
+    facts: list[Fact] = []
     for d in s.disks:
         name = d.name or d.id or "?"
+        if r.skip and _fact(d, name, "warning").key in r.skip:
+            continue
         bad: list[str] = []
         soft: list[str] = []
         rise = _rise(r, d.id)
@@ -80,8 +111,10 @@ def _wear(s, r: Reads) -> Verdict:
             )
         if bad:
             failed.append(pair(r, name, ", ".join(bad + soft)))
+            facts.append(_fact(d, name, "failed"))
         elif soft:
             warned.append(pair(r, name, ", ".join(soft)))
+            facts.append(_fact(d, name, "warning"))
     if failed or warned:
         n = len(failed) + len(warned)
         return Verdict(
@@ -92,6 +125,7 @@ def _wear(s, r: Reads) -> Verdict:
             ),
             tuple(failed + warned),
             levels=("failed",) * len(failed) + ("warning",) * len(warned),
+            facts=tuple(facts),
             advice=None
             if not failed
             else r.say(

@@ -68,6 +68,7 @@ export interface StorageOverview {
     status_from_space?: boolean | null;
     activity?: string | null;
     activity_pct?: number | null;
+    activity_scheduled?: boolean | null;
   }[];
   disks?: {
     id?: string | null;
@@ -84,6 +85,8 @@ export interface StorageOverview {
 export interface SharesList {
   shares?: {
     name: string;
+    volume?: string | null;
+    used_mib?: number | null;
     recycle_bin?: boolean | null;
     snapshots?: {
       supported?: boolean | null;
@@ -133,7 +136,12 @@ export interface SecuritySettings {
   } | null;
   account_protection_enabled?: boolean | null;
   two_factor_enforced?: string | null;
-  ssh?: { enabled?: boolean | null; port?: number | null } | null;
+  ssh?: {
+    enabled?: boolean | null;
+    port?: number | null;
+    /** Quand le NAS referme SSH, ouvert pour un temps par un ordre signé (2026-12-22). */
+    closes_at?: string | null;
+  } | null;
   telnet_enabled?: boolean | null;
   quickconnect?: { enabled?: boolean | null } | null;
   session?: { timeout_minutes?: number | null } | null;
@@ -459,6 +467,15 @@ export interface AuditChecks {
       until: string | null;
       note: string;
     } | null;
+    /** La gravité de chaque élément, et ceux mis de côté un par un (agent depuis la 0.6.0). */
+    levels?: string[];
+    items_aside?: {
+      name: string;
+      kind: string;
+      level: string;
+      until: string | null;
+      note: string;
+    }[];
   }[];
 }
 

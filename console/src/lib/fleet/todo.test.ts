@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { NasRights } from "@/lib/agents/actions-ready";
-import { todoAct, todoBatches, todoButton } from "./todo";
+import {
+  OPEN_SSH,
+  orderButton,
+  todoAct,
+  todoBatches,
+  todoButton,
+} from "./todo";
 
 // « À faire » (2026-12-21) : chaque ligne porte le bouton qui la règle, ou dit ce qui manque et y
 // mène ; jamais de bouton absent ni grisé.
@@ -11,6 +17,20 @@ const rights = (r: Partial<NasRights>): NasRights => ({
   allow: ["access.close", "packages.update", "dsm.update"],
   missing: null,
   ...r,
+});
+
+describe("ouvrir SSH pour un temps", () => {
+  test("se propose quand le texte de ce NAS le permet, sinon mène à l'autoriser", () => {
+    expect(orderButton(OPEN_SSH, rights({}), NAS)).toMatchObject({
+      kind: "link",
+      href: "/nas/abcd1234/settings#remplacer",
+    });
+    const r = rights({ allow: ["access.close", "access.open"] });
+    expect(orderButton(OPEN_SSH, r, NAS)).toEqual({
+      kind: "order",
+      act: OPEN_SSH,
+    });
+  });
 });
 
 describe("le bouton d'une ligne à faire", () => {

@@ -1,10 +1,25 @@
 import type { Locale, Texts } from "@/i18n";
+import { formatClock } from "./time";
 
 // Les ordres signés dans la console (conception 2026-12-11-ecritures-ordre-signe, sections 7 et
 // 9) : préparés par le hub, signés par la clé d'accès, revérifiés par le hub et par le NAS.
 // Les raisons sont celles de l'agent (`nas_agent/orders.py`, REASONS), dites ici en deux langues.
 
-export type OrderAct = "access.close" | "packages.update" | "dsm.update";
+export type OrderAct =
+  | "access.close"
+  | "access.open"
+  | "packages.update"
+  | "dsm.update";
+
+/** Combien de temps SSH s'ouvre, en minutes (conception 2026-12-22-ouvrir-ssh) : les seules
+ * durées que le NAS accepte (`OPEN_MINUTES` de `nas_agent/releveur/protocol.py`). */
+export const OPEN_MINUTES = [15, 60, 240] as const;
+export type OpenMinutes = (typeof OPEN_MINUTES)[number];
+export const OPEN_FOR: Record<OpenMinutes, Texts> = {
+  15: { en: "15 minutes", fr: "15 minutes" },
+  60: { en: "1 hour", fr: "1 heure" },
+  240: { en: "4 hours", fr: "4 heures" },
+};
 
 export type Prepared = {
   order: string | null;
@@ -26,6 +41,11 @@ export type OrderRow = {
   state: string;
   code: number | null;
   detail: string | null;
+  /** Ce que l'ordre demandait à ce NAS, relu dans l'ordre signé : des paquets et leur version, un
+   * service, une durée. */
+  args?: unknown;
+  /** Quand le NAS a rendu son issue. */
+  updated?: string | null;
 };
 
 export const ORDER_REASONS: Record<string, Texts> = {
@@ -86,6 +106,14 @@ export const ORDER_REASONS: Record<string, Texts> = {
   still_open: {
     en: "Access is still open after the order",
     fr: "L'accès est toujours ouvert après l'ordre",
+  },
+  already_open: {
+    en: "SSH is already open in DSM: this NAS will not close it for you",
+    fr: "SSH est déjà ouvert dans DSM : ce NAS ne le refermera pas à votre place",
+  },
+  still_closed: {
+    en: "SSH is still closed after the order",
+    fr: "SSH est toujours fermé après l'ordre",
   },
   dsm: { en: "DSM refused the call", fr: "DSM a refusé l'appel" },
   download: {
@@ -182,6 +210,73 @@ export function warningCode(reason: string | null): string | null {
   return m ? m[1] : null;
 }
 
+/** L'état d'un ordre, en mots et avec sa teinte. */
+export const ORDER_STATES: Record<
+  string,
+  { en: string; fr: string; tone: string }
+> = {
+  queued: {
+    en: "Waiting for the NAS",
+    fr: "En attente du NAS",
+    tone: "text-fg-2",
+  },
+  sent: { en: "Received by the NAS", fr: "Reçu par le NAS", tone: "text-fg-2" },
+  running: { en: "Running", fr: "En cours", tone: "text-fg-2" },
+  done: { en: "Done", fr: "Fait", tone: "text-ok-text" },
+  refused: { en: "Refused", fr: "Refusé", tone: "text-warn-text" },
+  failed: { en: "Failed", fr: "Échoué", tone: "text-crit-text" },
+  expired: { en: "No answer", fr: "Sans réponse", tone: "text-warn-text" },
+};
+
+/** Un ordre a-t-il fini, bien ou mal ? Sinon, son issue est encore attendue. */
+export function settled(state: string): boolean {
+  return ["done", "refused", "failed", "expired"].includes(state);
+}
+
+/** L'issue d'un ordre en mots, telle que le NAS l'a dite ; `null` : rien à en dire de plus que
+ * son état. */
+export function outcomeText(
+  row: Pick<OrderRow, "act" | "state" | "detail">,
+  lang: Locale,
+  tz: string,
+): string | null {
+  const t = (en: string, fr: string) => (lang === "fr" ? fr : en);
+  if (row.state === "expired") return reasonText("expired", lang);
+  if (!row.detail) return null;
+  if (row.state === "refused" || row.state === "failed")
+    return row.act === "access.open" && row.detail === "still_open"
+      ? t(
+          "SSH did not close at its time; the NAS tries again every minute",
+          "SSH ne s'est pas refermé à l'heure ; le NAS réessaie chaque minute",
+        )
+      : reasonText(row.detail, lang);
+  if (row.state !== "done") return row.detail;
+  const open = /^open:(\d{1,11}):(\d{1,5})$/.exec(row.detail);
+  if (open) {
+    const at = formatClock(
+      new Date(Number(open[1]) * 1000).toISOString(),
+      tz,
+      lang,
+    );
+    return t(
+      `Open, port ${open[2]}; the NAS closes it by itself at ${at}`,
+      `Ouvert, port ${open[2]} ; le NAS le referme lui-même à ${at}`,
+    );
+  }
+  if (row.detail === "extended")
+    return t("Extended by a later order", "Prolongé par un ordre suivant");
+  if (row.detail === "stopped")
+    return t(
+      "Closed early: the Fulmar program stopped or restarted",
+      "Refermé avant l'heure : le programme de Fulmar s'est arrêté ou a redémarré",
+    );
+  if (row.detail === "closed")
+    return row.act === "access.open"
+      ? t("Closed again", "Refermé")
+      : t("Closed", "Fermé");
+  return row.detail;
+}
+
 const pairs = (v: unknown): { nas: string; reason: string }[] | null =>
   Array.isArray(v) &&
   v.every(
@@ -238,6 +333,11 @@ export function orderRows(
       state: target.state,
       code: typeof target.code === "number" ? target.code : null,
       detail: typeof target.detail === "string" ? target.detail : null,
+      args: target.args ?? undefined,
+      updated:
+        typeof target.updated === "number"
+          ? new Date(target.updated * 1000).toISOString()
+          : undefined,
     });
   }
   return rows;

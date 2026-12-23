@@ -55,8 +55,8 @@ export function PlanHero({
             )
           : ready.ready
             ? t(
-                "Updating DSM and its packages, closing SSH or Telnet: each action leaves on an order you sign, and the NAS checks it itself.",
-                "Mettre à jour DSM et ses paquets, fermer SSH ou Telnet : chaque action part sur un ordre que vous signez, et le NAS le vérifie lui-même.",
+                "Updating DSM and its packages, closing SSH or Telnet, opening SSH for a limited time: each action leaves on an order you sign, and the NAS checks it itself.",
+                "Mettre à jour DSM et ses paquets, fermer SSH ou Telnet, ouvrir SSH pour un temps limité : chaque action part sur un ordre que vous signez, et le NAS le vérifie lui-même.",
               )
             : t(
                 "Writing waits for the steps below. Until then, Fulmar reads and writes nothing.",
@@ -67,8 +67,8 @@ export function PlanHero({
         <>
           <p className="m-0 max-w-[64ch] text-body text-fg-2 leading-[1.45]">
             {t(
-              "With Personal or Pro, three actions from here: update DSM, update packages, close SSH or Telnet. Each on an order you sign with Touch ID or Face ID, for the NAS you allow, never with a DSM password.",
-              "Avec Perso ou Pro, trois actions d'ici : mettre à jour DSM, mettre à jour les paquets, fermer SSH ou Telnet. Chacune sur un ordre que vous signez par Touch ID ou Face ID, pour les NAS que vous autorisez, jamais avec un mot de passe de DSM.",
+              "With Personal or Pro, four actions from here: update DSM, update packages, close SSH or Telnet, open SSH for a limited time. Each on an order you sign with Touch ID or Face ID, for the NAS you allow, never with a DSM password.",
+              "Avec Perso ou Pro, quatre actions d'ici : mettre à jour DSM, mettre à jour les paquets, fermer SSH ou Telnet, ouvrir SSH pour un temps limité. Chacune sur un ordre que vous signez par Touch ID ou Face ID, pour les NAS que vous autorisez, jamais avec un mot de passe de DSM.",
             )}
           </p>
           <div className="flex flex-wrap items-center gap-2">

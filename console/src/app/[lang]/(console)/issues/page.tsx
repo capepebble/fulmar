@@ -270,7 +270,7 @@ function LaterList({
     <div className="card">
       {rows.map((r) => (
         <div
-          key={`${r.nas.id}-${r.checkId}`}
+          key={`${r.nas.id}-${r.checkId}-${r.item ?? ""}`}
           className="row flex-wrap items-center gap-x-4 gap-y-2"
         >
           <ToneBadge tone={ISSUE_LEVEL_TONE[r.level]}>
@@ -280,7 +280,9 @@ function LaterList({
             href={issueHref(r.nas.id, r.checkId)}
             className="flex min-w-[200px] flex-1 flex-col gap-0.5"
           >
-            <span className="font-semibold text-body text-fg">{r.title}</span>
+            <span className="font-semibold text-body text-fg">
+              {r.item ? `${r.item} · ${r.title}` : r.title}
+            </span>
             <span className="meta">
               {[
                 r.nas.name,
@@ -294,7 +296,7 @@ function LaterList({
                 .join(" · ")}
             </span>
           </Link>
-          <WakeButton nasId={r.nas.id} checkId={r.checkId} />
+          <WakeButton nasId={r.nas.id} checkId={r.checkId} disk={r.item} />
         </div>
       ))}
     </div>
@@ -318,26 +320,37 @@ function IgnoredList({ rows, lang }: { rows: IgnoredRow[]; lang: Locale }) {
     <div className="card">
       {rows.map((r) => (
         <div
-          key={`${r.scope}-${r.checkId}`}
+          key={`${r.scope}-${r.checkId}-${r.item ?? ""}`}
           className="row flex-wrap items-center gap-x-4 gap-y-2"
         >
           <span className="flex min-w-[200px] flex-1 flex-col gap-0.5">
-            <span className="font-semibold text-body text-fg">{r.title}</span>
+            <span className="font-semibold text-body text-fg">
+              {r.item ? `${r.item} · ${r.title}` : r.title}
+            </span>
             <span className="meta">
               {[
                 r.nasName
                   ? t(`on ${r.nasName}`, `sur ${r.nasName}`)
                   : t("on every NAS", "sur tous les NAS"),
-                r.hidden
+                r.item
                   ? t(
-                      `hides ${plural(r.hidden, "NAS", "NAS", lang)} not green`,
-                      `cache ${plural(r.hidden, "NAS", "NAS", lang)} pas au vert`,
+                      "until one of its counts goes up",
+                      "jusqu'à ce qu'un de ses compteurs monte",
                     )
-                  : t("nothing hidden today", "rien de caché aujourd'hui"),
+                  : r.hidden
+                    ? t(
+                        `hides ${plural(r.hidden, "NAS", "NAS", lang)} not green`,
+                        `cache ${plural(r.hidden, "NAS", "NAS", lang)} pas au vert`,
+                      )
+                    : t("nothing hidden today", "rien de caché aujourd'hui"),
               ].join(" · ")}
             </span>
           </span>
-          <FollowAgainButton scope={r.scope} checkId={r.checkId} />
+          <FollowAgainButton
+            scope={r.scope}
+            checkId={r.checkId}
+            disk={r.item}
+          />
         </div>
       ))}
     </div>

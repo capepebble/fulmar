@@ -127,6 +127,50 @@ def test_prepare_packages_takes_the_available_versions(hub):
             assert got["refused"] == [{"nas": nas, "reason": "nothing_to_do"}]
 
 
+def with_package_updates(body: dict, *ids: str) -> dict:
+    """Le relevé du NAS d'essai, où ces paquets ont une mise à jour."""
+    for entry in body["r"]:
+        if entry[:2] == ["Core.Package.Server", "list"]:
+            entry[5] = {
+                "packages": [
+                    {"id": i, "version": "99.0-1", "beta": False, "source": "syno"} for i in ids
+                ]
+            }
+    return body
+
+
+def test_a_package_that_just_failed_goes_last(hub):
+    """Le NAS s'arrête au premier échec : un paquet que DSM refuse, en tête de liste, empêchait
+    tous les suivants d'être mis à jour, à chaque fois (vu le 2026-12-23)."""
+    project, _pin = hub
+    signer = Signer()
+    runtime = licensed(project)
+    with client_of(runtime) as c:
+        body = survey_body()
+        installed = next(e[5] for e in body["r"] if e[:2] == ["Core.Package", "list"])
+        first, second, third = sorted(p["id"] for p in installed["packages"])[:3]
+        body = with_package_updates(body, first, second, third)
+        nas = writer(c, runtime, project, signer, ("packages.update",), body=body)
+
+        def order_of():
+            got = prepare(c, project, act="packages.update", nas=[nas]).json()
+            assert got["order"], got["refused"]
+            return got["order"], [p[0] for p in json.loads(got["order"])["args"][nas]]
+
+        raw, asked = order_of()
+        assert asked == [first, second, third]
+        assert submit(c, project, raw, signer.sign(raw.encode())).status_code == 200
+        order_id = rv.order_id(raw.encode())
+        runtime.fleet.deposits.outcome(nas, order_id, "failed", None, f"version:{first}")
+        assert order_of()[1] == [second, third, first]
+        # Ce qu'on demandait se relit avec l'issue : la console dit lesquels n'ont pas été essayés.
+        (row,) = c.get("/v1/orders", headers=headers(project)).json()["orders"]
+        (target,) = row["targets"]
+        assert target["detail"] == f"version:{first}"
+        assert [p[0] for p in target["args"]] == asked
+        assert target["updated"] >= row["created"]
+
+
 def test_prepare_refuses_a_nas_whose_text_does_not_allow_the_act(hub):
     project, _pin = hub
     signer = Signer()
@@ -160,9 +204,15 @@ def test_submit_queues_a_well_signed_order(hub):
         assert got["queued"] == [nas] and got["refused"] == []
         listed = c.get("/v1/orders", headers=headers(project)).json()["orders"]
         assert listed[0]["id"] == got["id"] and listed[0]["act"] == "access.close"
-        assert listed[0]["targets"] == [
-            {"nas": nas, "state": "queued", "code": None, "detail": None}
-        ]
+        (target,) = listed[0]["targets"]
+        assert target.pop("updated") >= listed[0]["created"]
+        assert target == {
+            "nas": nas,
+            "state": "queued",
+            "code": None,
+            "detail": None,
+            "args": "ssh",
+        }
 
 
 def test_submit_refuses_per_nas_when_the_key_is_not_in_that_text(hub):

@@ -473,8 +473,8 @@ function Paste({
         <More label={t("Why root?", "Pourquoi root ?")}>
           <span>
             {t(
-              "Why root: only root can read the whole state of the NAS (disks, backups, accounts). The task only reads, unless you allow one of the three signed actions above. To remove Fulmar, delete the task: everything stops within three minutes.",
-              "Pourquoi root : seul root peut lire tout l'état du NAS (disques, sauvegardes, comptes). La tâche ne fait que lire, sauf si vous permettez une des trois actions signées plus haut. Pour retirer Fulmar, supprimez la tâche : tout s'arrête en trois minutes au plus.",
+              "Why root: only root can read the whole state of the NAS (disks, backups, accounts). The task only reads, unless you allow one of the signed actions above. To remove Fulmar, delete the task: everything stops within three minutes.",
+              "Pourquoi root : seul root peut lire tout l'état du NAS (disques, sauvegardes, comptes). La tâche ne fait que lire, sauf si vous permettez une des actions signées plus haut. Pour retirer Fulmar, supprimez la tâche : tout s'arrête en trois minutes au plus.",
             )}
           </span>
         </More>

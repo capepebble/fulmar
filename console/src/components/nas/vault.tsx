@@ -65,7 +65,9 @@ export function VaultCard({
               </span>
             </span>
             {v.running && flagged(v.name) ? (
-              <ToneBadge tone="warn">{t("Stuck?", "Bloquée ?")}</ToneBadge>
+              <ToneBadge tone="warn">
+                {t("Unusually long", "Anormalement longue")}
+              </ToneBadge>
             ) : v.running ? (
               <span className="flex items-center gap-2 text-small">
                 {v.pct !== null ? (

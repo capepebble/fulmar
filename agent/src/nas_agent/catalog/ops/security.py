@@ -40,6 +40,25 @@ class AutoBlock(BaseModel):
 class Ssh(BaseModel):
     enabled: bool | None
     port: int | None
+    closes_at: datetime | None = Field(
+        default=None,
+        description="When the NAS closes SSH by itself, opened for a limited time by a signed "
+        "order; null: nothing closes it.",
+    )
+
+
+def _ssh(ctx: OpContext, term: dict) -> Ssh:
+    """L'état lu, corrigé de ce que le NAS a dit d'un ordre signé depuis ce relevé (conception
+    2026-12-22-ouvrir-ssh) : son issue arrive avant le relevé qui la montre."""
+    enabled, port = as_bool(term.get("enable_ssh")), as_int(term.get("ssh_port"))
+    order = getattr(ctx.access, "ssh_order", None)
+    said, closes_at = order() if order is not None else (None, None)
+    enabled = enabled if said is None else said
+    return Ssh(
+        enabled=enabled,
+        port=port,
+        closes_at=datetime.fromtimestamp(closes_at, UTC) if enabled and closes_at else None,
+    )
 
 
 class QuickConnect(BaseModel):
@@ -82,7 +101,7 @@ class SecuritySettings(BaseModel):
     password_expiry_enabled: bool | None
 
 
-def _settings(_ctx: OpContext, responses) -> SecuritySettings:
+def _settings(ctx: OpContext, responses) -> SecuritySettings:
     def get(call: DsmCall):
         return as_map(responses[call.key])
 
@@ -99,7 +118,7 @@ def _settings(_ctx: OpContext, responses) -> SecuritySettings:
         ),
         account_protection_enabled=as_bool(get(SMART_BLOCK).get("enabled")),
         two_factor_enforced=as_str(get(OTP_ENFORCE).get("otp_enforce_option")),
-        ssh=Ssh(enabled=as_bool(term.get("enable_ssh")), port=as_int(term.get("ssh_port"))),
+        ssh=_ssh(ctx, term),
         telnet_enabled=as_bool(term.get("enable_telnet")),
         quickconnect=QuickConnect(
             enabled=as_bool(get(QUICKCONNECT).get("enabled")),

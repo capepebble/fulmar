@@ -1,40 +1,39 @@
+import Link from "next/link";
 import { type Locale, tr } from "@/i18n";
-import { type OrderRow, reasonText, warningCode } from "@/lib/agents/orders";
+import {
+  ORDER_STATES,
+  type OrderRow,
+  outcomeText,
+  settled,
+  warningCode,
+} from "@/lib/agents/orders";
+import { culprit, orderText } from "@/lib/fleet/fulmar-log";
+import type { Package } from "@/lib/fleet/types";
 import { Card, CardHeader } from "../ui/card";
 import { OrderButton } from "./order-button";
 
-// Les ordres signés de ce NAS et leur issue, rendue par le NAS lui-même dans ses dépôts
-// (conception 2026-12-11-ecritures-ordre-signe, section 7). Un avertissement de DSM se lève en
-// signant de nouveau, l'avertissement accepté.
+// Les ordres signés de ce NAS dont il reste quelque chose à dire, avec leur issue, rendue par le
+// NAS lui-même dans ses dépôts (conception 2026-12-11-ecritures-ordre-signe, section 7). Un échec
+// nomme ce qui a échoué et ce qu'on peut faire ; réglé, il se lit dans « Activité », avec tout ce
+// que Fulmar a fait. Un avertissement de DSM se lève en signant de nouveau, l'avertissement accepté.
 
 const ACTS: Record<string, { en: string; fr: string }> = {
   "dsm.update": { en: "Update DSM", fr: "Mettre à jour DSM" },
   "packages.update": { en: "Update packages", fr: "Mettre à jour les paquets" },
   "access.close": { en: "Close access", fr: "Fermer un accès" },
-};
-
-const STATES: Record<string, { en: string; fr: string; tone: string }> = {
-  queued: {
-    en: "Waiting for the NAS",
-    fr: "En attente du NAS",
-    tone: "text-fg-2",
-  },
-  sent: { en: "Received by the NAS", fr: "Reçu par le NAS", tone: "text-fg-2" },
-  running: { en: "Running", fr: "En cours", tone: "text-fg-2" },
-  done: { en: "Done", fr: "Fait", tone: "text-ok-text" },
-  refused: { en: "Refused", fr: "Refusé", tone: "text-warn-text" },
-  failed: { en: "Failed", fr: "Échoué", tone: "text-crit-text" },
-  expired: { en: "No answer", fr: "Sans réponse", tone: "text-warn-text" },
+  "access.open": { en: "Open SSH", fr: "Ouvrir SSH" },
 };
 
 export function OrderOutcomes({
   nas,
   rows,
+  packages,
   lang,
   tz,
 }: {
   nas: string;
   rows: OrderRow[];
+  packages: readonly Package[];
   lang: Locale;
   tz: string;
 }) {
@@ -51,20 +50,23 @@ export function OrderOutcomes({
       <CardHeader
         id="ordres"
         title={t("Signed orders", "Ordres signés")}
-        meta={t(
-          "Each one checked by the NAS itself, and written to DSM's Log Center.",
-          "Chacun vérifié par le NAS lui-même, et écrit au Journal de DSM.",
-        )}
+        meta={
+          <Link href={`/nas/${nas}/activity`} className="text-[var(--accent)]">
+            {t(
+              "All that Fulmar did on this NAS",
+              "Tout ce que Fulmar a fait sur ce NAS",
+            )}
+          </Link>
+        }
       />
       {rows.slice(0, 5).map((r) => {
-        const state = STATES[r.state] ?? STATES.queued;
-        const said =
-          r.detail &&
-          (r.state === "refused" ||
-            r.state === "failed" ||
-            r.state === "expired")
-            ? reasonText(r.state === "expired" ? "expired" : r.detail, lang)
-            : r.detail;
+        const state = ORDER_STATES[r.state] ?? ORDER_STATES.queued;
+        const failed = culprit(r);
+        const said = settled(r.state)
+          ? r.act === "access.open" && r.state === "done"
+            ? outcomeText(r, lang, tz)
+            : orderText(r, packages, lang, tz)
+          : null;
         const code = r.state === "refused" ? warningCode(r.detail) : null;
         return (
           <div
@@ -80,10 +82,16 @@ export function OrderOutcomes({
                 {r.code !== null ? ` (DSM ${r.code})` : ""}
               </span>
             </span>
-            <span className="meta">
-              {when(r.at)}
-              {said ? ` · ${said}` : ""}
-            </span>
+            {said ? <span className="text-small">{said}</span> : null}
+            {failed ? (
+              <span className="text-fg-2 text-small">
+                {t(
+                  "Try it from DSM’s Package Center, which often shows the reason. Your next order starts with the other packages.",
+                  "Essayez-le depuis le Centre de paquets de DSM, qui en montre souvent la raison. Votre prochain ordre commence par les autres paquets.",
+                )}
+              </span>
+            ) : null}
+            <span className="meta">{when(r.updated ?? r.at)}</span>
             {code && (r.act === "dsm.update" || r.act === "packages.update") ? (
               <OrderButton
                 act={r.act}

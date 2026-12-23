@@ -5,19 +5,30 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from nas_agent.app_factory import build_runtime
-from nas_agent.aside import Aside, Later, situation
+from nas_agent.aside import Aside, Fact, ItemRule, Later, dump, item_key, read_items, situation
 from nas_agent.relay.alerts import Memory, detect
 from nas_agent.relay.state import BuiltState
+from tests.test_checks_2026_11_26 import smart_with
 from tests.test_hub import add, client_of, deposit, headers, hub, member_headers, survey_body
 
 __all__ = ["hub"]
 
 NOW = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
+
+
+class Clock:
+    now = time.time()
+
+    def __call__(self):
+        return self.now
+
+
 CHECK = "accounts.two_factor"
 
 
@@ -207,3 +218,112 @@ def test_failed_backups_set_aside_do_not_ring_at_each_run():
     assert detect(built("ok", failed=True, run="3", muted=muted), memory, NOW) == []
     events = detect(built("ok", failed=True, run="4"), memory, NOW)
     assert [e["kind"] for e in events] == ["backup"]
+
+
+# --- Un disque seul (2026-12-23) ---
+
+
+DISKS = "storage.disk_wear"
+
+
+def test_a_rule_holds_until_a_counter_rises():
+    rule = ItemRule("ignored", None, "", "failed", {"reallocated": 287, "pending": 3})
+    fact = Fact("Drive 7", "k", "failed", {"reallocated": 287, "pending": 0})
+    assert not rule.worse(fact)
+    more = Fact("Drive 7", "k", "failed", {"reallocated": 295, "pending": 0})
+    assert rule.worse(more)
+    assert rule.risen(more) == ("reallocated", 287, 295)
+    # Un compteur de plus que ce qu'on savait compter, ou une gravité qui monte.
+    assert rule.worse(Fact("Drive 7", "k", "failed", {"cable": 1}))
+    softer = ItemRule("ignored", None, "", "warning", {})
+    assert softer.worse(Fact("Drive 7", "k", "failed", {}))
+
+
+def test_the_file_keeps_items_and_drops_what_is_over(tmp_path):
+    key = item_key("serial:X")
+    rules = {
+        DISKS: {
+            key: ItemRule("later", NOW + timedelta(days=3), "mars", "failed", {"pending": 2}),
+            item_key("serial:Y"): ItemRule("later", NOW - timedelta(days=3), "", "failed", {}),
+        }
+    }
+    (tmp_path / "aside.json").write_text(dump((), {}, NOW, rules))
+    assert "serial" not in (tmp_path / "aside.json").read_text()
+    kept = read_items(tmp_path)
+    assert list(kept[DISKS]) == [key]
+    assert kept[DISKS][key].counts == {"pending": 2}
+    # Abîmée, une règle ne met rien de côté.
+    raw = json.loads((tmp_path / "aside.json").read_text())
+    raw["items"][DISKS][key]["counts"] = {"pending": "2"}
+    (tmp_path / "aside.json").write_text(json.dumps(raw))
+    assert read_items(tmp_path) == {}
+
+
+def worn_body(seq, **smart):
+    """Le relevé du NAS d'essai, son disque abîmé."""
+    body = survey_body(seq)
+    read = next(r for r in body["r"] if r[:2] == ["Storage.CGI.Smart", "get_health_info"])
+    read[5] = smart_with(**smart)
+    return body
+
+
+def test_a_disk_is_set_aside_through_the_hub(hub, monkeypatch):
+    project, _pin = hub
+    runtime = build_runtime(project)
+    monkeypatch.setattr(runtime.deposit_store, "_clock", clock := Clock())
+    with client_of(runtime) as c:
+        got = add(c, project).json()
+        token = re.search(r"^T='([^']+)'$", got["text"], re.MULTILINE).group(1)
+        secret, nas = "ab" * 32, got["nas"]["id"]
+
+        def survey(seq, **smart):
+            clock.now += 600
+            body = worn_body(seq, **smart)
+            assert deposit(runtime, "survey", body, token, secret).status_code == 204
+            return checks(c, project, nas)[1][DISKS]
+
+        def aside(**body):
+            return c.put(
+                f"/v1/fleet/{nas}/aside/item",
+                json={"check_id": DISKS, "name": "Drive 1", "kind": "ignored", **body},
+                headers=headers(project),
+            )
+
+        assert survey(1, reallocated=12)["status"] == "warning"
+        assert aside(note=" déjà\n vu ").status_code == 200
+        check = checks(c, project, nas)[1][DISKS]
+        assert (check["status"], check["aside"]["kind"]) == ("warning", "ignored")
+        assert check["items_aside"] == [
+            {
+                "name": "Drive 1",
+                "kind": "ignored",
+                "level": "warning",
+                "until": None,
+                "note": "déjà vu",
+            }
+        ]
+        # Rien du NAS n'est écrit, que ses compteurs et une empreinte.
+        kept = (project.data_dir / "nas" / nas / "aside.json").read_text()
+        assert "Drive" not in kept
+        # Le même compte : toujours de côté. Un secteur de plus : il revient.
+        assert survey(2, reallocated=12)["aside"] is not None
+        back = survey(3, reallocated=13)
+        assert (back["aside"], back["items_aside"]) == (None, [])
+        assert "12, then 13 reallocated sectors" in back["observed"]
+        # « Plus tard » demande une date, et elle seule.
+        until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+        assert aside(kind="later").status_code == 422
+        assert aside(until=until).status_code == 422
+        assert aside(kind="later", until=until).status_code == 200
+        assert checks(c, project, nas)[1][DISKS]["aside"]["kind"] == "later"
+        # Suivi de nouveau, par le disque ou par le contrôle entier.
+        assert aside(kind="follow").status_code == 200
+        assert checks(c, project, nas)[1][DISKS]["aside"] is None
+        assert aside().status_code == 200
+        body = {"scope": nas, "check_id": DISKS, "ignored": False}
+        r = c.put("/v1/fleet/aside/ignored", json=body, headers=headers(project))
+        assert r.status_code == 200
+        assert checks(c, project, nas)[1][DISKS]["aside"] is None
+        # Refusés : un disque qui n'est pas en cause, un contrôle inconnu.
+        assert aside(name="Drive 9").status_code == 409
+        assert aside(check_id="no.such").status_code == 404

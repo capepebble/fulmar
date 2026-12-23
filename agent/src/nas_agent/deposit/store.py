@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import json
 import logging
+import re
 import secrets
 import sqlite3
 import threading
@@ -19,6 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from nas_agent.db import transaction
 from nas_agent.deposit.model import Read, Survey, Vitals
@@ -90,6 +92,15 @@ OK, REFUSED, REVOKED, STALE, TOO_SOON = 204, 401, 403, 409, 429
 
 def _hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _args_of(body: str) -> dict[str, Any]:
+    """Ce qu'un ordre demande à chaque NAS, relu dans l'ordre signé que le hub garde."""
+    try:
+        args = json.loads(body)["args"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    return args if isinstance(args, dict) else {}
 
 
 class DepositStore:
@@ -386,22 +397,110 @@ class DepositStore:
             )
         return row[0]
 
+    # Une échéance dépassée depuis plus d'un jour ne dit plus rien d'un SSH ouvert aujourd'hui.
+    SSH_HOLD_KEPT_S = 86400
+
+    def ssh_hold(self, member_id: str) -> tuple[float | None, float | None] | None:
+        """SSH ouvert pour un temps (conception 2026-12-22-ouvrir-ssh, section 5) : l'heure à
+        laquelle ce NAS le referme et celle où il l'a dit, d'après son dernier ordre qui compte ;
+        (None, quand) : il l'a refermé ; None : Fulmar n'a rien ouvert.
+
+        Un ordre parti compte déjà, pour la durée signée, sans heure dite : le relevé qui montre
+        SSH ouvert peut arriver avant l'issue. Un ordre refusé, échoué ou prolongé ne compte pas :
+        celui d'avant, ou d'après, le dit."""
+        from nas_agent.releveur.protocol import OPEN_MINUTES, SKEW
+
+        now = self._clock()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT o.act, o.body, t.state, t.detail, t.updated FROM orders o "
+                "JOIN order_target t ON t.order_id = o.id WHERE t.member_id = ? "
+                "AND o.act IN ('access.open', 'access.close') "
+                "ORDER BY o.created DESC, o.rowid DESC LIMIT 20",
+                (member_id,),
+            ).fetchall()
+        for act, body, state, detail, updated in rows:
+            said: float | None = updated
+            arg = json.loads(body)["args"].get(member_id)
+            if act == "access.close":
+                if arg == "ssh" and state == "done":
+                    return None, updated
+                continue
+            if state in ("sent", "running"):
+                closes, said = updated + arg[1] * 60, None
+            elif state == "failed" and detail == "still_open":
+                # Il a essayé à l'heure, DSM a refusé ; il réessaie chaque minute.
+                closes = updated
+            elif state == "done" and detail == "closed":
+                return None, updated
+            elif state == "done" and detail == "stopped":
+                # Refermé en s'arrêtant, dit au démarrage suivant : ce qui a pu se passer entre
+                # les deux, seul le relevé le dit.
+                return None
+            elif state == "done" and (
+                m := re.match(r"open:([0-9]{1,11}):[0-9]{1,5}$", detail or "")
+            ):
+                closes = float(m.group(1))
+                if closes > updated + max(OPEN_MINUTES) * 60 + SKEW:
+                    continue
+            else:
+                continue
+            return (closes, said) if closes > now - self.SSH_HOLD_KEPT_S else None
+        return None
+
+    # Le relevé et l'issue d'un ordre arrivent par deux dépôts : un relevé reçu juste après une
+    # ouverture peut encore dire SSH fermé (et l'inverse). Le suivant, demandé aussitôt, tranche.
+    SSH_SAID_MARGIN_S = 90
+
+    def _forget_ssh_hold(self, member_id: str, survey: Survey) -> None:
+        """SSH fermé à un relevé bien postérieur à l'ouverture : l'heure annoncée ne vaut plus,
+        même si le NAS n'a pas pu le dire (texte recollé sans actions). Un SSH rouvert ensuite
+        l'est par quelqu'un, dans DSM."""
+        shut = any(
+            r.api == "SYNO.Core.Terminal"
+            and r.method == "get"
+            and r.ok
+            and isinstance(r.data, dict)
+            and r.data.get("enable_ssh") is False
+            for r in survey.reads
+        )
+        hold = self.ssh_hold(member_id) if shut else None
+        now = self._clock()
+        if hold is None or None in hold or hold[1] > now - self.SSH_SAID_MARGIN_S:
+            return
+        with self._lock, transaction(self._conn):
+            self._conn.execute(
+                "UPDATE order_target SET detail = 'closed', updated = ? "
+                "WHERE member_id = ? AND state = 'done' AND detail LIKE 'open:%'",
+                (now, member_id),
+            )
+
     def recent_orders(self, limit: int = 50) -> list[dict]:
         with self._lock:
             self._expire(self._clock())
             orders = self._conn.execute(
-                "SELECT id, act, created, na FROM orders ORDER BY created DESC LIMIT ?", (limit,)
+                "SELECT id, act, created, na, body FROM orders ORDER BY created DESC LIMIT ?",
+                (limit,),
             ).fetchall()
             targets = self._conn.execute(
-                "SELECT order_id, member_id, state, code, detail FROM order_target "
+                "SELECT order_id, member_id, state, code, detail, updated FROM order_target "
                 "WHERE order_id IN (SELECT id FROM orders ORDER BY created DESC LIMIT ?) "
                 "ORDER BY member_id",
                 (limit,),
             ).fetchall()
+        args = {o[0]: _args_of(o[4]) for o in orders}
         by_order: dict[str, list[dict]] = {}
         for t in targets:
             by_order.setdefault(t[0], []).append(
-                {"nas": t[1], "state": t[2], "code": t[3], "detail": t[4]}
+                {
+                    "nas": t[1],
+                    "state": t[2],
+                    "code": t[3],
+                    "detail": t[4],
+                    # Ce qu'on demandait à ce NAS, et quand il a rendu son issue.
+                    "args": args[t[0]].get(t[1]),
+                    "updated": t[5],
+                }
             )
         return [
             {
@@ -413,6 +512,29 @@ class DepositStore:
             }
             for o in orders
         ]
+
+    # Un échec plus vieux ne dit plus rien des paquets d'aujourd'hui.
+    FAILED_KEPT_S = 90 * 86400
+
+    def failed_packages(self, member_id: str) -> frozenset[str]:
+        """Les paquets dont la mise à jour a échoué au dernier ordre qui parle d'eux."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT o.body, t.state, t.detail FROM orders o JOIN order_target t "
+                "ON t.order_id = o.id WHERE t.member_id = ? AND o.act = 'packages.update' "
+                "AND t.state IN ('done', 'failed') AND o.created > ? ORDER BY o.created DESC",
+                (member_id, self._clock() - self.FAILED_KEPT_S),
+            ).fetchall()
+        said: dict[str, bool] = {}
+        for body, state, detail in rows:
+            asked = _args_of(body).get(member_id)
+            culprit = (detail or "").partition(":")[2] if state == "failed" else None
+            for pid, _version in asked if isinstance(asked, list) else ():
+                said.setdefault(pid, pid == culprit)
+                if pid == culprit:
+                    # La suite n'a pas été essayée : cet ordre n'en dit rien.
+                    break
+        return frozenset(pid for pid, failed in said.items() if failed)
 
     def revoke(self, member_id: str) -> None:
         with self._lock, transaction(self._conn):
@@ -515,6 +637,8 @@ class DepositStore:
                     (member_id, now, body),
                 )
                 self._cache[member_id] = (now, merged)
+        if isinstance(deposit, Survey):
+            self._forget_ssh_hold(member_id, deposit)
         return OK
 
     def set_box(self, member_id: str, box: str) -> None:

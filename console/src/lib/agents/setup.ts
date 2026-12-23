@@ -305,6 +305,27 @@ export async function endLater(id: string, checkId: string) {
   return saved(await call(path, undefined, 10_000, "DELETE"));
 }
 
+/** Un disque mis de côté seul (« ignored », « later »), ou suivi de nouveau (« follow ») : le hub
+ * relit ses compteurs lui-même, et le fait revenir dès que l'un d'eux monte (2026-12-23). */
+export async function saveItem(
+  id: string,
+  checkId: string,
+  name: string,
+  kind: "ignored" | "later" | "follow",
+  until: string | null,
+  note: string,
+) {
+  const path = `/fleet/${encodeURIComponent(id)}/aside/item`;
+  return saved(
+    await call(
+      path,
+      { check_id: checkId, name, kind, until, note },
+      30_000,
+      "PUT",
+    ),
+  );
+}
+
 export async function releveurState(id: string): Promise<DepositState | null> {
   const reply = await call("/fleet");
   if ("failure" in reply || reply.status !== 200) return null;
@@ -332,6 +353,7 @@ export async function prepareOrder(input: {
   act: string;
   nas: string[];
   service?: string;
+  minutes?: number;
   ack?: string[];
 }): Promise<{ ok: true; prepared: Prepared } | { ok: false; error: Texts }> {
   const reply = await call("/orders/prepare", input, 20_000);

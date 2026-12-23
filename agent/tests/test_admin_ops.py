@@ -182,7 +182,7 @@ async def test_security_settings_real_ds420p_dsm741(audit, settings):
         "auto_block": {"enabled": True, "attempts": 10, "within_minutes": 5, "block_days": 0},
         "account_protection_enabled": False,
         "two_factor_enforced": "none",
-        "ssh": {"enabled": True, "port": 22},
+        "ssh": {"enabled": True, "port": 22, "closes_at": None},
         "telnet_enabled": False,
         "quickconnect": {"enabled": False, "status": "not_running"},
         "session": {"timeout_minutes": 15, "csrf_protection": True},

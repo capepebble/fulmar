@@ -42,6 +42,19 @@ export interface Check {
   /** « Plus tard » (2026-12-21) : mis en pause jusqu'à `until`, avec une note ; alors aussi
    * `followed: false`, pour ne plus rien colorer. Absent : pas de pause en cours. */
   snoozed?: { until: string; note: string };
+  /** La gravité de chaque élément, dans leur ordre ; absent d'un agent d'avant. */
+  levels?: Status[];
+  /** Éléments mis de côté un par un, depuis Stockage : un disque (2026-12-23). */
+  itemsAside?: ItemAside[];
+}
+
+/** Un disque mis de côté seul : le hub le tient, et le fait revenir s'il empire. */
+export interface ItemAside {
+  name: string;
+  kind: "ignored" | "later";
+  level: "failed" | "warning";
+  until: string | null;
+  note: string;
 }
 
 export interface AuditSummary {
@@ -73,7 +86,13 @@ export interface Pool {
   raid: string;
   status: string;
   /** Ce que DSM fait sur le groupe en ce moment (nettoyage, réparation), et où il en est. */
-  activity?: { label: string; short: string; pct: number | null };
+  activity?: {
+    label: string;
+    short: string;
+    pct: number | null;
+    /** Lancé par la planification de DSM, ni par une panne ni par quelqu'un (2026-12-23). */
+    scheduled?: boolean;
+  };
 }
 
 export interface Disk {
@@ -108,6 +127,15 @@ export interface DiskWear {
   /** Verdict de l'agent sur ce disque (contrôle « Disques qui faiblissent ») ; `null` s'il
    * ne le nomme pas. */
   status: "failed" | "warning" | null;
+  /** Son nom pour DSM et pour le hub (« Drive 7 »). */
+  name?: string | null;
+  /** Mis de côté : « Ignorer » ou « Plus tard », pour lui ou pour tout le contrôle (`whole`). */
+  aside?: {
+    kind: "ignored" | "later";
+    until: string | null;
+    note: string;
+    whole?: boolean;
+  } | null;
 }
 
 /** Un conteneur de Container Manager, lu par l'agent (2026-11-26). */
@@ -126,6 +154,10 @@ export interface AgentContainer {
 
 export interface Share {
   name: string;
+  /** Son poids, compté par DSM ; `null` quand DSM ne le compte pas (volume ext4). */
+  usedBytes?: number | null;
+  /** « /volume1 ». */
+  volume?: string | null;
   recycleBin: boolean;
   snapshots: string;
 }
@@ -190,7 +222,8 @@ export interface Connection {
   device: string;
 }
 
-export type ActivitySource = "connections" | "settings" | "files";
+/** `fulmar` : ce que Fulmar a fait lui-même sur ce NAS, sur un ordre signé. */
+export type ActivitySource = "fulmar" | "connections" | "settings" | "files";
 
 export type FileLogState = "on" | "off" | "unknown";
 
@@ -201,6 +234,10 @@ export interface ActivityEvent {
   source: ActivitySource;
   who: string;
   text: string;
+  /** L'heure exacte, pour ranger les ordres du hub parmi les lignes du NAS. */
+  at?: string;
+  /** Les huit premiers caractères de l'ordre signé dont parle cette ligne. */
+  order?: string;
 }
 
 /** Lien avec l'agent du NAS. */
@@ -228,6 +265,14 @@ export interface NasFolder {
   kind: "client" | "category" | "other";
   /** Rang du groupe, pour l'ordre des listes. */
   rank: number;
+}
+
+/** SSH sur ce NAS : ouvert ou non, et quand il se referme de lui-même (2026-12-22). */
+export interface SshState {
+  open: boolean | null;
+  port: number | null;
+  /** Ouvert pour un temps par un ordre signé : l'heure de fermeture (ISO, UTC). */
+  closesAt: string | null;
 }
 
 export interface Nas {
@@ -264,6 +309,8 @@ export interface Nas {
   shares: Share[];
   tasks: BackupTask[];
   security: SecuritySetting[];
+  /** SSH, pour sa carte ; absent quand les réglages n'ont pas été lus. */
+  ssh?: SshState | null;
   advisor: Advisor;
   certificates: Certificate[];
   accounts: Account[];

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from nas_agent.catalog.model import DsmCall, Each, OpContext, Operation
 from nas_agent.catalog.ops._util import as_bool, as_int, as_list, as_map, as_str, local_time
@@ -59,7 +59,9 @@ class SmartDisk(BaseModel):
     reallocated_sectors: int | None = Field(description="SMART 5.")
     pending_sectors: int | None = Field(description="SMART 197, sectors waiting to be remapped.")
     uncorrectable_sectors: int | None = Field(description="SMART 198.")
-    reported_uncorrect: int | None = Field(description="SMART 187.")
+    reported_uncorrect: int | None = Field(
+        description="SMART 187; for an NVMe disk, its media errors."
+    )
     command_timeouts: int | None = Field(description="SMART 188.")
     crc_errors: int | None = Field(description="SMART 199: cable or backplane errors.")
     ssd_life_pct: int | None = Field(description="Remaining life of an SSD; missing for HDDs.")
@@ -70,6 +72,8 @@ class SmartDisk(BaseModel):
     )
     last_test_at: str | None = Field(description="Local NAS time, ISO 8601 without zone.")
     attributes: list[SmartAttribute]
+    # Pour reconnaître le disque d'un relevé à l'autre (« Ignorer ce disque »), jamais rendu ici.
+    _serial: str | None = PrivateAttr(None)
 
 
 class ScheduledTest(BaseModel):
@@ -87,9 +91,35 @@ class SmartReport(BaseModel):
 
 
 def _raw_count(attributes: dict[int, SmartAttribute], attr_id: int) -> int | None:
-    attr = attributes.get(attr_id)
+    return _leading(attributes.get(attr_id))
+
+
+def _leading(attr: SmartAttribute | None) -> int | None:
     match = _LEADING.match(attr.raw or "") if attr else None
     return int(match.group(1)) if match else None
+
+
+def _counts(device: str | None, attrs: list[SmartAttribute]) -> dict[str, int | None]:
+    """Les compteurs qui annoncent la panne. DSM numérote les lignes d'un disque NVMe de 1 à 17 :
+    son numéro 5 est « Percentage Used », pas les secteurs réalloués d'un disque SATA. Lus par leur
+    numéro, 23 % d'usure devenaient « 23 secteurs réalloués » (2026-12-23) ; un disque NVMe se lit
+    donc par les noms."""
+    by_name = {(a.name or "").strip().lower(): a for a in attrs}
+    if (device or "").startswith("/dev/nvme") or "percentage used" in by_name:
+        return {
+            "power_on_hours": _leading(by_name.get("power on hours")),
+            "reported_uncorrect": _leading(by_name.get("media errors")),
+        }
+    by_id = {a.id: a for a in attrs}
+    return {
+        "power_on_hours": _raw_count(by_id, 9),
+        "reallocated_sectors": _raw_count(by_id, 5),
+        "pending_sectors": _raw_count(by_id, 197),
+        "uncorrectable_sectors": _raw_count(by_id, 198),
+        "reported_uncorrect": _raw_count(by_id, 187),
+        "command_timeouts": _raw_count(by_id, 188),
+        "crc_errors": _raw_count(by_id, 199),
+    }
 
 
 def _attribute(item) -> SmartAttribute | None:
@@ -122,37 +152,37 @@ def _smart(_ctx: OpContext, responses) -> SmartReport:
             continue
         overview = as_map(health.get("overview"))
         attrs = [a for a in map(_attribute, as_list(health.get("smartInfo"))) if a]
-        by_id = {a.id: a for a in attrs}
+        counts = _counts(device, attrs)
         life = as_map(overview.get("remain_life"))
         life_value = as_int(life.get("value"))
         log = as_map(logs.get(device or ""))
         info = as_map(next(iter(as_list(log.get("testInfo"))), {}))
         result = as_str(info.get("latest_test_result"))
         ssd = as_bool(overview.get("isSsd"))
-        disks.append(
-            SmartDisk(
-                id=as_str(d.get("id")),
-                device=device,
-                name=as_str(d.get("name")),
-                model=as_str(d.get("model")),
-                is_ssd=ssd if ssd is not None else as_bool(d.get("isSsd")),
-                smart_status=as_str(overview.get("smart")) or as_str(d.get("smart_status")),
-                power_on_hours=as_int(overview.get("poweron")) or _raw_count(by_id, 9),
-                reallocated_sectors=_raw_count(by_id, 5),
-                pending_sectors=_raw_count(by_id, 197),
-                uncorrectable_sectors=_raw_count(by_id, 198),
-                reported_uncorrect=_raw_count(by_id, 187),
-                command_timeouts=_raw_count(by_id, 188),
-                crc_errors=_raw_count(by_id, 199),
-                ssd_life_pct=life_value if life_value is not None and life_value >= 0 else None,
-                failing_attributes=[
-                    s for s in (as_str(x) for x in as_list(overview.get("smart_fail"))) if s
-                ],
-                last_test_result=result if result in _RESULTS else None,
-                last_test_at=local_time(log.get("latest_test_time")),
-                attributes=attrs,
-            )
+        disk = SmartDisk(
+            id=as_str(d.get("id")),
+            device=device,
+            name=as_str(d.get("name")),
+            model=as_str(d.get("model")),
+            is_ssd=ssd if ssd is not None else as_bool(d.get("isSsd")),
+            smart_status=as_str(overview.get("smart")) or as_str(d.get("smart_status")),
+            power_on_hours=as_int(overview.get("poweron")) or counts["power_on_hours"],
+            reallocated_sectors=counts.get("reallocated_sectors"),
+            pending_sectors=counts.get("pending_sectors"),
+            uncorrectable_sectors=counts.get("uncorrectable_sectors"),
+            reported_uncorrect=counts["reported_uncorrect"],
+            command_timeouts=counts.get("command_timeouts"),
+            crc_errors=counts.get("crc_errors"),
+            ssd_life_pct=life_value if life_value is not None and life_value >= 0 else None,
+            failing_attributes=[
+                s for s in (as_str(x) for x in as_list(overview.get("smart_fail"))) if s
+            ],
+            last_test_result=result if result in _RESULTS else None,
+            last_test_at=local_time(log.get("latest_test_time")),
+            attributes=attrs,
         )
+        disk._serial = as_str(d.get("serial"))
+        disks.append(disk)
     sched = responses.get(SCHEDULER.key)
     scheduled = None
     if sched is not None:

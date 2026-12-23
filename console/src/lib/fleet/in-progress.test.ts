@@ -95,4 +95,37 @@ describe("ce qui est en cours", () => {
     } as Nas;
     expect(inProgress(calm, "en")).toEqual([]);
   });
+
+  test("SSH ouvert pour un temps se voit, avec l'heure où il se referme", () => {
+    const open = {
+      ...nas,
+      pools: [],
+      tasks: [],
+      activeBackup: null,
+      vault: null,
+      ssh: { open: true, port: 6922, closesAt: "2026-12-22T21:05:00Z" },
+    } as Nas;
+    expect(inProgress(open, "fr")).toEqual([
+      {
+        what: "SSH ouvert",
+        short: "SSH ouvert",
+        where: "Port 6922",
+        pct: null,
+        since: null,
+        until: "2026-12-22T21:05:00Z",
+      },
+    ]);
+    // Ouvert dans DSM, sans heure : ce n'est pas « en cours », le contrôle le dit.
+    const byHand = { ...open, ssh: { open: true, port: 22, closesAt: null } };
+    expect(inProgress(byHand as Nas, "fr")).toEqual([]);
+  });
+
+  test("un nettoyage lancé par la planification de DSM le dit (2026-12-23)", () => {
+    const pools = nas.pools.map((p) =>
+      p.activity ? { ...p, activity: { ...p.activity, scheduled: true } } : p,
+    );
+    const [scrub] = inProgress({ ...nas, pools } as Nas, "fr");
+    expect(scrub.by).toBe("lancé par le calendrier de DSM");
+    expect(inProgress(nas, "fr")[0].by).toBeUndefined();
+  });
 });

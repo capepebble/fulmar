@@ -26,7 +26,7 @@ def b64(data: bytes) -> str:
 
 
 KEYS = {"P1": b64(RELEASE.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}
-PROGRAM = b"# the actions program\n"
+PROGRAM = b'# the actions program\nACTS=("access.close","access.open")\n'
 
 
 def token(members, nb=NOW - 60, na=NOW + 14 * 86400) -> dict:

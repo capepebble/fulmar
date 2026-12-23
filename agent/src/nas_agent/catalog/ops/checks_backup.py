@@ -193,13 +193,15 @@ def _no_vault(lang: Lang) -> Verdict:
     )
 
 
-# Une sauvegarde plus longue que la précédente n'a rien d'anormal ; trois fois plus longue, si.
+# Une sauvegarde plus longue que la précédente n'a rien d'anormal ; trois fois plus longue, si, ou
+# plus longue de `vault_receiving_max_days` : sans cette borne, une copie qui a duré cinq jours
+# ferait taire la suivante pendant deux semaines (vu le 2026-12-22).
 _LONGER_THAN_LAST = 3
 
 
 def _dragging(t, now, r: Reads) -> str | None:
-    """Une réception qui n'en finit pas, dite avec sa durée ; `None` quand elle est normale ou
-    que Vault ne dit pas son début."""
+    """Une réception anormalement longue, dite avec sa durée ; `None` quand elle est normale ou
+    que Vault ne dit pas son début. Bloquée ou seulement lente, le hub ne le sait pas."""
     hours = hours_between(now, datetime.fromisoformat(t.started_at) if t.started_at else None)
     if hours is None:
         return None
@@ -211,9 +213,9 @@ def _dragging(t, now, r: Reads) -> str | None:
             en=f"first backup running for {ago(hours, 'en')}",
         )
     last_minutes = t.last_backup_duration_s / 60
-    if hours <= r.limits.vault_receiving_max_days * 24:
-        return None
-    if hours * 60 <= last_minutes * _LONGER_THAN_LAST:
+    margin = r.limits.vault_receiving_max_days * 24
+    last = last_minutes / 60
+    if hours <= max(margin, min(last * _LONGER_THAN_LAST, last + margin)):
         return None
     return r.say(
         fr=f"en cours depuis {ago(hours, 'fr')}, la précédente avait duré "
@@ -225,7 +227,8 @@ def _dragging(t, now, r: Reads) -> str | None:
 def _vault_received(v, r: Reads) -> Verdict:
     """Hyper Backup Vault (2026-12-21) : chaque copie reçue l'a été récemment. Le NAS qui reçoit
     voit qu'une source ne dépose plus, même quand cette source s'est tue. Une réception en cours
-    ne se juge que sur sa durée : bloquée, elle ne deviendrait sinon jamais « ancienne »."""
+    ne se juge que sur sa durée : si elle se bloque, elle ne deviendrait sinon jamais
+    « ancienne »."""
     if not v.targets:
         return Verdict(
             "ok",
@@ -235,12 +238,12 @@ def _vault_received(v, r: Reads) -> Verdict:
             ),
         )
     now, limit = r.read_at("backup.vault"), r.limits.vault_max_age_days
-    stale, stuck = [], []
+    stale, slow = [], []
     for t in v.targets:
         name = t.name or "?"
         if t.running:
             if dragging := _dragging(t, now, r):
-                stuck.append(pair(r, name, dragging))
+                slow.append(pair(r, name, dragging))
             continue
         last = datetime.fromisoformat(t.last_backup_at) if t.last_backup_at else None
         hours = hours_between(now, last)
@@ -267,16 +270,17 @@ def _vault_received(v, r: Reads) -> Verdict:
                 f"{limit} days.",
             )
         )
-    if stuck:
-        k = len(stuck)
+    if slow:
+        k = len(slow)
+        many = "s" if k > 1 else ""
         said.append(
             r.say(
-                fr=f"{plural(k, 'réception', 'réceptions')} en cours depuis trop longtemps.",
-                en=f"{plural(k, 'backup', 'backups')} being received for too long.",
+                fr=f"{k} réception{many} anormalement longue{many}.",
+                en=f"{plural(k, 'backup', 'backups')} taking unusually long to arrive.",
             )
         )
     if said:
-        return Verdict("warning", " ".join(said), (*stuck, *stale))
+        return Verdict("warning", " ".join(said), (*slow, *stale))
     busy = sum(t.running for t in v.targets)
     return Verdict(
         "ok",

@@ -12,11 +12,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import secrets
+import time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from nas_agent.catalog.ops.checks_base import minutes_text
 from nas_agent.engine import OpError
 from nas_agent.i18n import Lang, say
 from nas_agent.releveur import protocol as rv
@@ -42,9 +45,11 @@ class PrepareBody(BaseModel):
     qui ont une mise à jour, sinon), les avertissements de DSM acceptés."""
 
     model_config = ConfigDict(extra="forbid")
-    act: Literal["access.close", "packages.update", "dsm.update"]
+    act: Literal["access.close", "access.open", "packages.update", "dsm.update"]
     nas: list[Annotated[str, Field(pattern=_NAS)]] = Field(min_length=1, max_length=64)
     service: Literal["ssh", "telnet"] | None = None
+    # Combien de temps SSH reste ouvert (conception 2026-12-22-ouvrir-ssh) : `rv.OPEN_MINUTES`.
+    minutes: Literal[15, 60, 240] | None = None
     packages: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(
         default=None, max_length=64
     )
@@ -69,6 +74,10 @@ class SubmitBody(BaseModel):
     asr: Assertion
 
 
+class _Refused(Exception):
+    """Cet ordre n'a pas lieu d'être pour ce NAS : la raison, dite avant toute signature."""
+
+
 async def _args(fleet: Fleet, member_id: str, body: PrepareBody) -> Any:
     """L'argument de l'ordre pour ce NAS, tiré de son dernier relevé ; None : rien à faire."""
     runtime = fleet.runtimes().get(member_id)
@@ -88,6 +97,12 @@ async def _args(fleet: Fleet, member_id: str, body: PrepareBody) -> Any:
         )
         # Inconnu : fermer reste sans danger ; déjà fermé : rien à faire.
         return None if enabled is False else body.service
+    if body.act == "access.open":
+        ssh = (await read("security.settings")).get("ssh") or {}
+        if ssh.get("enabled") and not ssh.get("closes_at"):
+            # Ouvert dans DSM : le NAS refuserait, ce n'est pas à lui de le refermer.
+            raise _Refused("already_open")
+        return ["ssh", body.minutes]
     if body.act == "dsm.update":
         # La mise à jour dans la même version majeure, celle que Synology propose au NAS ; une
         # nouvelle version majeure n'est pas une action de la v1.
@@ -96,6 +111,9 @@ async def _args(fleet: Fleet, member_id: str, body: PrepareBody) -> Any:
         return version if data.get("update_available") and version else None
     data = await read("packages.list")
     wanted = set(body.packages) if body.packages is not None else None
+    # Le NAS s'arrête au premier échec : ce qui vient d'échouer passe en dernier, pour ne plus
+    # empêcher les autres d'être mis à jour.
+    failed = fleet.deposits.failed_packages(member_id) if fleet.deposits else frozenset()
     found = sorted(
         [p["id"], p["available_version"]]
         for p in data.get("packages", [])
@@ -104,13 +122,18 @@ async def _args(fleet: Fleet, member_id: str, body: PrepareBody) -> Any:
         and p.get("available_version")
         and (wanted is None or p["id"] in wanted)
     )
-    return found or None
+    return sorted(found, key=lambda p: p[0] in failed) or None
 
 
 async def prepare(fleet: Fleet, body: PrepareBody, now: float) -> dict[str, Any]:
     """L'ordre canonique à signer, son défi, ce qu'il fera sur chaque NAS et ceux qu'il laisse."""
     if body.act == "access.close" and body.service is None:
         raise OpError("service_required", 400, "Say which service to close: ssh or telnet.")
+    if body.act == "access.open":
+        if body.minutes is None:
+            raise OpError("minutes_required", 400, "Say for how long: 15, 60 or 240 minutes.")
+        if len(set(body.nas)) != 1:
+            raise OpError("one_nas", 400, "SSH opens on a single NAS per order.")
     store = fleet.deposits
     args: dict[str, Any] = {}
     refused: list[dict[str, str]] = []
@@ -131,6 +154,9 @@ async def prepare(fleet: Fleet, body: PrepareBody, now: float) -> dict[str, Any]
             continue
         try:
             arg = await _args(fleet, nas, body)
+        except _Refused as e:
+            refused.append({"nas": nas, "reason": str(e)})
+            continue
         except Exception:  # un NAS sans relevé lisible ne fait pas tomber les autres
             refused.append({"nas": nas, "reason": "no_survey"})
             continue
@@ -228,6 +254,7 @@ def recent(fleet: Fleet, limit: int = 50) -> list[dict[str, Any]]:
 
 ACT_NAMES = {
     "access.close": ("la fermeture d'un accès", "closing access"),
+    "access.open": ("l'ouverture de SSH", "opening SSH"),
     "packages.update": ("la mise à jour des paquets", "the package update"),
     "dsm.update": ("la mise à jour de DSM", "the DSM update"),
 }
@@ -278,6 +305,14 @@ REASONS: dict[str, tuple[str, str]] = {
     "still_open": (
         "l'accès est toujours ouvert après l'ordre",
         "access is still open after the order",
+    ),
+    "already_open": (
+        "SSH est déjà ouvert dans DSM, le NAS ne le refermera pas à votre place",
+        "SSH is already open in DSM, the NAS will not close it for you",
+    ),
+    "still_closed": (
+        "SSH est toujours fermé après l'ordre",
+        "SSH is still closed after the order",
     ),
     "dsm": ("DSM a refusé l'appel", "DSM refused the call"),
     "reread": (
@@ -334,11 +369,42 @@ def reason_text(reason: str, lang: Lang) -> str:
     return f"{text} ({arg})" if arg and base in REASONS else text
 
 
+_OPENED = re.compile(r"^open:([0-9]{1,11}):([0-9]{1,5})$")
+
+
+def _opened_event(detail: str, lang: Lang, now: float) -> dict[str, Any] | None:
+    """Une porte qui s'ouvre se dit, même à celui qui l'a demandée (conception
+    2026-12-22-ouvrir-ssh) ; rien quand elle se referme ou se prolonge."""
+    said = _OPENED.match(detail)
+    if said is None:
+        return None
+    left = minutes_text((int(said.group(1)) - now) / 60, lang)
+    port = said.group(2)
+    return {
+        "key": "order:access.open",
+        "kind": "order",
+        "id": "order",
+        "title": say(lang, fr="SSH ouvert par un ordre signé", en="SSH opened by a signed order"),
+        "from": "sent",
+        "to": "done",
+        "level": "notice",
+        "ring": True,
+        "observed": say(
+            lang,
+            fr=f"Port {port} ; le NAS le referme lui-même dans {left}.",
+            en=f"Port {port}; the NAS closes it by itself in {left}.",
+        ),
+        "advice": None,
+    }
+
+
 def outcome_event(
-    act: str, state: str, code: int | None, detail: str, lang: Lang
+    act: str, state: str, code: int | None, detail: str, lang: Lang, now: float | None = None
 ) -> dict[str, Any] | None:
-    """L'alerte d'une issue rendue par un NAS : un échec (grave) ou un refus (à surveiller) ;
-    rien pour une action en cours ou faite."""
+    """L'alerte d'une issue rendue par un NAS : un échec (grave) ou un refus (à surveiller), et
+    SSH qui s'ouvre ; rien pour une autre action en cours ou faite."""
+    if act == "access.open" and state == "done":
+        return _opened_event(detail, lang, time.time() if now is None else now)
     if state not in ("failed", "refused"):
         return None
     fr_act, en_act = ACT_NAMES.get(act, (act, act))
@@ -352,6 +418,15 @@ def outcome_event(
         else f"Signed order: {en_act} refused by the NAS",
     )
     observed = reason_text(detail, lang) if detail else ""
+    if act == "access.open" and detail == "still_open":
+        title = say(
+            lang, fr="SSH ne s'est pas refermé à l'heure", en="SSH did not close at its time"
+        )
+        observed = say(
+            lang,
+            fr="Le NAS réessaie chaque minute ; pour ne pas attendre, coupez SSH dans DSM",
+            en="The NAS tries again every minute; to not wait, turn SSH off in DSM",
+        )
     if code is not None:
         observed = f"{observed} (DSM {code})".strip()
     return {

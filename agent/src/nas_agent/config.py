@@ -75,8 +75,9 @@ class AuditThresholds:
     # longtemps ; Vault ne connaît pas le planning de la source, d'où une semaine et un jour.
     vault_max_age_days: int = 8
     # Une réception qui n'en finit pas (2026-12-22, vue sur un vrai NAS : 100 % affichés depuis
-    # des jours) : au-delà de ces jours et de trois fois la durée de la précédente ; une toute
-    # première copie, sans durée à quoi la comparer, peut prendre des semaines.
+    # des jours) : au-delà de ces jours et de trois fois la durée de la précédente (ou de ces jours
+    # de plus qu'elle) ; une toute première copie, sans durée à quoi la comparer, peut prendre
+    # des semaines.
     vault_receiving_max_days: int = 2
     vault_first_copy_max_days: int = 30
 

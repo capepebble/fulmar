@@ -11,6 +11,10 @@ export interface Activity {
   pct: number | null;
   /** Début, quand on le connaît (ISO, UTC). */
   since: string | null;
+  /** Qui l'a lancé, quand on le sait : le calendrier de DSM, pas une panne (2026-12-23). */
+  by?: string;
+  /** Fin prévue, quand elle est connue d'avance (ISO, UTC). */
+  until?: string;
 }
 
 /** Ce qui tourne en ce moment (retour d'essai du 2026-12-21 : « est-ce qu'on est capable
@@ -26,6 +30,14 @@ export function inProgress(nas: Nas, lang: Locale): Activity[] {
             where: p.name,
             pct: p.activity.pct,
             since: null,
+            ...(p.activity.scheduled
+              ? {
+                  by: tr(lang, {
+                    en: "started by DSM's own schedule",
+                    fr: "lancé par le calendrier de DSM",
+                  }),
+                }
+              : {}),
           },
         ]
       : [],
@@ -66,5 +78,20 @@ export function inProgress(nas: Nas, lang: Locale): Activity[] {
       pct: v.pct,
       since: v.startedAt,
     }));
-  return [...pools, ...hyper, ...abb, ...vault];
+  // SSH ouvert pour un temps (2026-12-22) : on le voit sans le chercher.
+  const open = tr(lang, { en: "SSH open", fr: "SSH ouvert" });
+  const ssh =
+    nas.ssh?.open && nas.ssh.closesAt
+      ? [
+          {
+            what: open,
+            short: open,
+            where: `Port ${nas.ssh.port ?? "?"}`,
+            pct: null,
+            since: null,
+            until: nas.ssh.closesAt,
+          },
+        ]
+      : [];
+  return [...pools, ...hyper, ...abb, ...vault, ...ssh];
 }

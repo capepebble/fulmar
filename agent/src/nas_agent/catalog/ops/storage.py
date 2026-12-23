@@ -21,6 +21,9 @@ from nas_agent.catalog.ops._util import (
 LOAD_INFO = DsmCall("SYNO.Storage.CGI.Storage", "load_info", 1)
 
 HEALTHY = {"normal"}
+# Un disque dans aucun groupe de stockage (vu le 2026-12-23 sur un vrai NAS) : il ne stocke rien, il
+# n'est pas en panne. Sorti d'un groupe, il laisse ce groupe dégradé, et `storage.pools` le dit.
+UNUSED = {"not_use"}
 
 
 class Volume(BaseModel):
@@ -66,6 +69,9 @@ class Pool(BaseModel):
     activity_pct: float | None = Field(
         None, description="Progress of that work, 0 to 100; missing: DSM gives none."
     )
+    activity_scheduled: bool = Field(
+        False, description="That scrubbing was started by DSM's own schedule, not by someone."
+    )
 
 
 class Disk(BaseModel):
@@ -82,7 +88,8 @@ class Disk(BaseModel):
     temperature_c: int | None
     bad_sectors_exceeded: bool | None
     remaining_life_low: bool | None
-    healthy: bool = Field(description='Status and SMART both "normal".')
+    unused: bool = Field(False, description="In no storage pool: it stores nothing.")
+    healthy: bool = Field(description="Normal status (or unused) and normal SMART.")
 
 
 class StorageSummary(BaseModel):
@@ -122,7 +129,8 @@ def _disk(item) -> Disk:
         temperature_c=as_int(m.get("temp")),
         bad_sectors_exceeded=bad,
         remaining_life_low=low,
-        healthy=status in HEALTHY and smart in HEALTHY and not bad and not low,
+        unused=status in UNUSED,
+        healthy=status in HEALTHY | UNUSED and smart in HEALTHY and not bad and not low,
     )
 
 
@@ -225,6 +233,8 @@ def _pool(item) -> Pool:
         status_from_space=sound and _from_space(status, m.get("space_status")),
         activity=activity,
         activity_pct=activity_pct,
+        activity_scheduled=activity == "scrubbing"
+        and as_str(m.get("scrubbingStatus")) == "schedule_running",
     )
 
 

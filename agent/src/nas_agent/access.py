@@ -25,3 +25,6 @@ class AccessSources:
     # Le hub reconnaît-il ce texte pour cette version (texte libre, à actions, ou épinglant un
     # programme qu'il sert encore) ? La même règle que le parc (2026-12-21).
     releveur_known: Callable[[str], bool] | None = None
+    # SSH d'après le dernier ordre signé : (ouvert, ou None quand le relevé en dit plus ; heure à
+    # laquelle le NAS le referme). Conception 2026-12-22-ouvrir-ssh.
+    ssh_order: Callable[[], tuple[bool | None, float | None]] | None = None

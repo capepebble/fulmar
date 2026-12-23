@@ -35,10 +35,12 @@ from nas_agent.aside import (
     ASIDE_FILE,
     LATER_MAX,
     Aside,
+    ItemRule,
     Later,
     clean_note,
     dump,
     read_ignored,
+    read_items,
     read_later,
 )
 from nas_agent.audit import AuditLog
@@ -92,7 +94,7 @@ class Member:
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]*$")
 
 
-WriteAct = Literal["access.close", "packages.update", "dsm.update"]
+WriteAct = Literal["access.close", "access.open", "packages.update", "dsm.update"]
 
 
 _VOLUME = re.compile(r"^/volume[A-Za-z0-9_]{1,32}$")
@@ -129,6 +131,12 @@ class VolumeLimitsBody(BaseModel):
         return value
 
 
+def _in_time(until: datetime) -> None:
+    now = datetime.now(UTC)
+    if not now < until <= now + LATER_MAX:
+        raise OpError("invalid_params", 422, "Choose a date after now, within a year.")
+
+
 def read_volume_limits(directory: Path) -> dict[str, VolumeLimit]:
     """Les seuils propres aux volumes d'un NAS du hub ; un fichier illisible n'en donne aucun."""
     try:
@@ -141,7 +149,9 @@ def read_volume_limits(directory: Path) -> dict[str, VolumeLimit]:
 
 def read_aside(hub_dir: Path, directory: Path) -> Aside:
     """Ce qui est mis de côté sur un NAS : ses propres choix, et ceux de tout le parc."""
-    return Aside(read_ignored(hub_dir), read_ignored(directory), read_later(directory))
+    return Aside(
+        read_ignored(hub_dir), read_ignored(directory), read_later(directory), read_items(directory)
+    )
 
 
 class IgnoredBody(BaseModel):
@@ -159,6 +169,18 @@ class LaterBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     check_id: str = Field(max_length=81)
     until: AwareDatetime
+    note: str = Field("", max_length=1000)
+
+
+class ItemBody(BaseModel):
+    """« Ignorer » ou « Plus tard » pour un seul élément d'un contrôle (un disque), ou le suivre de
+    nouveau (« follow »)."""
+
+    model_config = ConfigDict(extra="forbid")
+    check_id: str = Field(max_length=81)
+    name: str = Field(min_length=1, max_length=200)
+    kind: Literal["ignored", "later", "follow"]
+    until: AwareDatetime | None = None
     note: str = Field("", max_length=1000)
 
 
@@ -209,7 +231,7 @@ class TextBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     deposit: str | None = Field(default=None, min_length=3, max_length=260)
-    allow: list[WriteAct] = Field(default_factory=list, max_length=3)
+    allow: list[WriteAct] = Field(default_factory=list, max_length=4)
     keys: list[str] = Field(default_factory=list, max_length=4)
     # Par le relais (conception 2026-12-13-depot-par-le-relais) : le NAS dépose chez Cape Pebble,
     # chiffré pour ce hub, sans rien ouvrir ; Perso ou Pro.
@@ -239,6 +261,8 @@ class TextBody(BaseModel):
             raise ValueError("each allowed action once")
         if self.allow and not self.keys:
             raise ValueError("allowing an action needs at least one passkey")
+        if "access.open" in self.allow and "access.close" not in self.allow:
+            raise ValueError("opening SSH comes with closing it")
         if self.keys and not self.allow:
             raise ValueError("passkeys only come with allowed actions")
         if not self.relay and self.deposit is None:
@@ -427,7 +451,22 @@ class Fleet:
             transient=store.transient,
             refused=lambda: store.last_refusal(member_id),
             known=lambda fp: fp in self.text_fingerprints(),
+            ssh=lambda: self.ssh_order(member_id),
         )
+
+    def ssh_order(self, member_id: str) -> tuple[bool | None, float | None]:
+        """SSH d'après le dernier ordre signé de ce NAS (conception 2026-12-22-ouvrir-ssh) :
+        ouvert ou fermé quand il l'a dit depuis son dernier relevé, sinon None (le relevé fait
+        foi) ; et l'heure à laquelle il le referme, ou None."""
+        hold = self.deposits.ssh_hold(member_id) if self.deposits is not None else None
+        if hold is None or self.deposits is None:
+            return None, None
+        closes_at, said_at = hold
+        survey = self.deposits.latest_survey(member_id)
+        newer = said_at is not None and (
+            survey is None or said_at > survey[0] - self.deposits.SSH_SAID_MARGIN_S
+        )
+        return (closes_at is not None) if newer else None, closes_at
 
     def history_for(self, member_id: str) -> HistoryStore | None:
         """L'historique d'un NAS, où vont les constantes que dépose son releveur."""
@@ -563,6 +602,15 @@ class Fleet:
                 "licence_unavailable",
                 503,
                 "The actions program is not available yet: try again in a moment.",
+            )
+        # Un hub plus récent que le programme servi : l'action cochée n'y serait pas.
+        if "access.open" in allow and b'"access.open"' not in (
+            licence.program(current["r"]) or b""
+        ):
+            raise OpError(
+                "program_too_old",
+                409,
+                "The current actions program cannot open SSH yet.",
             )
         if member_id not in licence.granted():
             raise OpError(
@@ -818,9 +866,13 @@ class Fleet:
         return {"everywhere": sorted(read_ignored(self.hub.data_dir)), "nas": nas}
 
     def _write_aside(
-        self, directory: Path, ignored: frozenset[str], later: dict[str, Later]
+        self,
+        directory: Path,
+        ignored: frozenset[str],
+        later: dict[str, Later],
+        items: dict[str, dict[str, ItemRule]],
     ) -> None:
-        write_private(directory / ASIDE_FILE, dump(ignored, later, datetime.now(UTC)))
+        write_private(directory / ASIDE_FILE, dump(ignored, later, datetime.now(UTC), items))
         for member_id, runtime in self._runtimes.items():
             runtime.engine.set_aside(read_aside(self.hub.data_dir, self._dir(member_id)))
 
@@ -839,7 +891,11 @@ class Fleet:
         )
         ids = read_ignored(directory)
         ids = ids | {body.check_id} if body.ignored else ids - {body.check_id}
-        self._write_aside(directory, ids, read_later(directory))
+        items = read_items(directory)
+        if not body.ignored:
+            # Suivre de nouveau le contrôle, c'est suivre de nouveau chacun de ses disques.
+            items.pop(body.check_id, None)
+        self._write_aside(directory, ids, read_later(directory), items)
         self.audit.record(
             channel="rest",
             op="agent.fleet.ignored",
@@ -856,22 +912,17 @@ class Fleet:
         """« Plus tard » : la situation se relit ici, jamais prise de l'appelant."""
         self._known_check(body.check_id)
         member, runtime = self._tokens_of(member_id)
-        now = datetime.now(UTC)
-        if not now < body.until <= now + LATER_MAX:
-            raise OpError("invalid_params", 422, "Choose a date after now, within a year.")
-        try:
-            report, _at = await runtime.engine.read_internal(
-                "audit.checks", None, ASIDE_READER, "en"
-            )
-        except (DsmGatewayError, TimeoutError):
-            raise OpError("dsm_unreachable", 503, "This NAS has no reading yet.") from None
-        check = next(c for c in report.checks if c.id == body.check_id)
+        _in_time(body.until)
+        check = await self._read_check(runtime, body.check_id)
         if check.status not in ("warning", "failed"):
             raise OpError("nothing_to_pause", 409, "This check is no longer failed or to watch.")
         directory = self._dir(member.id)
         rule = Later(body.until, clean_note(body.note), check.situation())
         self._write_aside(
-            directory, read_ignored(directory), {**read_later(directory), body.check_id: rule}
+            directory,
+            read_ignored(directory),
+            {**read_later(directory), body.check_id: rule},
+            read_items(directory),
         )
         self.audit.record(
             channel="rest",
@@ -883,12 +934,59 @@ class Fleet:
         )
         return self.aside()
 
+    async def _read_check(self, runtime, check_id: str):
+        try:
+            report, _at = await runtime.engine.read_internal(
+                "audit.checks", None, ASIDE_READER, "en"
+            )
+        except (DsmGatewayError, TimeoutError):
+            raise OpError("dsm_unreachable", 503, "This NAS has no reading yet.") from None
+        return next(c for c in report.checks if c.id == check_id)
+
+    async def set_item(
+        self, member_id: str, body: ItemBody, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        """Un disque mis de côté seul, depuis Stockage (2026-12-23). Ses compteurs se relisent ici,
+        jamais pris de l'appelant : l'un d'eux monte, et le disque revient."""
+        self._known_check(body.check_id)
+        member, runtime = self._tokens_of(member_id)
+        if (body.kind == "later") != (body.until is not None):
+            raise OpError("invalid_params", 422, "A date goes with “later”, and only with it.")
+        if body.until is not None:
+            _in_time(body.until)
+        check = await self._read_check(runtime, body.check_id)
+        fact = check.fact(body.name)
+        if fact is None:
+            raise OpError("nothing_to_pause", 409, "This item is no longer at fault.")
+        directory = self._dir(member.id)
+        items = read_items(directory)
+        rules = dict(items.get(check.id, {}))
+        if body.kind == "follow":
+            rules.pop(fact.key, None)
+        else:
+            rules[fact.key] = ItemRule(
+                body.kind, body.until, clean_note(body.note), fact.level, fact.counts
+            )
+        items[check.id] = rules
+        self._write_aside(directory, read_ignored(directory), read_later(directory), items)
+        self.audit.record(
+            channel="rest",
+            op="agent.fleet.item",
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, "check_id": check.id, "kind": body.kind},
+        )
+        return self.aside()
+
     def clear_later(self, member_id: str, check_id: str, principal: Principal, ip: str) -> None:
         member = self._member(member_id)
         directory = self._dir(member.id)
         later = read_later(directory)
         later.pop(check_id, None)
-        self._write_aside(directory, read_ignored(directory), later)
+        items = read_items(directory)
+        items.pop(check_id, None)
+        self._write_aside(directory, read_ignored(directory), later, items)
         self.audit.record(
             channel="rest",
             op="agent.fleet.later_end",
@@ -979,6 +1077,7 @@ class Fleet:
         text = store.text_of(member.id)
         rest = store.rest_since(member.id)
         pending = store.pending_since(member.id)
+        ssh_open, closes_at = self.ssh_order(member.id)
         return {
             "last_at": datetime.fromtimestamp(seen, UTC).isoformat() if seen else None,
             # Le dernier relevé complet ; None avant le premier, qui suit de peu les premières
@@ -1004,6 +1103,12 @@ class Fleet:
             # Les actions que le texte réellement collé permet sur ordre signé (conception
             # 2026-12-11-ecritures-ordre-signe) ; vide : lecture seule.
             "allow": sorted(writer[0]) if (writer := store.writer(member.id)) else [],
+            # SSH ouvert pour un temps par un ordre signé (conception 2026-12-22-ouvrir-ssh) :
+            # quand ce NAS le referme ; ou qu'il l'a refermé depuis son dernier relevé.
+            "ssh_closes_at": datetime.fromtimestamp(closes_at, UTC).isoformat()
+            if closes_at is not None
+            else None,
+            "ssh_closed": ssh_open is False,
             # Relié par le relais (conception 2026-12-13-depot-par-le-relais) : aucune adresse.
             "relay": store.box_of(member.id) is not None,
             # « Revérifier maintenant » (2026-12-21) : une demande attend les prochaines
@@ -1291,6 +1396,11 @@ def add_fleet_routes(
     async def put_later(request: Request, member_id: str, body: LaterBody) -> dict[str, Any]:
         principal, ip = manager(request, "agent.fleet.later")
         return await fleet.set_later(member_id, body, principal, ip)
+
+    @app.put("/v1/fleet/{member_id}/aside/item", include_in_schema=False)
+    async def put_item(request: Request, member_id: str, body: ItemBody) -> dict[str, Any]:
+        principal, ip = manager(request, "agent.fleet.item")
+        return await fleet.set_item(member_id, body, principal, ip)
 
     @app.delete(
         "/v1/fleet/{member_id}/aside/later/{check_id}", status_code=204, include_in_schema=False

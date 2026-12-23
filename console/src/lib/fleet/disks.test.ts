@@ -32,6 +32,55 @@ describe("verdict d'un disque", () => {
   });
 });
 
+describe("un disque dans aucun groupe de stockage (2026-12-23)", () => {
+  const unused = disk({ status: "not_use" });
+  test("ni sain ni malade : inutilisé, et la page le dit", () => {
+    expect(diskVerdict(unused, "fr")).toEqual({
+      tone: "off",
+      label: "Inutilisé",
+    });
+    expect(diskVerdict(unused, "en").label).toBe("Unused");
+    expect(diskVerdict({ ...unused, healthy: false }, "fr").tone).toBe("crit");
+  });
+  test("la phrase le compte à part, pas parmi ceux mis de côté", () => {
+    const nas = makeNas({ disks: [disk({}), disk({ bay: 2 }), unused] });
+    expect(diskSentence(nas, "fr")).toBe("3 disques, 1 inutilisé");
+    expect(diskSentence(nas, "en")).toBe("3 disks, 1 unused");
+  });
+});
+
+describe("un disque mis de côté (2026-12-23)", () => {
+  const aside = (kind: "ignored" | "later") =>
+    disk({
+      wear: {
+        reallocated: 287,
+        pending: 0,
+        uncorrectable: 15,
+        crc: 0,
+        ssdLife: null,
+        lastTest: "completed",
+        name: "Drive 7",
+        status: null,
+        aside: { kind, until: null, note: "" },
+      },
+    });
+  test("il ne colore plus rien, et le dit", () => {
+    expect(diskVerdict(aside("ignored"), "fr")).toEqual({
+      tone: "off",
+      label: "Ignoré",
+    });
+    expect(diskVerdict(aside("later"), "en")).toEqual({
+      tone: "off",
+      label: "Later",
+    });
+  });
+  test("la phrase le compte à part, jamais parmi les disques sains", () => {
+    const nas = makeNas({ disks: [disk({}), aside("ignored")] });
+    expect(diskSentence(nas, "fr")).toBe("2 disques, 1 mis de côté");
+    expect(diskSentence(nas, "en")).toBe("2 disks, 1 set aside");
+  });
+});
+
 describe("usure d'un disque (SMART, 2026-11-26)", () => {
   const wear = (w: Partial<NonNullable<ReturnType<typeof disk>["wear"]>>) => ({
     reallocated: 0,

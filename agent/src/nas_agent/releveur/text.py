@@ -29,7 +29,7 @@ from nas_agent.releveur.signing import RELEASE_KEYS, release_keys, version_numbe
 
 MAX_TEXT_CHARS = 8192
 VERSION = "2"
-WRITE_ACTS = ("access.close", "packages.update", "dsm.update")
+WRITE_ACTS = ("access.close", "access.open", "packages.update", "dsm.update")
 MAX_KEYS = 4
 
 _HUB = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?:[0-9]{1,5}$")
@@ -217,6 +217,9 @@ def build_text(
         raise ValueError("Allowing an action needs at least one passkey")
     if keys and not allow:
         raise ValueError("Passkeys only come with allowed actions")
+    if "access.open" in allow and "access.close" not in allow:
+        # Pouvoir ouvrir sans pouvoir refermer n'a pas de sens (conception 2026-12-22-ouvrir-ssh).
+        raise ValueError("Opening SSH (access.open) comes with closing it (access.close)")
     if program_sha is not None and not _PIN.match(program_sha):
         raise ValueError("Program fingerprint must be a SHA-256 in lowercase hexadecimal")
     if not _B64KEY.match(hub_key):

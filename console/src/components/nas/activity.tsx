@@ -13,6 +13,7 @@ import type {
 import { Card, CardHeader } from "../ui/card";
 
 const SOURCES: { value: ActivitySource; label: Texts }[] = [
+  { value: "fulmar", label: { en: "Fulmar", fr: "Fulmar" } },
   { value: "connections", label: { en: "Sign-ins", fr: "Connexions" } },
   {
     value: "settings",
@@ -84,8 +85,8 @@ export function ActivityJournal({
   const [shown, setShown] = useState<Set<ActivitySource>>(
     new Set(
       filesReadable
-        ? ["connections", "settings", "files"]
-        : ["connections", "settings"],
+        ? ["fulmar", "connections", "settings", "files"]
+        : ["fulmar", "connections", "settings"],
     ),
   );
   const visible = (
@@ -126,12 +127,25 @@ export function ActivityJournal({
         </fieldset>
       )}
       {!limit && note ? <p className="meta m-0">{note}</p> : null}
+      {!limit && shown.size === 1 && shown.has("fulmar") ? (
+        <p className="meta m-0">
+          {t(
+            "Everything Fulmar changed on this NAS, each time on an order you signed. The NAS writes it to DSM’s Log Center too, under the account SYSTEM.",
+            "Tout ce que Fulmar a changé sur ce NAS, chaque fois sur un ordre que vous avez signé. Le NAS l'écrit aussi au Journal de DSM, sous le compte SYSTEM.",
+          )}
+        </p>
+      ) : null}
       {days.length === 0 ? (
         <p className="m-0 text-fg-2">
-          {t(
-            "Nothing in the log for these sources.",
-            "Rien dans le journal pour ces sources.",
-          )}
+          {shown.size === 1 && shown.has("fulmar")
+            ? t(
+                "Fulmar has changed nothing on this NAS.",
+                "Fulmar n'a rien changé sur ce NAS.",
+              )
+            : t(
+                "Nothing in the log for these sources.",
+                "Rien dans le journal pour ces sources.",
+              )}
         </p>
       ) : (
         days.map((day) => (
@@ -162,7 +176,11 @@ export function ActivityJournal({
                       }
                     />
                     <span className="min-w-0 grow">
-                      <span className="font-semibold">{e.who}</span>
+                      <span
+                        className={`font-semibold ${e.source === "fulmar" ? "text-[var(--accent)]" : ""}`}
+                      >
+                        {e.who}
+                      </span>
                       <span className="text-fg-3"> · </span>
                       {e.text}
                     </span>

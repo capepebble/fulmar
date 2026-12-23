@@ -176,8 +176,9 @@ def _end_state(ctx: OpContext, month: str, in_progress: bool, titles) -> EndStat
     elif log is not None:
         state = log.state()
         # Les contrôles ignorés se lisent dans les choix d'aujourd'hui, les pauses au dernier
-        # passage du journal (elles dépendent de la situation).
-        aside = {k: v for k, v in log.aside().items() if v == "later"}
+        # passage du journal (elles dépendent de la situation), comme les disques un par un.
+        alone = ctx.settings.aside.items
+        aside = {k: v for k, v in log.aside().items() if v == "later" or k in alone}
         aside |= dict.fromkeys(_ignored(ctx), "ignored")
         if state:
             data = {

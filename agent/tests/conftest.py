@@ -1,5 +1,6 @@
 import asyncio
 import json
+import socket
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,16 @@ from nas_agent.db import open_db
 from nas_agent.tokens import Principal, TokenStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "dsm"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# L'adresse de dépôt des hubs d'essai : un port à soi, pour que deux suites tournent en même temps.
+DEPOSIT_PORT = _free_port()
 
 # Les tests qui ont besoin des téléphones : sautés dans le moteur publié sans le chiffrement du
 # relais, tant que l'ANSSI n'a pas classé Fulmar « grand public ».
@@ -89,6 +100,7 @@ def settings(tmp_path) -> Settings:
         public_hosts=["nas-agent-test.example.ts.net"],
         # Les tests lisent les textes en français ; l'anglais, langue par défaut, a les siens.
         language="fr",
+        deposit_port=DEPOSIT_PORT,
     )
 
 

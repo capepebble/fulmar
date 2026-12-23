@@ -20,6 +20,9 @@ function signature(state: DepositState | null, now: Date): string {
     // L'heure du dernier relevé complet : un relevé demandé (« Revérifier ») rend la page à jour.
     state.surveyAt ?? "no-survey",
     state.refused?.at ?? "-",
+    // SSH ouvert, prolongé ou refermé par le NAS (2026-12-22).
+    state.sshClosesAt ?? "-",
+    state.sshClosed,
   ].join("|");
 }
 

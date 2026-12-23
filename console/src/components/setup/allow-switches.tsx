@@ -3,9 +3,9 @@
 import type { Locale } from "@/i18n";
 import {
   NO_WRITER_KEY,
+  toggleAct,
   WRITE_ACT_LABEL,
   WRITE_ACT_ORDER,
-  WRITE_ACTS,
   type WriteAct,
 } from "@/lib/agents/releveur";
 import { cn } from "@/lib/format";
@@ -52,13 +52,7 @@ export function AllowSwitches({
               aria-checked={on}
               aria-label={LABELS[act][lang]}
               disabled={!licensed}
-              onClick={() =>
-                onChange(
-                  WRITE_ACTS.filter((a) =>
-                    a === act ? !on : value.includes(a),
-                  ),
-                )
-              }
+              onClick={() => onChange(toggleAct(value, act))}
               className={cn(
                 "relative h-[22px] w-[38px] flex-none rounded-full transition-colors duration-200 disabled:opacity-40",
                 on ? "bg-[var(--accent)]" : "bg-[var(--segmented)]",

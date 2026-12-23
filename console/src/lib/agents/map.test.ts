@@ -105,6 +105,106 @@ describe("mapNas", () => {
     });
   });
 
+  it("chaque disque porte sa propre gravité, et dit s'il est mis de côté (2026-12-23)", () => {
+    const smart = fixture("storage.smart");
+    const [first] = smart.data.disks;
+    smart.data.disks = ["sda", "sdb"].map((id, i) => ({
+      ...first,
+      id,
+      name: `Drive ${i + 1}`,
+    }));
+    const audit = fixture("audit.checks");
+    audit.data.checks = audit.data.checks.filter(
+      (c: { id: string }) => c.id !== "storage.disk_wear",
+    );
+    audit.data.checks.push({
+      ...audit.data.checks[0],
+      id: "storage.disk_wear",
+      category: "storage",
+      status: "failed",
+      items: [
+        "Drive 9 : 15 secteurs illisibles",
+        "Drive 1 : 4 erreurs de câble",
+      ],
+      levels: ["failed", "warning"],
+      items_aside: [
+        {
+          name: "Drive 2",
+          kind: "later",
+          level: "failed",
+          until: "2027-03-01T00:00:00+00:00",
+          note: "en mars",
+        },
+      ],
+    });
+    const { disks, checks } = mapNas(
+      AGENT,
+      { ...allReads(), "storage.smart": smart, "audit.checks": audit },
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(disks[0].wear).toMatchObject({
+      name: "Drive 1",
+      status: "warning",
+      aside: null,
+    });
+    expect(disks[1].wear).toMatchObject({
+      name: "Drive 2",
+      status: null,
+      aside: {
+        kind: "later",
+        until: "2027-03-01T00:00:00+00:00",
+        note: "en mars",
+      },
+    });
+    expect(
+      checks.find((c) => c.id === "storage.disk_wear")?.itemsAside,
+    ).toHaveLength(1);
+  });
+
+  it("les dossiers partagés : leur poids, le plus lourd d'abord (2026-12-23)", () => {
+    const list = fixture("shares.list");
+    const [first] = list.data.shares;
+    list.data.shares = [
+      { ...first, name: "petit", volume: "/volume1", used_mib: 2048 },
+      { ...first, name: "inconnu", volume: "/volume1", used_mib: null },
+      { ...first, name: "gros", volume: "/volume2", used_mib: 1_048_576 },
+    ];
+    const { shares } = mapNas(
+      AGENT,
+      { ...allReads(), "shares.list": list },
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(shares.map((s) => [s.name, s.usedBytes, s.volume])).toEqual([
+      ["gros", 1024 ** 4, "/volume2"],
+      ["petit", 2 * 1024 ** 3, "/volume1"],
+      ["inconnu", null, "/volume1"],
+    ]);
+  });
+
+  it("un volume où DSM ne compte rien : « non compté », jamais 0 (2026-12-23)", () => {
+    const list = fixture("shares.list");
+    const [first] = list.data.shares;
+    list.data.shares = [
+      { ...first, name: "a", volume: "/volume1", used_mib: 0 },
+      { ...first, name: "b", volume: "/volume1", used_mib: 0 },
+      { ...first, name: "c", volume: "/volume2", used_mib: 0 },
+      { ...first, name: "d", volume: "/volume2", used_mib: 1 },
+    ];
+    const { shares } = mapNas(
+      AGENT,
+      { ...allReads(), "shares.list": list },
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    const size = Object.fromEntries(shares.map((s) => [s.name, s.usedBytes]));
+    expect(size).toEqual({ a: null, b: null, c: 0, d: 1024 ** 2 });
+  });
+
   it("sans Container Manager ni SMART : rien d'inventé", () => {
     const bare = mapNas(
       AGENT,
@@ -364,6 +464,8 @@ describe("mapNas", () => {
     });
     expect(nas.shares.find((s) => s.name === "docker")).toEqual({
       name: "docker",
+      usedBytes: 0,
+      volume: "/volume1",
       recycleBin: false,
       snapshots: "2 instantanés, planifiés",
     });
@@ -403,6 +505,7 @@ describe("mapNas", () => {
     expect(live.fileLogs).toBe("on");
     expect(live.activity.filter((e) => e.source === "files")).toEqual([
       {
+        at: "2026-11-09T15:20:00.000Z",
         day: "Aujourd'hui",
         time: "16:20",
         level: "warning",
@@ -411,6 +514,7 @@ describe("mapNas", () => {
         text: "A supprimé « /essai/a.txt » (SMB).",
       },
       {
+        at: "2026-11-09T15:10:00.000Z",
         day: "Aujourd'hui",
         time: "16:10",
         level: "ok",
@@ -419,6 +523,31 @@ describe("mapNas", () => {
         text: "Action « chmod » sur « /essai/b » (File Station).",
       },
     ]);
+    // Ce que Fulmar a fait se lit à part, en clair, une ligne par ordre.
+    const own = structuredClone(reads);
+    const log = own["logs.system"];
+    const line = (time: string, event: string) => ({
+      time,
+      level: "warning" as const,
+      account: "SYSTEM",
+      event: `Fulmar: ${event}.`,
+    });
+    if (log?.ok)
+      log.data.entries = [
+        line(
+          "2026-11-09T15:02:00",
+          "signed order 5bd0f7f9 packages.update done: updated Absent",
+        ),
+        line(
+          "2026-11-09T15:01:00",
+          "signed order 5bd0f7f9 packages.update accepted (key 1/1)",
+        ),
+      ];
+    expect(
+      mapNas(AGENT, own, NOW, "Europe/Paris", "fr")
+        .activity.filter((e) => e.source === "fulmar")
+        .map((e) => [e.who, e.level, e.text]),
+    ).toEqual([["Fulmar", "ok", "Absent mis à jour."]]);
     // Journal coupé après coup : les actions déjà notées restent lisibles.
     const cut = structuredClone(reads);
     const files = cut["logs.files"];

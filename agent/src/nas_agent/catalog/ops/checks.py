@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from nas_agent.aside import Fact, ItemRule
 from nas_agent.catalog.model import OpContext, Operation, SubResult
 from nas_agent.catalog.ops import (
     checks_abb,
@@ -22,6 +23,7 @@ from nas_agent.catalog.ops.checks_base import (
     AuditReport,
     AuditSummary,
     Check,
+    ItemAside,
     SetAside,
     UnavailableRead,
 )
@@ -31,6 +33,7 @@ from nas_agent.catalog.ops.checks_base import Verdict as _Verdict
 from nas_agent.catalog.ops.checks_base import ago as _ago
 from nas_agent.catalog.ops.checks_base import agree as _agree
 from nas_agent.catalog.ops.checks_base import hours_between as _hours
+from nas_agent.catalog.ops.checks_base import minutes_text as _minutes_text
 from nas_agent.catalog.ops.checks_base import pair as _pair
 from nas_agent.catalog.ops.checks_base import plural as _n
 from nas_agent.catalog.ops.checks_base import size_text as _size
@@ -215,8 +218,34 @@ def _on_off(r: _Reads, value: bool | None, on: _Verdict, off: _Verdict, what: Te
     return on if value else off
 
 
+# Au-delà de l'heure, le temps que le NAS referme et que son relevé arrive.
+SSH_GRACE_MIN = 10
+
+
 def _ssh(s, r: _Reads) -> _Verdict:
     port = s.ssh.port
+    if s.ssh.enabled and s.ssh.closes_at is not None and r.now is not None:
+        # Ouvert pour un temps par un ordre signé, et refermé par le NAS (2026-12-22).
+        left = (s.ssh.closes_at - r.now).total_seconds() / 60
+        if left < -SSH_GRACE_MIN:
+            late = _minutes_text(-left, r.lang)
+            return _Verdict(
+                "warning",
+                r.say(
+                    fr=f"SSH ouvert, port {port} : le NAS aurait dû le refermer il y a {late}.",
+                    en=f"SSH open, port {port}: the NAS should have closed it {late} ago.",
+                ),
+            )
+        when = _minutes_text(left, r.lang)
+        return _Verdict(
+            "ok",
+            r.say(
+                fr=f"SSH ouvert par un ordre signé, port {port} : le NAS le referme "
+                + (f"dans {when}." if left > 0 else "à l'instant."),
+                en=f"SSH open on a signed order, port {port}: the NAS "
+                + (f"closes it in {when}." if left > 0 else "is closing it now."),
+            ),
+        )
     return _on_off(
         r,
         s.ssh.enabled,
@@ -583,8 +612,8 @@ _GB = 1024**3
 
 def _volume_level(volume, lim) -> str | None:
     """« failed », « warning » ou rien. Par défaut, le remplissage ET la place libre : un grand
-    volume rempli à 87 % garde des To devant lui. Un volume qui a ses propres seuils (réglages du
-    NAS) ne regarde que sa place libre."""
+    volume rempli à 87 % garde des To devant lui. Un volume qui a ses propres seuils (page
+    Stockage) ne regarde que sa place libre."""
     used, total, taken = volume.used_pct, volume.size_total_bytes, volume.size_used_bytes
     free = None if total is None or taken is None else max(0, total - taken)
     own = lim.volume_limits.get(volume.path or "")
@@ -664,13 +693,15 @@ def _disks(s, r: _Reads) -> _Verdict:
             items,
         )
     count = len(s.disks)
-    return _Verdict(
-        "ok",
-        r.say(
-            fr=f"{_n(count, 'disque', 'disques')}, {'sain' if count <= 1 else 'sains'}.",
-            en=f"{_n(count, 'disk', 'disks')}, healthy.",
-        ),
-    )
+    idle = [d for d in s.disks if d.unused]
+    fr = f"{_n(count, 'disque', 'disques')}, {'sain' if count <= 1 else 'sains'}."
+    en = f"{_n(count, 'disk', 'disks')}, healthy."
+    if idle:
+        n = len(idle)
+        fr += f" {_n(n, 'disque inutilisé', 'disques inutilisés')}."
+        en += f" {_n(n, 'unused disk', 'unused disks')}."
+    out = r.say(fr="dans aucun groupe de stockage", en="in no storage pool")
+    return _Verdict("ok", r.say(fr=fr, en=en), tuple(_pair(r, d.name or d.id, out) for d in idle))
 
 
 # Les états sains d'un groupe ou d'un volume : normal, ou un nettoyage des données en cours
@@ -1205,12 +1236,12 @@ _BASE_SPECS = (
             fr=f"Volumes remplis à moins de {t.volume_warning_pct} %, ou avec plus de "
             f"{_size(t.volume_warning_free_gb * _GB, 'fr')} libres ; échec à "
             f"{t.volume_failure_pct} % avec moins de {_size(t.volume_failure_free_gb * _GB, 'fr')} "
-            "libres. Un volume peut avoir ses propres seuils (réglages du NAS).",
+            "libres. Un volume peut avoir ses propres seuils (page Stockage).",
             en=f"Volumes less than {t.volume_warning_pct}% full, or with more than "
             f"{_size(t.volume_warning_free_gb * _GB, 'en')} free; failure at "
             f"{t.volume_failure_pct}% with less than "
             f"{_size(t.volume_failure_free_gb * _GB, 'en')} free. A volume can have its own "
-            "limits (NAS settings).",
+            "limits (Storage page).",
         ),
         Text(
             fr="Libérer de la place (corbeilles, instantanés, anciennes versions de Hyper Backup) "
@@ -1470,24 +1501,92 @@ def _check(spec: _Spec, reads: _Reads) -> Check:
         why=WHY[spec.id](lang) if spec.id in WHY and verdict.status in _SHOWN else None,
         caution=CAUTION[spec.id](lang) if spec.id in CAUTION and verdict.status in _SHOWN else None,
         items=list(verdict.items),
+        levels=list(verdict.levels),
         sources=list(spec.sources),
     )
-    check._levels = verdict.levels
+    check._facts = verdict.facts
     return check
 
 
-def _set_aside(spec: _Spec, check: Check, ctx: OpContext, reads: _Reads) -> Check:
+def _kept(spec: _Spec, reads: _Reads, ctx: OpContext) -> Check:
+    """Le contrôle sans les éléments mis de côté un par un (un disque, depuis Stockage). Tous le
+    sont : le verdict reste, le contrôle entier est de côté. L'un d'eux a empiré : il revient, et
+    le constat le dit."""
+    check = _check(spec, reads)
+    rules = ctx.settings.aside.items.get(spec.id)
+    if not rules or not check._facts:
+        return check
+    now = reads.now or datetime.now(UTC)
+    held: dict[str, tuple[Fact, ItemRule]] = {}
+    back: dict[str, tuple[Fact, ItemRule]] = {}
+    for fact in check._facts:
+        rule = rules.get(fact.key)
+        if rule is not None and not rule.over(now):
+            (back if rule.worse(fact) else held)[fact.key] = (fact, rule)
+    if not held and not back:
+        return check
+    every = len(held) == len(check._facts)
+    out = check
+    if held and not every:
+        out = _check(spec, replace(reads, skip=frozenset(held)))
+        out._facts, out._whole = check._facts, check.status
+        others = len(held)
+        out.observed += " " + reads.say(
+            fr=f"{_n(others, 'autre est mis de côté', 'autres sont mis de côté')}.",
+            en=f"{_n(others, 'other is set aside', 'others are set aside')}.",
+        )
+    out.items_aside = [
+        ItemAside(name=f.name, kind=r.kind, level=f.level, until=_utc_text(r.until), note=r.note)
+        for f, r in held.values()
+    ]
+    for fact, rule in back.values():
+        out.observed += " " + _worsened(reads, fact, rule)
+    out._back = frozenset(f.name for f, _ in back.values())
+    if every:
+        rules_held = [r for _, r in held.values()]
+        ends = [r.until for r in rules_held if r.until]
+        out.aside = SetAside(
+            kind="later" if ends else "ignored",
+            scope="nas",
+            until=_utc_text(min(ends, default=None)),
+            note=rules_held[0].note if len(rules_held) == 1 else "",
+        )
+    return out
+
+
+def _worsened(reads: _Reads, fact: Fact, rule: ItemRule) -> str:
+    """« Drive 7 a empiré depuis que vous l'avez mis de côté : 287, puis 295 secteurs… »"""
+    risen = rule.risen(fact)
+    text = reads.say(
+        fr=f"{fact.name} a empiré depuis que vous l'avez mis de côté",
+        en=f"{fact.name} got worse since you set it aside",
+    )
+    if risen is None:
+        return f"{text}."
+    name, before, after = risen
+    words = checks_disks.COUNT_WORDS[name](reads.lang)
+    return text + reads.say(
+        fr=f" : {before}, puis {after} {words}.", en=f": {before}, then {after} {words}."
+    )
+
+
+def _utc_text(at: datetime | None) -> str | None:
+    return at.astimezone(UTC).isoformat(timespec="seconds") if at else None
+
+
+def _set_aside(spec: _Spec, ctx: OpContext, reads: _Reads) -> Check:
     """La marque de ce que la console a mis de côté. La situation se compare toujours en anglais
     et avec les noms, quels que soient la langue et les droits de celui qui lit."""
 
+    check = _kept(spec, reads, ctx)
+
     def key() -> str:
-        return _check(spec, replace(reads, lang="en", personal=True)).situation()
+        return _kept(spec, replace(reads, lang="en", personal=True), ctx).situation()
 
     mark = ctx.settings.aside.of(check.id, check.status, key, reads.now or datetime.now(UTC))
     if mark is None:
         return check
-    until = mark.until.astimezone(UTC).isoformat(timespec="seconds") if mark.until else None
-    aside = SetAside(kind=mark.kind, scope=mark.scope, until=until, note=mark.note)
+    aside = SetAside(kind=mark.kind, scope=mark.scope, until=_utc_text(mark.until), note=mark.note)
     return check.model_copy(update={"aside": aside})
 
 
@@ -1501,7 +1600,7 @@ def _report(ctx: OpContext, subs: Mapping[str, SubResult]) -> AuditReport:
         # L'heure du calcul, pas celle de la plus ancienne lecture en cache (vu le 2026-12-01).
         now=ctx.now or ctx.fetched_at,
     )
-    checks = [_set_aside(spec, _check(spec, reads), ctx, reads) for spec in _SPECS]
+    checks = [_set_aside(spec, ctx, reads) for spec in _SPECS]
     counted = [c.status for c in checks if c.aside is None or c.status == "ok"]
     return AuditReport(
         summary=AuditSummary(

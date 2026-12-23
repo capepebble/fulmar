@@ -418,23 +418,40 @@ function base(lang: Locale, now: Date): DemoBase[] {
       shares: [
         {
           name: summerBooks,
+          usedBytes: parseSize("48 Mo"),
           recycleBin: true,
           snapshots: t({
             en: "1 snapshot, not scheduled",
             fr: "1 instantané, non planifié",
           }),
         },
-        { name: "docker", recycleBin: false, snapshots: none },
+        {
+          name: "docker",
+          usedBytes: parseSize("31 Mo"),
+          recycleBin: false,
+          snapshots: none,
+        },
         {
           name: testShare,
+          usedBytes: parseSize("12 Mo"),
           recycleBin: false,
           snapshots: t({
             en: "2 snapshots, every day",
             fr: "2 instantanés, chaque jour",
           }),
         },
-        { name: "homes", recycleBin: false, snapshots: none },
-        { name: backups, recycleBin: false, snapshots: none },
+        {
+          name: "homes",
+          usedBytes: parseSize("4 Mo"),
+          recycleBin: false,
+          snapshots: none,
+        },
+        {
+          name: backups,
+          usedBytes: parseSize("2 Mo"),
+          recycleBin: false,
+          snapshots: none,
+        },
       ],
       tasks: [
         {
@@ -474,6 +491,7 @@ function base(lang: Locale, now: Date): DemoBase[] {
           integrityNext: nextAt([4, 0], 0),
         },
       ],
+      ssh: { open: true, port: 22, closesAt: null },
       security: [
         { label: firewall, state: "failed", value: off },
         {
@@ -921,6 +939,7 @@ function base(lang: Locale, now: Date): DemoBase[] {
             label: t({ en: "Data scrubbing", fr: "Nettoyage des données" }),
             short: t({ en: "Scrubbing", fr: "Nettoyage" }),
             pct: 42.6,
+            scheduled: true,
           },
         },
       ],
@@ -928,6 +947,7 @@ function base(lang: Locale, now: Date): DemoBase[] {
       shares: [
         {
           name: "Clients",
+          usedBytes: parseSize("8,6 To"),
           recycleBin: true,
           snapshots: t({
             en: "every day, 30 days kept",
@@ -936,14 +956,25 @@ function base(lang: Locale, now: Date): DemoBase[] {
         },
         {
           name: accounting,
+          usedBytes: parseSize("2,1 To"),
           recycleBin: true,
           snapshots: t({
             en: "every day, 30 days kept",
             fr: "chaque jour, 30 jours gardés",
           }),
         },
-        { name: "Scans", recycleBin: true, snapshots: none },
-        { name: "homes", recycleBin: true, snapshots: none },
+        {
+          name: "Scans",
+          usedBytes: parseSize("1,6 To"),
+          recycleBin: true,
+          snapshots: none,
+        },
+        {
+          name: "homes",
+          usedBytes: parseSize("932 Go"),
+          recycleBin: true,
+          snapshots: none,
+        },
       ],
       tasks: [
         {
@@ -971,6 +1002,7 @@ function base(lang: Locale, now: Date): DemoBase[] {
           integrityNext: inDays(21),
         },
       ],
+      ssh: { open: false, port: 22, closesAt: null },
       security: [
         {
           label: firewall,
@@ -1061,6 +1093,16 @@ function base(lang: Locale, now: Date): DemoBase[] {
           text: t({
             en: "Deleted “Clients/2024/Martin quote.pdf” (SMB).",
             fr: "A supprimé « Clients/2024/Devis Martin.pdf » (SMB).",
+          }),
+        },
+        {
+          ...seen(12),
+          level: "ok",
+          source: "fulmar",
+          who: "Fulmar",
+          text: t({
+            en: "Packages updated: Hyper Backup, Universal Search.",
+            fr: "Paquets mis à jour : Hyper Backup, Universal Search.",
           }),
         },
         {
@@ -1294,11 +1336,13 @@ function base(lang: Locale, now: Date): DemoBase[] {
       shares: [
         {
           name: t({ en: "Drawings", fr: "Plans" }),
+          usedBytes: parseSize("372 Go"),
           recycleBin: true,
           snapshots: t({ en: "every 4 h", fr: "toutes les 4 h" }),
         },
         {
           name: "Photos",
+          usedBytes: parseSize("1,1 To"),
           recycleBin: true,
           snapshots: t({ en: "every day", fr: "chaque jour" }),
         },
@@ -1320,12 +1364,20 @@ function base(lang: Locale, now: Date): DemoBase[] {
           integrityNext: inDays(26),
         },
       ],
+      ssh: { open: true, port: 6922, closesAt: minutesAgo(-42) },
       security: [
         { label: firewall, state: "ok", value: on },
         { label: autoBlock, state: "ok", value: on },
         { label: protection, state: "ok", value: onF },
         { label: enforced, state: "ok", value: forAdmins },
-        { label: "SSH", state: "ok", value: off },
+        {
+          label: "SSH",
+          state: "ok",
+          value: t({
+            en: "Open for a limited time, port 6922",
+            fr: "Ouvert pour un temps, port 6922",
+          }),
+        },
         { label: "Telnet", state: "ok", value: off },
         { label: "QuickConnect", state: "ok", value: off },
         { label: signOut, state: "neutral", value: "15 min" },
@@ -1394,7 +1446,20 @@ function base(lang: Locale, now: Date): DemoBase[] {
         },
       ],
       fileLogs: "off",
-      checks: buildChecks(allOk(asExpected), lang),
+      checks: buildChecks(
+        {
+          ...allOk(asExpected),
+          // Ouvert par un ordre signé : le NAS le referme de lui-même.
+          "access.ssh": [
+            "ok",
+            t({
+              en: "SSH open on a signed order, port 6922: the NAS closes it in 42 min.",
+              fr: "SSH ouvert par un ordre signé, port 6922 : le NAS le referme dans 42 min.",
+            }),
+          ],
+        },
+        lang,
+      ),
     },
     {
       id: "entrepot",
@@ -1434,11 +1499,13 @@ function base(lang: Locale, now: Date): DemoBase[] {
       shares: [
         {
           name: "Archives",
+          usedBytes: parseSize("14,2 To"),
           recycleBin: true,
           snapshots: t({ en: "every week", fr: "chaque semaine" }),
         },
         {
           name: t({ en: "Video", fr: "Vidéo" }),
+          usedBytes: parseSize("24,1 To"),
           recycleBin: false,
           snapshots: none,
         },
@@ -1460,6 +1527,7 @@ function base(lang: Locale, now: Date): DemoBase[] {
           integrityNext: t({ en: "not scheduled", fr: "non planifié" }),
         },
       ],
+      ssh: { open: false, port: 22, closesAt: null },
       security: [
         { label: firewall, state: "ok", value: on },
         { label: autoBlock, state: "ok", value: on },
@@ -1823,6 +1891,10 @@ function v2(base: DemoBase, now: Date, lang: Locale): Nas {
         usedBytes,
       };
     }),
+    // Comme un vrai NAS : le plus lourd d'abord.
+    shares: base.shares
+      .map((s) => ({ ...s, volume: "/volume1" }))
+      .sort((a, b) => (b.usedBytes ?? 0) - (a.usedBytes ?? 0)),
     tasks: base.tasks.map((task, i) => {
       const { runAt, successAt } = lastRuns(now, x.tasks[i]);
       return {
