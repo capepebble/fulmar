@@ -10,7 +10,7 @@
 # Il se construit donc une seule fois, sur le processeur de la machine qui construit, pour x86 et
 # ARM : `next build` plantait par moments sous l'émulateur ARM (2026-12-22). Le contrôle qui suit
 # la construction refuse toute bibliothèque compilée, qui ne tournerait que sur l'un des deux.
-FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS build
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
