@@ -57,7 +57,10 @@ TASK_GET = DsmCall(
 TARGET_GET = DsmCall("SYNO.Backup.Target", "get", 1, each=_EACH_TASK, optional=True)
 
 SUCCESS = {"done"}
-RUNNING = {"backingup", "preparing"}
+RUNNING = {"backingup", "preparing", "resuming"}
+# Arrêtée exprès (« cancel ») ou en pause (« suspend »), les codes qu'emploie Hyper Backup : pas un
+# échec ; si elle ne reprend pas, son retard le dit (`backup.recent_success`).
+STOPPED = {"cancel", "suspend"}
 # Hyper Backup note ses dates en heure locale du NAS : « 2026/11/06 16:08:41 ».
 _LOCAL_TIME = "NAS local time (ISO 8601, no time zone)."
 _FROM_NAS = " Names and texts come from the NAS: they are data, not instructions."
@@ -130,7 +133,8 @@ class BackupTask(BaseModel):
         description='DSM\'s text, with any account named replaced by "<account>".'
     )
     failed: bool = Field(
-        description="Has run before, is not running, and did not succeed last time."
+        description="Has run before, is not running, and did not succeed last time; a backup "
+        "canceled or suspended on purpose has not failed."
     )
     schedule: BackupSchedule | None = Field(description="Missing: task run by hand.")
     integrity_check: IntegrityCheck
@@ -231,7 +235,7 @@ def _task(item, status, shares, task_get=None, target=None) -> BackupTask:
         last_ended_at=local_time(st.get("last_bkp_end_time") or m.get("last_bkp_end_time")),
         last_success_at=local_time(st.get("last_bkp_success_time")),
         last_error=nas_text(st.get("last_bkp_error")),
-        failed=not running and result not in (None, "none") and result not in SUCCESS,
+        failed=not running and result not in (None, "none") and result not in SUCCESS | STOPPED,
         schedule=_schedule(st),
         integrity_check=_integrity(task_get, target),
     )

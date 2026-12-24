@@ -43,6 +43,8 @@ async def test_real_ds420p_five_running_containers(audit, settings):
     agent = next(c for c in data["containers"] if c["name"] == "nas-agent")
     assert agent == {
         "name": "nas-agent",
+        "id": agent["id"],
+        "own": True,
         "image": "nas-agent:0.1.0",
         "project": "nas-agent",
         "state": "running",
@@ -50,6 +52,7 @@ async def test_real_ds420p_five_running_containers(audit, settings):
         "oom_killed": False,
         "health": None,
         "started_at": "2026-11-25T12:53:03Z",
+        "finished_at": None,
         "cpu_pct": 0.15,
         "memory_bytes": 121610240,
         "memory_pct": 6.6,
@@ -57,6 +60,13 @@ async def test_real_ds420p_five_running_containers(audit, settings):
     assert ("SYNO.Docker.Container", "list", {"offset": 0, "limit": -1, "type": "all"}) in (
         dsm.calls
     )
+    # L'identifiant de Docker, et ceux qui font partie de Fulmar.
+    assert all(len(c["id"]) == 64 for c in data["containers"])
+    assert [c["name"] for c in data["containers"] if c["own"]] == [
+        "nas-agent",
+        "nas-moteur-essai-agent-1",
+        "nas-moteur-essai-console-1",
+    ]
 
 
 async def test_no_label_address_or_environment_leaks(audit, settings):

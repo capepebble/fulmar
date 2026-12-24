@@ -123,7 +123,7 @@ export function Sidebar({
           </Link>
         </div>
         {fleet.length ? null : (
-          <Link href="/nas/add" className="nav-i text-[var(--accent)]">
+          <Link href="/nas/add" className="nav-i text-[var(--accent-text)]">
             <Plus className="icon" aria-hidden="true" />
             {tr(lang, { en: "Link a first NAS", fr: "Relier un premier NAS" })}
           </Link>
@@ -266,7 +266,7 @@ export function SidebarSkeleton() {
 
 /** À droite du nom : le nombre de points à traiter d'un NAS lu, ou un mot s'il ne l'est pas. */
 function NasMark({ nas, lang }: { nas: FleetEntry; lang: Locale }) {
-  const mark = sidebarMark(nas.status, nas.issues, nas.waiting);
+  const mark = sidebarMark(nas.status, nas.issues);
   if (!mark) return null;
   if (mark.kind === "count") return <span className="count">{mark.n}</span>;
   return (

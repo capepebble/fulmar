@@ -18,7 +18,8 @@ import {
 import { NoDepositHelp } from "../nas/releveur-help";
 import { Field } from "../ui/field";
 import { Group, More } from "../ui/settings";
-import { AllowSwitches } from "./allow-switches";
+import { AllowSwitches, FoldersSwitch } from "./allow-switches";
+import { HubMarks } from "./hub-marks";
 
 // Ajouter un NAS par le releveur (bloc 1 du 2026-12-08) : un nom, puis le texte à coller dans une
 // tâche de démarrage de DSM, puis l'attente du premier relevé. Aucun compte, aucun mot de passe.
@@ -39,12 +40,15 @@ export function ReleveurAdd({
   state,
   writers,
   licensed,
+  alerts,
 }: {
   deposit: string;
   add: (form: FormData, proof?: unknown) => Promise<AddReleveurResult>;
   state: (id: string) => Promise<DepositState | null>;
   /** Les clés d'accès de la console qui peuvent signer un ordre (ES256, Ed25519). */
   writers: number;
+  /** Quelqu'un est déjà prévenu : un canal d'alerte réglé, ou un téléphone appairé. */
+  alerts: boolean;
   /** Le hub a une licence des actions (Perso ou Pro). */
   licensed: boolean;
 }) {
@@ -52,6 +56,7 @@ export function ReleveurAdd({
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const [fields, setFields] = useState({ name: "", place: "", deposit });
   const [allow, setAllow] = useState<WriteAct[]>([]);
+  const [folders, setFolders] = useState(false);
   // Comment ce NAS joint le hub : directement (réseau, VPN), ou par le relais (Perso, Pro).
   const [relay, setRelay] = useState(false);
   const initialDeposit = deposit;
@@ -77,6 +82,7 @@ export function ReleveurAdd({
     if (relay) form.set("relay", "1");
     else form.set("deposit", fields.deposit);
     for (const act of allow) form.append("allow", act);
+    if (folders) form.set("folders", "1");
     start(async () => {
       const result = await add(form, proof);
       if (!result.ok) return setError(result.error);
@@ -132,6 +138,7 @@ export function ReleveurAdd({
 
       {added ? (
         <Paste
+          alerts={alerts}
           added={added}
           deposit={waiting}
           tailnet={!relay && viaTailscale(fields.deposit)}
@@ -242,6 +249,11 @@ export function ReleveurAdd({
               </Link>
             </p>
           )}
+          <Group label={t("Read more (optional)", "Lire plus (facultatif)")}>
+            <div className="px-4 py-4">
+              <FoldersSwitch on={folders} onChange={setFolders} lang={lang} />
+            </div>
+          </Group>
           {error ? (
             <p role="alert" className="m-0 text-body text-crit-text">
               {error[lang]}
@@ -333,6 +345,7 @@ function Reach({
 }
 
 function Paste({
+  alerts,
   added,
   deposit,
   tailnet,
@@ -340,6 +353,7 @@ function Paste({
   lang,
   t,
 }: {
+  alerts: boolean;
   added: Added;
   deposit: Deposit;
   /** Le NAS joint le hub par Tailscale : DSM doit d'abord pouvoir se connecter vers le tailnet. */
@@ -495,16 +509,18 @@ function Paste({
               </span>
             ))}
           </code>
+          <HubMarks text={added.text} t={t} />
           <p className="meta m-0">
             {t(
-              "The same on every NAS of this version. Before pasting, check the text on fulmar.watch/en/verify, outside this hub: same fingerprint, same published program; the allowed actions and the keys are shown in clear.",
-              "La même sur tous les NAS de cette version. Avant de coller, vérifiez le texte sur fulmar.watch/fr/verifier, hors de ce hub : même empreinte, même programme publié ; les actions permises et les clés s'y lisent en clair.",
+              "The same on every NAS of this version. Before pasting, check the text on fulmar.watch/en/verify, outside this hub: same fingerprint, same published program; the hub that will receive the readings, the allowed actions and the keys are shown in clear, to compare with this page.",
+              "La même sur tous les NAS de cette version. Avant de coller, vérifiez le texte sur fulmar.watch/fr/verifier, hors de ce hub : même empreinte, même programme publié ; le hub qui recevra les relevés, les actions permises et les clés s'y lisent en clair, à comparer à cette page.",
             )}
           </p>
         </div>
       </details>
 
       <Waiting
+        alerts={alerts}
         current={deposit.current}
         expired={deposit.expired}
         id={added.id}
@@ -552,12 +568,14 @@ function useDeposit(
 }
 
 function Waiting({
+  alerts,
   current,
   expired,
   id,
   name,
   t,
 }: {
+  alerts: boolean;
   current: DepositState | null;
   expired: boolean;
   id: string;
@@ -594,9 +612,16 @@ function Waiting({
             `Premier relevé reçu : ${name} est dans le parc.`,
           )}
         </span>
-        <Link href={`/nas/${id}`} className="btn btn-primary">
-          {t(`Open ${name}`, `Voir ${name}`)}
-        </Link>
+        <span className="flex flex-wrap items-center gap-2">
+          <Link href={`/nas/${id}`} className="btn btn-primary">
+            {t(`Open ${name}`, `Voir ${name}`)}
+          </Link>
+          {alerts ? null : (
+            <Link href="/settings/alerts" className="btn">
+              {t("Choose where alerts go", "Choisir où vont les alertes")}
+            </Link>
+          )}
+        </span>
       </output>
     );
   return (

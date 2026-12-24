@@ -1,5 +1,5 @@
 import { BackupsSection } from "@/components/nas/backups";
-import { NoAgent, WithNas } from "@/components/with-nas";
+import { NotLinked, WithNas } from "@/components/with-nas";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { tabMetadata } from "@/lib/fleet/page";
 
@@ -16,8 +16,8 @@ export default function NasBackupsPage({
   return (
     <WithNas params={params}>
       {(nas, lang) =>
-        nas.agent.kind === "none" ? (
-          <NoAgent lang={lang} />
+        nas.agent.kind === "unlinked" ? (
+          <NotLinked lang={lang} />
         ) : (
           <BackupsSection
             nas={nas}

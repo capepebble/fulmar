@@ -4,6 +4,14 @@ export function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
+/** Un nom venu d'un NAS, sans les caractères invisibles qui renversent l'écriture : ils
+ * déguisaient « gnp.exe » en « exe.png » et retournaient la fin de la ligne. Un signe les
+ * remplace, pour que le nom reste douteux à l'œil. Les écritures de droite à gauche n'en ont pas
+ * besoin. */
+export function plainName(text: string): string {
+  return text.replace(/[\u202a-\u202e\u2066-\u2069]/g, "\ufffd");
+}
+
 /** Les espaces du français qui ne se coupent pas (avant « : », « ; », « ! », « ? », « % » et dans
  * les guillemets) : le hub les écrit simples, et une ligne commençait par « : ». */
 export function frenchSpaces(text: string, locale: Locale): string {

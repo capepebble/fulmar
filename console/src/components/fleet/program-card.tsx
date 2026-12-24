@@ -191,7 +191,7 @@ export function ProgramCard({
             {busy
               ? t("Updating…", "Mise à jour…")
               : withKeys
-                ? t("Update with Touch ID", "Mettre à jour avec Touch ID")
+                ? t("Sign and update", "Signer et mettre à jour")
                 : t("Update", "Mettre à jour")}
           </button>
         ) : null}
@@ -227,7 +227,7 @@ export function ProgramCard({
             href={NOTES}
             target="_blank"
             rel="noreferrer"
-            className="text-[var(--accent)]"
+            className="text-[var(--accent-text)]"
           >
             {t("What's new", "Les nouveautés")}
           </a>
@@ -275,7 +275,7 @@ export function ProgramCard({
               href={NOTES}
               target="_blank"
               rel="noreferrer"
-              className="text-[var(--accent)]"
+              className="text-[var(--accent-text)]"
             >
               {t("see what's new", "voir les nouveautés")}
             </a>

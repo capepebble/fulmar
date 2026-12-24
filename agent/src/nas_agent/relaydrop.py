@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from nas_agent.setup import write_private
 from nas_agent.update import hub_key
 
 KEY_FILE = "drop.key"
@@ -59,10 +60,8 @@ def drop_key(data_dir: Path) -> X25519PrivateKey:
     """La clé de chiffrement du moteur, née au premier appel (mode 600)."""
     path = data_dir / KEY_FILE
     if not path.exists():
-        data_dir.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(_b64e(os.urandom(32)) + "\n")
+        # Entière ou absente : une clé coupée en route empêcherait le hub de lire ses dépôts.
+        write_private(path, _b64e(os.urandom(32)) + "\n")
     raw = _b64d(path.read_text().strip())
     if len(raw) != 32:
         raise ValueError(f"{path} is not a drop key")

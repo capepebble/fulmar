@@ -23,9 +23,10 @@ Fulmar reads your NAS around the clock and tells you plainly what is fine, what 
 
 - **A console for the whole fleet**: one page for every NAS, then each NAS in detail. The engine, installed on one of your NAS or on another machine that runs Docker, follows all your NAS.
 - **A NAS joins with a pasted text**: the console gives a text you paste into a boot-up task of the NAS's DSM. It reads the NAS and sends its readings to the engine. No account, no password, no package, no port opened on the NAS.
+- **What takes up space**: open a shared folder and see its folders, heaviest first, down to the ones that matter. The NAS reads names and sizes at low priority, opens no file and deletes nothing. Off by default: each NAS allows it, or not.
 - **Groups**: sort your NAS by client, site or anything else.
 - **Updates waiting**: DSM and packages behind Synology's catalog, NAS by NAS, and where to install them in DSM; or, with Personal or Pro and where the NAS's text allows it, update them by a signed order, one gesture for several NAS.
-- **Actions on a signed order** (Personal or Pro, per NAS): update DSM, update packages, close SSH and Telnet, open SSH for a limited time (the NAS closes it by itself), each signed with your passkey and checked by the NAS itself. Seeing is free, forever; acting comes with a plan. The actions program is a separate module, not in this repository (see `SECURITY.md`).
+- **Actions on a signed order** (Personal or Pro, per NAS): update DSM, update packages, restart a container, close SSH and Telnet, open SSH for a limited time (the NAS closes it by itself), each signed with your passkey and checked by the NAS itself. Seeing is free, forever; acting comes with a plan. The actions program is a separate module, not in this repository (see `SECURITY.md`).
 - **A monthly report** per NAS, group or fleet, printable to PDF.
 - **Alerts** by email, ntfy or webhook, including when a NAS goes silent.
 - **Sign in with a passkey**, and require one if the console can be reached from outside: no password to guess, nobody can lock you out.
@@ -35,7 +36,7 @@ Fulmar reads your NAS around the clock and tells you plainly what is fine, what 
 
 ## What it never does
 
-- **It writes nothing in DSM you did not sign.** By default the task on each NAS only reads, through a closed list of calls in its program. When you prepare a NAS's text, you may allow four actions, and only these: update DSM, update packages, close SSH and Telnet, open SSH for four hours at most. Each order is signed with your passkey (Touch ID, Face ID, a security key) and checked by the NAS itself, and leaves a line in DSM's Log Center. No account, no file, no free command.
+- **It writes nothing in DSM you did not sign.** By default the task on each NAS only reads, through a closed list of calls in its program. When you prepare a NAS's text, you may allow these actions, and no other: update DSM, update packages, restart a container, close SSH and Telnet, open SSH for four hours at most, and change its rights later without pasting (a right added that way waits 24 hours on the NAS). Each order is signed with your passkey (Touch ID, Face ID, a security key) and checked by the NAS itself, and leaves a line in DSM's Log Center. No account, no file, no free command.
 - **It keeps no DSM password.** There is no DSM account for Fulmar at all.
 - **Nothing is exposed to the Internet unless you choose to.** The console and the deposit address are published on your local network only. A NAS elsewhere joins through your VPN, through the Fulmar relay (Personal or Pro, nothing to open on either side), or through the deposit port alone, built to face anyone; the console can require a passkey to sign in.
 - **Nothing leaves your network** except what you choose: the alerts you configure, Synology's public security advisories, read from synology.com (this can be turned off), and, with Personal or Pro, a daily request for the token of the day, carrying only the licence number and the NAS's random numbers.

@@ -18,8 +18,8 @@ export type NasSection =
   | "checks";
 
 export function nasSections(nas: Nas): NasSection[] {
-  // Sans agent, seul ce qu'on sait sans lui (comme les onglets d'avant).
-  if (nas.agent.kind === "none") return ["vitals", "todo", "storage", "system"];
+  // Jamais relié : rien à lire encore ; la page dit comment finir.
+  if (nas.agent.kind === "unlinked") return ["vitals", "todo"];
   // Muet, et rien de gardé de lui : ses autres onglets seraient vides, ils reviennent avec lui.
   if (nas.agent.kind === "down" && !nas.disks.length && !nas.volumes.length)
     return ["vitals", "todo"];

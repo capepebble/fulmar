@@ -80,6 +80,10 @@ def write_private(path: Path, text: str) -> None:
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(text)
+        # Sur le disque avant de remplacer l'ancien : une coupure de courant laissait sinon un
+        # fichier vide, et un NAS dont la fiche est vide quitte le parc (revue du 2026-12-23).
+        fh.flush()
+        os.fsync(fh.fileno())
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 

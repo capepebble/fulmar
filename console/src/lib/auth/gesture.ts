@@ -18,7 +18,7 @@ import {
 
 /** Les actions que le verrou couvre, et leur cible. Rien d'autre ne reçoit de défi. */
 const PURPOSE =
-  /^(?:nas\.add|fleet\.update|lock\.off|signin\.strict|passkey\.add|nas\.remove:[A-Za-z0-9_.-]{1,64}|nas\.text:[A-Za-z0-9_.-]{1,64}|ai\.token:[A-Za-z0-9_.-]{1,64}|phone\.pair:[A-Za-z0-9_.-]{1,64}|phone\.forget:[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.-]{1,128}|passkey\.remove:[A-Za-z0-9_-]{1,1400})$/;
+  /^(?:nas\.add|fleet\.update|lock\.off|signin\.strict|passkey\.add|nas\.remove:[A-Za-z0-9_.-]{1,64}|nas\.text:[A-Za-z0-9_.-]{1,64}|ai\.token:[A-Za-z0-9_.-]{1,64}|alerts\.(?:set|remove):(?:email|ntfy|webhook)|phone\.pair:[A-Za-z0-9_.-]{1,64}|phone\.forget:[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_.-]{1,128}|passkey\.remove:[A-Za-z0-9_-]{1,1400})$/;
 
 /** Le défi qui sert à créer une clé : jamais celui d'un geste. */
 const CREATE = "passkey.create";
@@ -195,9 +195,7 @@ export async function checkGesture(
       typeof proof.password !== "string" ||
       !(await ctx.store.checkPassword(proof.password))
     ) {
-      console.warn(
-        `Verrou : mot de passe faux pour ${purpose}, depuis ${ctx.client}.`,
-      );
+      console.warn(`Lock: wrong password for ${purpose}, from ${ctx.client}.`);
       return { ok: false, reason: "wrong" };
     }
     ctx.attempts.success(ctx.client, ticket);
@@ -215,9 +213,7 @@ export async function checkGesture(
     rpId,
   });
   if (!result.ok) {
-    console.warn(
-      `Verrou : clé d'accès refusée (${result.reason}) pour ${purpose}.`,
-    );
+    console.warn(`Lock: passkey refused (${result.reason}) for ${purpose}.`);
     return { ok: false, reason: "wrong" };
   }
   ctx.store.usedPasskey(
@@ -282,7 +278,7 @@ export function checkSignIn(
     rpId,
   });
   if (!result.ok) {
-    console.warn(`Connexion : clé d'accès refusée (${result.reason}).`);
+    console.warn(`Sign-in: passkey refused (${result.reason}).`);
     return false;
   }
   ctx.signIn.spend(proof.challengeId, ctx.now);

@@ -86,11 +86,12 @@ async def test_history_of_the_recorded_responses(engine, store, audit, wall):
         ("network_rx_bps", "eth0"),
     ]
     assert ("container_memory_bytes", "nas-agent") in keys
-    assert keys[-4:] == [
+    assert keys[-5:] == [
         ("disk_util_pct", "sata1"),
         ("disk_reallocated", "sata1"),
         ("disk_pending", "sata1"),
         ("disk_uncorrectable", "sata1"),
+        ("disk_crc", "sata1"),
     ]
     assert series_of(data, "load_1m")["unit"] == "load"
     assert series_of(data, "disk_pending", "sata1")["unit"] == "count"
@@ -189,7 +190,8 @@ async def test_history_disabled(audit, settings, wall):
 async def test_history_call_is_journaled(engine, audit):
     await history(engine, tier="1m", hours=2)
     entry = audit.tail()[0]
-    assert entry.op == "metrics.history" and entry.params == {"tier": "1m", "hours": 2}
+    assert entry.op == "metrics.history" and entry.params["tier"] == "1m"
+    assert entry.params["hours"] == 2
 
 
 def test_rest_route_and_openapi(settings, audit, tokens, engine, store):
@@ -204,7 +206,7 @@ def test_rest_route_and_openapi(settings, audit, tokens, engine, store):
         assert c.get("/v1/metrics/history?tier=2m", headers=h).status_code == 422
         spec = c.get("/v1/openapi.json", headers=h).json()
     route = spec["paths"]["/v1/metrics/history"]["get"]
-    assert {p["name"] for p in route["parameters"]} == {"tier", "hours"}
+    assert {p["name"] for p in route["parameters"]} == {"tier", "hours", "metrics"}
 
 
 def test_mcp_tool_is_read_only():
@@ -212,4 +214,15 @@ def test_mcp_tool_is_read_only():
     tool = tool_for(op)
     assert tool.name == "metrics_history"
     assert tool.annotations.read_only_hint is True
-    assert set(tool.input_schema["properties"]) == {"tier", "hours"}
+    assert set(tool.input_schema["properties"]) == {"tier", "hours", "metrics"}
+
+
+async def test_only_the_metrics_asked_are_read(engine, store, audit, wall):
+    """L'état des alertes ne lisait trente jours de toutes les courbes que pour le remplissage des
+    volumes (revue du 2026-12-23) ; une IA qui veut une température n'a pas à tout recevoir."""
+    await sample(engine, store, audit, wall, [0])
+    data = await history(engine, tier="1m", metrics="cpu_pct,volume_used_bytes")
+    assert {s["metric"] for s in data["series"]} == {"cpu_pct", "volume_used_bytes"}
+    with pytest.raises(OpError) as err:
+        await history(engine, metrics="cpu_pct,nope")
+    assert err.value.status == 422

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { type Texts, tr } from "@/i18n";
+import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import { OPEN_FOR, OPEN_MINUTES, type OpenMinutes } from "@/lib/agents/orders";
 import { formatClock } from "@/lib/agents/time";
@@ -178,14 +178,7 @@ export function SshCard({
           </div>
         ) : null}
         {canOpen && open.kind === "link" ? (
-          <Missing
-            link={open}
-            why={{
-              en: "To open SSH from here, this NAS's text must allow it: paste a new one, once.",
-              fr: "Pour ouvrir SSH d'ici, le texte de ce NAS doit le permettre : collez-en un nouveau, une fois.",
-            }}
-            lang={lang}
-          />
+          <Missing link={open} lang={lang} />
         ) : null}
         {canClose && close.kind === "link" && !canOpen ? (
           <Missing link={close} lang={lang} />
@@ -197,21 +190,17 @@ export function SshCard({
 
 function Missing({
   link,
-  why,
   lang,
 }: {
   link: Extract<TodoButton, { kind: "link" }>;
-  why?: Texts;
   lang: "en" | "fr";
 }) {
-  // L'explication du texte à recoller ne vaut que quand c'est bien lui qui manque.
-  const text = link.href.endsWith("#remplacer") ? why : undefined;
   return (
     <span className="flex flex-col items-start gap-2">
       <Link href={link.href} className="btn">
         {link.label[lang]}
       </Link>
-      {text ? <span className="meta">{text[lang]}</span> : null}
+      {link.why ? <span className="meta">{link.why[lang]}</span> : null}
     </span>
   );
 }

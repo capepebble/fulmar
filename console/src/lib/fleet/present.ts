@@ -7,6 +7,7 @@ import { formatClock, formatDate, formatDateTime } from "@/lib/agents/time";
 import type { Point } from "@/lib/fleet/series";
 import { plural } from "@/lib/format";
 import type { Issue, IssueLevel } from "./issues";
+import { NAS_STATE_LABEL } from "./state";
 import type { Nas, Status, Volume } from "./types";
 
 const ISSUE_LEVEL_TEXT: Record<IssueLevel, Texts> = {
@@ -63,7 +64,8 @@ function dayOf(
   return day === "today" || day === "yesterday" ? day : "other";
 }
 
-/** « depuis 11:34 », « depuis hier », « depuis le 8 nov. » ; « since 11:34 AM », « seen Nov 9 ». */
+/** « depuis 11:34 », « depuis hier » quand le début est connu ; sinon « signalé le 8 nov. », le jour où
+ * Fulmar l'a vu la première fois (« vu le » se lisait comme la dernière). */
 export function formatSince(
   since: Issue["since"],
   now: Date,
@@ -76,16 +78,16 @@ export function formatSince(
   if (day === "today") {
     const clock = formatClock(since.at, tz, lang);
     return seen
-      ? tr(lang, { en: `seen at ${clock}`, fr: `vu à ${clock}` })
+      ? tr(lang, { en: `flagged at ${clock}`, fr: `signalé à ${clock}` })
       : tr(lang, { en: `since ${clock}`, fr: `depuis ${clock}` });
   }
   if (day === "yesterday")
     return seen
-      ? tr(lang, { en: "seen yesterday", fr: "vu hier" })
+      ? tr(lang, { en: "flagged yesterday", fr: "signalé hier" })
       : tr(lang, { en: "since yesterday", fr: "depuis hier" });
   const date = dayMonth(since.at, tz, lang);
   return seen
-    ? tr(lang, { en: `seen ${date}`, fr: `vu le ${date}` })
+    ? tr(lang, { en: `flagged ${date}`, fr: `signalé le ${date}` })
     : tr(lang, { en: `since ${date}`, fr: `depuis le ${date}` });
 }
 
@@ -227,10 +229,10 @@ export function lastBackup(
   tz: string,
   lang: Locale,
 ): { status: Status; text: string; task: string | null } {
-  if (nas.agent.kind === "none")
+  if (nas.agent.kind === "unlinked")
     return {
       status: "unknown",
-      text: tr(lang, { en: "No agent", fr: "Sans agent" }),
+      text: NAS_STATE_LABEL.unlinked[lang],
       task: null,
     };
   if (nas.agent.kind !== "ok")

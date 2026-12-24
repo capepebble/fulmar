@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { OrderRow } from "@/lib/agents/orders";
+import type { Right } from "@/lib/agents/releveur";
 import {
+  followedText,
   fulmarEvent,
   fulmarLine,
   openOrders,
   orderSolved,
   orderText,
+  rightsPlanText,
   withOrders,
 } from "./fulmar-log";
 import type { ActivityEvent, Package } from "./types";
@@ -98,6 +101,67 @@ describe("ce qu'un ordre a fait, en une phrase", () => {
     );
   });
 
+  it("dit un conteneur redémarré, par son nom", () => {
+    const act = "containers.restart";
+    expect(fr({ act, detail: "restarted web", args: ["3f", "web"] })).toBe(
+      "Conteneur web redémarré.",
+    );
+    expect(
+      fr({ act, state: "failed", detail: "not_running", args: ["3f", "web"] }),
+    ).toBe(
+      "Le conteneur web n'a pas redémarré : il ne tourne pas une minute après.",
+    );
+    expect(fr({ act, detail: "restarted web" })).toBe(
+      "Conteneur web redémarré.",
+    );
+  });
+
+  it("dit des droits retirés tout de suite, et ceux qui attendent leur heure", () => {
+    const act = "rights.change";
+    expect(fr({ act, detail: "rights" })).toBe("Droits de ce NAS changés.");
+    expect(
+      fr({ act, detail: "rights:1800000000:access.open,folders.read" }),
+    ).toBe(
+      "Droits de ce NAS changés. À partir du 15/01/2027 à 9:00 : ouvrir SSH pour un temps limité, lire le poids des dossiers.",
+    );
+  });
+
+  it("dit ce que changent des droits avant de les signer", () => {
+    const plan = (now: Right[], waiting: Right[], wanted: Right[]) =>
+      rightsPlanText({ now, waiting, wanted }, "fr");
+    expect(plan([], [], ["containers.restart", "folders.read"])).toBe(
+      "Permis dans 24 heures : redémarrer un conteneur, lire le poids des dossiers. Ce NAS l'écrit dès maintenant au Journal de DSM, pour que vous puissiez refuser.",
+    );
+    expect(plan(["dsm.update", "rights.change"], [], ["rights.change"])).toBe(
+      "Retiré tout de suite : mettre à jour DSM.",
+    );
+    expect(plan([], ["access.close"], [])).toBe(
+      "Annulé : fermer SSH et Telnet.",
+    );
+  });
+
+  it("suit un ordre signé : une phrase entière, ou l'état et son issue", () => {
+    const row = (act: string, state: string, detail: string | null) =>
+      followedText(
+        { id: "0d", act, at: "", state, code: null, detail },
+        "fr",
+        "Europe/Paris",
+      );
+    expect(row("rights.change", "done", "rights:1800000000:access.close")).toBe(
+      "Droits de ce NAS changés. À partir du 15/01/2027 à 9:00 : fermer SSH et Telnet.",
+    );
+    expect(row("containers.restart", "done", "restarted web")).toBe(
+      "Conteneur web redémarré.",
+    );
+    expect(row("access.open", "done", "open:1800000000:6922")).toBe(
+      "Fait : ouvert, port 6922 ; le NAS le referme lui-même à 9:00.",
+    );
+    expect(row("containers.restart", "refused", "expired")).toMatch(
+      /^Refusé : .+\.$/,
+    );
+    expect(row("dsm.update", "done", null)).toBe("Fait.");
+  });
+
   it("dit un refus et une absence de réponse", () => {
     expect(fr({ state: "refused", detail: "time" })).toMatch(
       /^Mise à jour des paquets refusée : l'horloge/,
@@ -117,6 +181,19 @@ describe("les lignes de Fulmar au journal de DSM", () => {
     expect(of("paul")).toBeNull();
     expect(of("system")).toBeNull();
     expect(of(null)).toBeNull();
+  });
+
+  it("annoncent un droit de plus, puis qu'il vaut", () => {
+    const line =
+      "Fulmar: access.open will be allowed on this NAS from 2026-12-24 10:00 (signed order 5bd0f7f9). Not you? Disable the Fulmar task in Task Scheduler.";
+    // L'issue de l'ordre dit la même chose.
+    expect(said(line)?.stage).toBe("echo");
+    expect(said("Fulmar: access.open is now allowed on this NAS.")).toEqual({
+      order: null,
+      stage: "end",
+      level: "warning",
+      text: "Désormais permis sur ce NAS : ouvrir SSH pour un temps limité.",
+    });
   });
 
   it("se lisent en clair, l'ordre reconnu", () => {

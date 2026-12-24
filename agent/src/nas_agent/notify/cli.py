@@ -6,11 +6,13 @@ import argparse
 import asyncio
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from nas_agent.audit import AuditLog
 from nas_agent.config import ConfigError, load_settings
 from nas_agent.db import open_db
+from nas_agent.notify.console import ConsoleChannels
 from nas_agent.notify.service import NotifyService, build_channels
 from nas_agent.relay.store import RelayStore
 
@@ -33,10 +35,13 @@ def run(args: argparse.Namespace, data_dir: Path) -> int:
     try:
         env = dict(os.environ, NAS_AGENT_DATA_DIR=str(data_dir))
         settings = load_settings(data_dir / "config.toml", env)
+        # Les canaux réglés depuis la console aussi.
+        console = ConsoleChannels(settings)
+        settings = replace(settings, notify=console.settings(), language=console.language())
         if not settings.notify.configured:
             print(
-                "No alert channel in [notify]: add [notify.ntfy], [notify.email] or "
-                "[notify.webhook] to config.toml.",
+                "No alert channel yet: set one in the console (Settings, Alerts), or add "
+                "[notify.ntfy], [notify.email] or [notify.webhook] to config.toml.",
                 file=sys.stderr,
             )
             return 2

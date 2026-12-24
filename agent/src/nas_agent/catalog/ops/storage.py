@@ -36,6 +36,7 @@ class Volume(BaseModel):
     size_total_bytes: int | None
     size_used_bytes: int | None
     used_pct: float | None
+    busy: bool = Field(False, description="DSM is working on it (expanding, checking...).")
     status_from_space: bool = Field(
         False,
         description='A status other than "normal" that only reflects the space used (DSM says '
@@ -60,6 +61,10 @@ class Pool(BaseModel):
         False,
         description='A status other than "normal" that only reflects the space used (DSM says '
         '"attention" when a volume is almost full), with no RAID or disk trouble.',
+    )
+    busy: bool = Field(
+        False,
+        description="DSM is working on it (expanding, repairing, converting...).",
     )
     activity: str | None = Field(
         None,
@@ -88,6 +93,7 @@ class Disk(BaseModel):
     temperature_c: int | None
     bad_sectors_exceeded: bool | None
     remaining_life_low: bool | None
+    ssd: bool = Field(False, description="Solid-state drive (SATA or NVMe).")
     unused: bool = Field(False, description="In no storage pool: it stores nothing.")
     healthy: bool = Field(description="Normal status (or unused) and normal SMART.")
 
@@ -129,6 +135,7 @@ def _disk(item) -> Disk:
         temperature_c=as_int(m.get("temp")),
         bad_sectors_exceeded=bad,
         remaining_life_low=low,
+        ssd=bool(as_bool(m.get("isSsd"))) or "NVMe" in (as_str(m.get("diskType")) or ""),
         unused=status in UNUSED,
         healthy=status in HEALTHY | UNUSED and smart in HEALTHY and not bad and not low,
     )
@@ -149,6 +156,13 @@ def _from_space(status: str | None, space) -> bool:
     )
 
 
+def _busy(m) -> bool:
+    """DSM travaille sur ce groupe ou ce volume : il le dit lui-même (`is_actioning`, que lit le
+    Gestionnaire de stockage), sinon son état le dit (« expanding », « repairing »)."""
+    status = as_str(m.get("status")) or ""
+    return bool(as_bool(m.get("is_actioning"))) or status.endswith("ing")
+
+
 def _volume(item) -> Volume:
     m = as_map(item)
     size = as_map(m.get("size"))
@@ -163,6 +177,7 @@ def _volume(item) -> Volume:
         size_total_bytes=total,
         size_used_bytes=used,
         used_pct=pct(used, total),
+        busy=_busy(m),
         status_from_space=_from_space(as_str(m.get("status")), m.get("space_status")),
     )
 
@@ -231,6 +246,7 @@ def _pool(item) -> Pool:
         scrubbing_last_at=_epoch(m.get("last_done_time")),
         scrubbing_scheduled=as_bool(m.get("is_scheduled")),
         status_from_space=sound and _from_space(status, m.get("space_status")),
+        busy=_busy(m),
         activity=activity,
         activity_pct=activity_pct,
         activity_scheduled=activity == "scrubbing"

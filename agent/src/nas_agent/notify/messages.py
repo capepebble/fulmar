@@ -115,13 +115,23 @@ def compose(
     )
 
 
-def trial_message(nas_name: str | None, now: datetime, lang: Lang = "en") -> Message:
-    """Le message d'essai (`nas-agent notify test`)."""
-    nas = (nas_name or "").strip()[:64] or DEFAULT_NAS
-    body = say(
-        lang,
-        fr="Message d'essai de l'agent : ce canal reçoit bien les alertes de ce NAS.",
-        en="Test message from the agent: this channel does receive this NAS’s alerts.",
+def trial_message(
+    nas_name: str | None, now: datetime, lang: Lang = "en", *, hub: bool = False
+) -> Message:
+    """Le message d'essai (`nas-agent notify test`, ou la console : `hub`, pour tout le parc)."""
+    nas = "Fulmar" if hub else (nas_name or "").strip()[:64] or DEFAULT_NAS
+    body = (
+        say(
+            lang,
+            fr="Message d'essai : les alertes de vos NAS arriveront ici.",
+            en="Test message: the alerts of your NAS will arrive here.",
+        )
+        if hub
+        else say(
+            lang,
+            fr="Message d'essai de l'agent : ce canal reçoit bien les alertes de ce NAS.",
+            en="Test message from the agent: this channel does receive this NAS’s alerts.",
+        )
     )
     payload = {
         "schema": "notify/1",

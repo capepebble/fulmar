@@ -1,6 +1,6 @@
 # Fulmar Actions Licence, version 1.0
 
-This is the licence of the **actions program**: the program that, with a Personal or Pro plan, lets a NAS act on an order you signed (update DSM, update packages, close SSH or Telnet, open SSH for a limited time). That program is not in this repository. Everything else in this repository is free software under the AGPL-3.0 (`LICENSE`), and this licence takes nothing away from it.
+This is the licence of the **actions program**: the program that, with a Personal or Pro plan, lets a NAS act on an order you signed (update DSM, update packages, restart a container, close SSH or Telnet, open SSH for a limited time, change which of these the NAS allows). That program is not in this repository. Everything else in this repository is free software under the AGPL-3.0 (`LICENSE`), and this licence takes nothing away from it.
 
 The French text below says the same thing. If the two differ, the French text prevails.
 
@@ -60,7 +60,7 @@ This licence is governed by French law. A consumer also keeps the protection of 
 
 # Licence des actions Fulmar, version 1.0
 
-C'est la licence du **programme des actions** : le programme qui, avec un abonnement Perso ou Pro, permet à un NAS d'agir sur un ordre que vous avez signé (mettre à jour DSM, mettre à jour des paquets, fermer SSH ou Telnet, ouvrir SSH pour un temps limité). Ce programme n'est pas dans ce dépôt. Tout le reste de ce dépôt est un logiciel libre sous AGPL-3.0 (`LICENSE`), et cette licence n'en retire rien.
+C'est la licence du **programme des actions** : le programme qui, avec un abonnement Perso ou Pro, permet à un NAS d'agir sur un ordre que vous avez signé (mettre à jour DSM, mettre à jour des paquets, redémarrer un conteneur, fermer SSH ou Telnet, ouvrir SSH pour un temps limité, changer lesquelles de ces actions le NAS permet). Ce programme n'est pas dans ce dépôt. Tout le reste de ce dépôt est un logiciel libre sous AGPL-3.0 (`LICENSE`), et cette licence n'en retire rien.
 
 ## En bref
 

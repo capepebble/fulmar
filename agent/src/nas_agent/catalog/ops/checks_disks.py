@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from nas_agent.aside import Fact, item_key
-from nas_agent.catalog.ops.checks_base import Reads, Spec, Verdict, pair, plural
+from nas_agent.catalog.ops.checks_base import Reads, Spec, Verdict, pair, plural, pool_name
 from nas_agent.i18n import Text, say
 
 TREND = timedelta(days=30)
@@ -16,11 +16,11 @@ SSD_LIFE_WARNING = 10
 SSD_LIFE_FAILURE = 5
 
 
-def _rise(r: Reads, disk_id: str | None) -> int:
-    """Hausse des secteurs réalloués sur 30 jours, d'après l'historique (0 sans historique)."""
+def _rise(r: Reads, disk_id: str | None, metric: str = "disk_reallocated") -> int:
+    """Hausse d'un compteur du disque sur 30 jours, d'après l'historique (0 sans historique)."""
     if r.history is None or r.now is None or not disk_id:
         return 0
-    points = r.history.read("120m", r.now - TREND).get(("disk_reallocated", disk_id), [])
+    points = r.history.read("120m", r.now - TREND).get((metric, disk_id), [])
     if len(points) < 2:
         return 0
     return max(0, round(points[-1].max - points[0].avg))
@@ -35,6 +35,16 @@ COUNT_WORDS = {
     "cable": Text(fr="erreurs de câble", en="cable errors"),
     "failing": Text(fr="attributs en échec", en="failing attributes"),
 }
+
+
+_CABLE = Text(
+    fr="Le disque n'est pas en cause, sa liaison l'est. 1. NAS éteint, retirer le disque et le "
+    "remettre bien à fond dans sa baie. 2. Si le compteur du câble monte encore, essayer une autre "
+    "baie : s'il suit le disque, le remplacer ; sinon, c'est le NAS.",
+    en="The disk is not at fault, its link is. 1. With the NAS off, take the disk out and push it "
+    "firmly back into its bay. 2. If the cable counter still rises, try another bay: if it follows "
+    "the disk, replace the disk; otherwise, the NAS is at fault.",
+)
 
 
 def _fact(d, name: str, level: str) -> Fact:
@@ -59,6 +69,7 @@ def _wear(s, r: Reads) -> Verdict:
     failed: list[str] = []
     warned: list[str] = []
     facts: list[Fact] = []
+    cable_only = True
     for d in s.disks:
         name = d.name or d.id or "?"
         if r.skip and _fact(d, name, "warning").key in r.skip:
@@ -102,11 +113,15 @@ def _wear(s, r: Reads) -> Verdict:
                     en=f"{d.reported_uncorrect} reported errors",
                 )
             )
-        if d.crc_errors:
+        if bad or soft:
+            cable_only = False
+        # Ce compteur ne redescend jamais : deux erreurs en sept ans, ou un câble changé depuis,
+        # faisaient un avertissement à vie (vu sur un vrai NAS le 2026-12-24). Il compte s'il monte.
+        if d.crc_errors and (more := _rise(r, d.id, "disk_crc")):
             soft.append(
                 r.say(
-                    fr=f"{d.crc_errors} erreurs de câble",
-                    en=f"{d.crc_errors} cable errors",
+                    fr=f"{d.crc_errors} erreurs de câble (+{more} en 30 jours)",
+                    en=f"{d.crc_errors} cable errors (+{more} in 30 days)",
                 )
             )
         if bad:
@@ -120,13 +135,21 @@ def _wear(s, r: Reads) -> Verdict:
         return Verdict(
             "failed" if failed else "warning",
             r.say(
+                fr=f"{plural(n, 'disque', 'disques')} mal {'relié' if n == 1 else 'reliés'} au "
+                "NAS.",
+                en=f"{plural(n, 'disk', 'disks')} with a poor link to the NAS.",
+            )
+            if cable_only
+            else r.say(
                 fr=f"{plural(n, 'disque montre', 'disques montrent')} des signes d'usure.",
                 en=f"{plural(n, 'disk shows', 'disks show')} signs of wear.",
             ),
             tuple(failed + warned),
             levels=("failed",) * len(failed) + ("warning",) * len(warned),
             facts=tuple(facts),
-            advice=None
+            advice=_CABLE(r.lang)
+            if cable_only
+            else None
             if not failed
             else r.say(
                 fr="1. Sauvegarder tout de suite. 2. Gestionnaire de stockage, HDD/SSD : noter "
@@ -226,22 +249,45 @@ def _scrubbing(s, r: Reads) -> Verdict:
         )
     scheduled = bool(s.scrubbing_schedule_enabled)
     late: list[str] = []
+    idle: list[float] = []
     for p in redundant:
-        if scheduled or p.scrubbing_scheduled:
-            continue
         age = _age_days(p.scrubbing_last_at, r.now)
+        if scheduled or p.scrubbing_scheduled:
+            # Jamais nettoyé : le groupe est peut-être tout neuf, on ne le sait pas.
+            limit = r.limits.scrubbing_scheduled_max_age_days
+            if age is not None and age > limit and p.activity != "scrubbing":
+                idle.append(age)
+                ago = r.say(fr=f"il y a {round(age)} jours", en=f"{round(age)} days ago")
+                late.append(pair(r, pool_name(r, p), r.say(fr=f"dernier {ago}", en=f"last {ago}")))
+            continue
         if age is None:
-            late.append(pair(r, p.id or "?", r.say(fr="jamais nettoyé", en="never scrubbed")))
+            late.append(pair(r, pool_name(r, p), r.say(fr="jamais nettoyé", en="never scrubbed")))
         elif age > r.limits.scrubbing_max_age_days:
             late.append(
                 pair(
                     r,
-                    p.id or "?",
+                    pool_name(r, p),
                     r.say(
                         fr=f"dernier il y a {round(age)} jours", en=f"last {round(age)} days ago"
                     ),
                 )
             )
+    if idle and len(idle) == len(late):
+        days = round(max(idle))
+        return Verdict(
+            "warning",
+            r.say(
+                fr=f"Nettoyage des données planifié, mais pas fait depuis {days} jours.",
+                en=f"Data scrubbing scheduled, but not done for {days} days.",
+            ),
+            tuple(late),
+            advice=r.say(
+                fr="Le lancer à la main (Gestionnaire de stockage, Stockage, Nettoyage des "
+                "données), puis revoir les jours et les heures de son planning.",
+                en="Run it by hand (Storage Manager, Storage, Data Scrubbing), then review the "
+                "days and hours of its schedule.",
+            ),
+        )
     if late:
         return Verdict(
             "warning",
@@ -268,7 +314,26 @@ _RAID_NAMES = {
 
 
 def _redundancy(s, r: Reads) -> Verdict:
+    if not s.pools:
+        return Verdict(
+            "ok",
+            r.say(
+                fr="Sans objet : aucun groupe de stockage.", en="Not applicable: no storage pool."
+            ),
+        )
     alone = [p for p in s.pools if p.redundant is False]
+    strange = [p for p in s.pools if p.redundant is None]
+    if strange and not alone:
+        return Verdict(
+            "unknown",
+            r.say(
+                fr="Type de RAID que Fulmar ne connaît pas : impossible de dire s'il survit à la "
+                "perte d'un disque.",
+                en="RAID type unknown to Fulmar: cannot tell whether it survives the loss of a "
+                "disk.",
+            ),
+            tuple(pair(r, pool_name(r, p), p.raid or "?") for p in strange),
+        )
     if not alone:
         return Verdict(
             "ok",
@@ -281,7 +346,7 @@ def _redundancy(s, r: Reads) -> Verdict:
     for p in alone:
         volumes = ", ".join(v.path or v.id or "?" for v in s.volumes if v.pool_id == p.id)
         raid = _RAID_NAMES.get(p.raid or "")
-        items.append(pair(r, volumes or p.id or "?", raid(r.lang) if raid else p.raid or "?"))
+        items.append(pair(r, volumes or pool_name(r, p), raid(r.lang) if raid else p.raid or "?"))
     return Verdict(
         "warning",
         r.say(
@@ -302,10 +367,10 @@ SPECS = (
         ("storage.smart",),
         lambda _t, lang: say(
             lang,
-            fr="Aucun secteur en attente ni illisible, aucun secteur réalloué en hausse, SSD à "
-            "plus de 10 % de vie.",
-            en="No pending or uncorrectable sector, no rising reallocated sectors, SSDs above "
-            "10% life.",
+            fr="Aucun secteur en attente ni illisible, ni secteurs réalloués ni erreurs de câble "
+            "en hausse, SSD à plus de 10 % de vie.",
+            en="No pending or uncorrectable sector, no rising reallocated sectors or cable "
+            "errors, SSDs above 10% life.",
         ),
         Text(
             fr="1. Une sauvegarde à jour avant tout. 2. Gestionnaire de stockage, HDD/SSD : noter "

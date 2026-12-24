@@ -153,7 +153,7 @@ function GestureDialog({
             autoFocus={!canTouch}
           />
         </label>
-        <div className="flex justify-end gap-2">
+        <div className="flex items-center justify-end gap-2">
           <button type="button" className="btn" onClick={() => done(null)}>
             {t("Cancel", "Annuler")}
           </button>

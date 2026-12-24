@@ -239,7 +239,7 @@
     border-radius: 6px;
   }
   a {
-    color: var(--accent);
+    color: var(--accent-text);
     text-decoration: none;
     text-underline-offset: 3px;
     text-decoration-thickness: 1px;
@@ -547,6 +547,10 @@
     color: var(--text);
     font-weight: 600;
   }
+  /* Sur le fond teinté, le gris des compteurs ne se lisait plus assez (3,9 pour 1). */
+  .nav-i[aria-current="page"] :is(.count, .meta, .text-fg-3) {
+    color: var(--text-2);
+  }
   .count {
     margin-left: auto;
     font-size: var(--text-small);
@@ -671,7 +675,7 @@
     flex: none;
     align-items: center;
     gap: 4px;
-    color: var(--accent);
+    color: var(--accent-text);
     font-size: var(--text-small);
     font-weight: 500;
     white-space: nowrap;
@@ -920,6 +924,23 @@
   .tbl td[data-kind="name"] {
     font-weight: 500;
   }
+  .tbl [data-kind="action"] {
+    text-align: right;
+  }
+  /* Le geste d'une ligne se déplie dessous, dans la même ligne pour l'œil. */
+  .tbl tbody tr[data-open] td {
+    border-bottom-color: transparent;
+  }
+  .tbl tbody tr.tbl-detail td {
+    padding-top: 0;
+    white-space: normal;
+  }
+  .tbl .tbl-detail:hover td {
+    background: none;
+  }
+  .tbl td[data-kind="action"]:empty::after {
+    content: none;
+  }
   .tbl td:empty::after {
     content: "–";
     color: var(--text-3);
@@ -967,6 +988,13 @@
       flex: none;
       color: var(--text-3);
     }
+    .tbl tr[data-open] {
+      border-bottom: 0;
+    }
+    .tbl td[data-kind="action"] {
+      margin-top: 6px;
+    }
+    .tbl .tbl-detail td::before,
     .tbl td[data-kind]::before,
     .tbl td:empty {
       display: none;
@@ -1295,7 +1323,7 @@
     gap: 4px;
     cursor: pointer;
     list-style: none;
-    color: var(--accent);
+    color: var(--accent-text);
     font-size: var(--text-small);
     font-weight: 500;
   }
@@ -1423,6 +1451,15 @@
       content: "";
       position: absolute;
       inset: -4px 0;
+    }
+    /* Un lien court seul sur sa ligne : le doigt le prend sans viser. */
+    .hit {
+      position: relative;
+    }
+    .hit::after {
+      content: "";
+      position: absolute;
+      inset: -12px -10px;
     }
     /* Un réglage à plusieurs choix : le sélecteur passe sous le texte, sur toute la largeur. */
     .srow:has(> .srow-v .seg) {

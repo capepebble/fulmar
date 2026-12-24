@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from nas_agent.deposit.folders import MAX_FILES, MAX_FOLDERS, FolderSaid
+from nas_agent.releveur.protocol import RIGHTS
 from nas_agent.releveur.reads import call_key
 
 # Corps compressé, puis décompressé, par sorte : au-delà, refusé avant toute lecture. Mesuré le
@@ -104,6 +106,12 @@ class Vitals:
     # Une mise à jour refusée par le NAS : (version, empreinte, raison), `u` dans le dépôt.
     update_refusal: tuple[int | None, str | None, str] | None = None
     epoch: int | None = None
+    # Les droits que ce NAS applique, et ceux qui attendent leur heure (conception
+    # 2026-12-23-pour-la-0.7.0, section 7), `a` dans le dépôt ; None : un programme qui n'en dit
+    # rien, ce que dit le texte vaut.
+    rights: tuple[tuple[str, ...], dict[str, int]] | None = None
+    # Le parcours d'un dossier partagé (même conception, section 8), `f` dans le dépôt.
+    folders: FolderSaid | None = None
 
 
 Deposit = Survey | Vitals
@@ -211,6 +219,104 @@ def _refusal(raw: dict) -> tuple[int | None, str | None, str] | None:
     return number, sha, why
 
 
+_RIGHT = re.compile(r"^[a-z]{1,24}\.[a-z]{1,24}$")
+MAX_RIGHTS = 32
+# 2100 : au-delà, ce n'est pas l'heure d'un droit, et une date illisible ferait échouer la liste
+# de tout le parc.
+_LAST_TIME = 4_102_444_800
+
+
+def _rights(raw: dict) -> tuple[tuple[str, ...], dict[str, int]] | None:
+    """`a` : [droits en vigueur, {droit qui attend : pas avant}]. Un droit d'un programme plus
+    récent que ce hub se lit, sans être retenu."""
+    if "a" not in raw:
+        return None
+    a = raw["a"]
+    _require(isinstance(a, list) and len(a) == 2, "rights")
+    have, wait = a
+    _require(isinstance(have, list) and isinstance(wait, dict), "rights")
+    _require(len(have) <= MAX_RIGHTS and len(wait) <= MAX_RIGHTS, "rights")
+    _require(all(isinstance(r, str) and _RIGHT.match(r) for r in (*have, *wait)), "rights")
+    _require(len(set(have)) == len(have), "rights")
+    _require(all(type(t) is int and 0 < t < _LAST_TIME for t in wait.values()), "rights")
+    return (
+        tuple(r for r in RIGHTS if r in have),
+        {r: wait[r] for r in RIGHTS if r in wait and r not in have},
+    )
+
+
+_SCAN = re.compile(r"^[0-9a-f]{16}$")
+_WHY = re.compile(r"^[a-z_]{1,24}$")
+# Ni caractère de contrôle, ni moitié de paire Unicode, que rien ne saurait réécrire.
+_NAME = re.compile(r"^[^\x00-\x1f\x7f\ud800-\udfff]*$")
+MAX_PARTS = 256
+
+
+def _count(value: Any) -> bool:
+    return type(value) is int and 0 <= value < 2**62
+
+
+def _named(value: Any, limit: int) -> bool:
+    return isinstance(value, str) and len(value) <= limit and bool(_NAME.match(value))
+
+
+def _folder_row(row: Any) -> bool:
+    """[rang du parent, nom, poids, fichiers, poids de ses propres fichiers, date du plus récent],
+    ou, pour un des plus gros fichiers, [dossier, nom, poids, date]."""
+    if not isinstance(row, list):
+        return False
+    if len(row) == 6:
+        parent = type(row[0]) is int and -1 <= row[0] < MAX_FOLDERS
+        return (
+            parent and _named(row[1], 255) and all(_count(n) for n in row[2:5]) and _dated(row[5])
+        )
+    return (
+        len(row) == 4
+        and _named(row[0], 1024)
+        and _named(row[1], 255)
+        and (_count(row[2]) and _dated(row[3]))
+    )
+
+
+def _dated(value: Any) -> bool:
+    return type(value) is int and abs(value) < _LAST_TIME
+
+
+def _folders(raw: dict) -> FolderSaid | None:
+    if "f" not in raw:
+        return None
+    f = raw["f"]
+    _require(isinstance(f, dict), "folders")
+    scan = f.get("i")
+    _require(isinstance(scan, str) and bool(_SCAN.match(scan)), "folders")
+    if "x" in f:
+        _require(isinstance(f["x"], str) and bool(_WHY.match(f["x"])), "folders")
+        return FolderSaid(scan, why=f["x"])
+    counts = [f.get(k) for k in ("n", "b", "d", "no", "t")]
+    _require(all(_count(n) for n in counts), "folders")
+    _require(f.get("c") in (0, 1), "folders")
+    files, weight, folders, unread, seconds = counts
+    of, part, rows = f.get("of"), f.get("k"), f.get("r", [])
+    if of is not None:
+        _require(type(of) is int and 0 < of <= MAX_PARTS, "folders")
+    if part is not None:
+        _require(of is not None and type(part) is int and 0 <= part < of, "folders")
+        _require(isinstance(rows, list) and len(rows) <= MAX_FOLDERS + MAX_FILES, "folders")
+        _require(all(_folder_row(r) for r in rows), "folders")
+    return FolderSaid(
+        scan,
+        files=files,
+        bytes=weight,
+        folders=folders,
+        unread=unread,
+        cut=f["c"] == 1,
+        seconds=seconds,
+        of=of,
+        part=part,
+        rows=tuple(tuple(r) for r in rows) if part is not None else (),
+    )
+
+
 def parse_survey(raw: Any) -> Survey:
     boot, seq, text = _head(raw, "survey")
     entries = raw.get("r")
@@ -301,6 +407,8 @@ def parse_vitals(raw: Any) -> Vitals:
         _program(raw),
         _refusal(raw),
         _epoch(raw),
+        _rights(raw),
+        _folders(raw),
     )
 
 

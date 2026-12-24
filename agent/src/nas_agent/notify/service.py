@@ -41,6 +41,9 @@ NAME_KEY = "notify_nas_name"
 # `last_deposit_at` sont celles qu'écrit le module relay (même base).
 RELAY_KEY = "notify_relay"
 RELAY_DOWN_AFTER = timedelta(minutes=30)
+# La santé de chaque canal : dernier envoi réussi, et depuis quand il échoue. Un mot de passe
+# d'appli révoqué coupait les alertes sans que rien ne le dise (revue du 2026-12-24).
+HEALTH_KEY = "notify_health"
 
 
 class Sender(Protocol):
@@ -56,18 +59,22 @@ def _secret(settings: Settings, path: Path | None) -> str | None:
     try:
         value = full.read_text().strip()
     except OSError as exc:
-        raise ConfigError(f"[notify] : fichier secret illisible : {path}") from exc
+        raise ConfigError(f"[notify]: cannot read the secret file: {path}") from exc
     if not value:
         raise ConfigError(f"[notify] : fichier secret vide : {path}")
     return value
 
 
-def build_channels(settings: Settings) -> list[Sender]:
-    """Les canaux réglés, dans l'ordre ntfy, courriel, webhook ; secrets lus dans leurs fichiers."""
+def build_channels(
+    settings: Settings, secret: Callable[[Settings, Path | None], str | None] | None = None
+) -> list[Sender]:
+    """Les canaux réglés, dans l'ordre ntfy, courriel, webhook ; secrets lus dans leurs fichiers
+    (`secret` : le lire ailleurs, pour essayer un canal avant de l'enregistrer)."""
+    read = secret or _secret
     n = settings.notify
     out: list[Sender] = []
     if n.ntfy is not None:
-        out.append(ch.NtfyChannel(n.ntfy.url, token=_secret(settings, n.ntfy.token_file)))
+        out.append(ch.NtfyChannel(n.ntfy.url, token=read(settings, n.ntfy.token_file)))
     if n.email is not None:
         e = n.email
         out.append(
@@ -78,12 +85,12 @@ def build_channels(settings: Settings) -> list[Sender]:
                 sender=e.sender,
                 to=e.to,
                 username=e.username,
-                password=_secret(settings, e.password_file),
+                password=read(settings, e.password_file),
             )
         )
     if n.webhook is not None:
-        secret = _secret(settings, n.webhook.secret_file)
-        out.append(ch.WebhookChannel(n.webhook.url, secret=secret.encode() if secret else None))
+        key = read(settings, n.webhook.secret_file)
+        out.append(ch.WebhookChannel(n.webhook.url, secret=key.encode() if key else None))
     return out
 
 
@@ -110,7 +117,19 @@ class NotifyService:
         # suivant ; en mémoire seulement : les ordres et leurs issues restent dans la console.
         self._pushed: list[dict[str, Any]] = []
 
+    def set_channels(self, channels: list[Sender], lang: Lang | None = None) -> None:
+        """Les canaux changés depuis la console, sans redémarrer. Le premier canal posé repart d'un
+        état neuf : ce qui a changé quand personne n'écoutait ne sonne pas d'un coup."""
+        if channels and not self.channels:
+            self.store.set(MEMORY_KEY, None)
+            self.store.set(QUEUE_KEY, None)
+        self.channels = channels
+        if lang is not None:
+            self.lang = lang
+
     def add_event(self, event: dict[str, Any]) -> None:
+        if not self.channels:
+            return
         self._pushed.append(event)
         del self._pushed[:-QUEUE_MAX]
 
@@ -119,9 +138,11 @@ class NotifyService:
     async def run(self) -> None:
         while True:
             try:
-                await self.tick()
+                # Sans canal, rien à lire ni à retenir.
+                if self.channels:
+                    await self.tick()
             except Exception:  # dernier filet : la boucle ne s'arrête jamais sur une erreur
-                log.exception("Alertes : tour impossible")
+                log.exception("Alerts: this round failed")
             await asyncio.sleep(CYCLE_S)
 
     async def tick(self) -> None:
@@ -251,18 +272,53 @@ class NotifyService:
                 try:
                     await c.send(m)
                 except ch.NotifyError as exc:
-                    self._journal("notify.send", "error", code=c.name, params={"error": exc.code})
-                    log.warning("Alertes : %s refuse l'envoi (%s)", c.name, exc.code)
+                    if self._note(c.name, now, exc.code):
+                        self._journal(
+                            "notify.send", "error", code=c.name, params={"error": exc.code}
+                        )
+                        log.warning("Alerts: %s refuses the message (%s)", c.name, exc.code)
                     break
                 except Exception:
-                    self._journal(
-                        "notify.send", "error", code=c.name, params={"error": "unexpected"}
-                    )
-                    log.exception("Alerts: sending failed on %s", c.name)
+                    if self._note(c.name, now, "unexpected"):
+                        self._journal(
+                            "notify.send", "error", code=c.name, params={"error": "unexpected"}
+                        )
+                        log.exception("Alerts: sending failed on %s", c.name)
                     break
                 queue.pop(0)
+                self._note(c.name, now, None)
                 self._journal("notify.send", "ok", code=c.name, params={"level": m.level})
         self.store.set(QUEUE_KEY, queues)
+
+    # Santé ------------------------------------------------------------------------------------
+
+    def _note(self, name: str, now: datetime, error: str | None) -> bool:
+        """Retient l'état du canal. Vrai si cet échec est nouveau : une panne qui dure se réessaie
+        chaque minute, elle ne s'écrit pas chaque minute."""
+        health = self.health()
+        before = health.get(name) or {}
+        if error is None:
+            health[name] = {"ok_at": now.isoformat()}
+        else:
+            health[name] = {
+                "ok_at": before.get("ok_at"),
+                "error": error,
+                "since": before.get("since") or now.isoformat(),
+            }
+        self.store.set(HEALTH_KEY, health)
+        return error is not None and before.get("error") != error
+
+    def health(self) -> dict[str, dict[str, Any]]:
+        """Canal par canal : `ok_at`, et `error` depuis `since` si le dernier envoi a échoué."""
+        raw = self.store.get(HEALTH_KEY)
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    def forgive(self, name: str) -> None:
+        """Un essai vient de passer, ou le canal a changé : son échec d'avant ne vaut plus."""
+        health = self.health()
+        if name in health:
+            health[name] = {"ok_at": health[name].get("ok_at")}
+            self.store.set(HEALTH_KEY, health)
 
     # Essai et état ----------------------------------------------------------------------------
 

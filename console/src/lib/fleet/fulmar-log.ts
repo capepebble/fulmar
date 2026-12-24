@@ -4,9 +4,11 @@ import {
   type OpenMinutes,
   ORDER_STATES,
   type OrderRow,
+  outcomeText,
   reasonText,
   settled,
 } from "@/lib/agents/orders";
+import { RIGHT_LABEL, type Right, rightsChange } from "@/lib/agents/releveur";
 import { formatClock, formatDayTitle } from "@/lib/agents/time";
 import type { ActivityEvent, Nas, Package } from "./types";
 
@@ -19,7 +21,99 @@ const ACT_NOUN: Record<string, { en: string; fr: string }> = {
   "packages.update": { en: "Package update", fr: "Mise à jour des paquets" },
   "access.close": { en: "Closing access", fr: "Fermeture d'un accès" },
   "access.open": { en: "Opening SSH", fr: "Ouverture de SSH" },
+  "containers.restart": {
+    en: "Container restart",
+    fr: "Relance d'un conteneur",
+  },
+  "rights.change": { en: "Change of rights", fr: "Modification des droits" },
 };
+
+/** Des droits nommés dans une phrase, d'après leurs mots de protocole. */
+function rightsText(names: string, lang: Locale): string {
+  return names
+    .split(",")
+    .map((r) => RIGHT_LABEL[r as Right]?.[lang] ?? r)
+    .map(inline)
+    .join(", ");
+}
+
+/** Ce que change une nouvelle liste de droits, avant de la signer. */
+export function rightsPlanText(
+  { wanted, now, waiting }: { wanted: Right[]; now: Right[]; waiting: Right[] },
+  lang: Locale,
+): string {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const { added, removed, cancelled } = rightsChange(now, waiting, wanted);
+  const names = (list: Right[]) => rightsText(list.join(","), lang);
+  return [
+    removed.length
+      ? t(
+          `Removed at once: ${names(removed)}.`,
+          `Retiré tout de suite : ${names(removed)}.`,
+        )
+      : null,
+    cancelled.length
+      ? t(`Cancelled: ${names(cancelled)}.`, `Annulé : ${names(cancelled)}.`)
+      : null,
+    added.length
+      ? t(
+          `Allowed in 24 hours: ${names(added)}. This NAS writes it in the DSM log right away, so that you can refuse.`,
+          `Permis dans 24 heures : ${names(added)}. Ce NAS l'écrit dès maintenant au Journal de DSM, pour que vous puissiez refuser.`,
+        )
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function rightsChanged(row: Said, lang: Locale, tz: string): string {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const changed = t("Rights of this NAS changed.", "Droits de ce NAS changés.");
+  const added = /^rights:(\d{1,11}):([a-z.,]+)$/.exec(row.detail ?? "");
+  if (!added) return changed;
+  const from = new Date(Number(added[1]) * 1000);
+  const day = new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", {
+    dateStyle: "short",
+    timeZone: tz,
+  }).format(from);
+  const at = formatClock(from.toISOString(), tz, lang);
+  const names = rightsText(added[2], lang);
+  return `${changed} ${t(`From ${day} at ${at}: ${names}.`, `À partir du ${day} à ${at} : ${names}.`)}`;
+}
+
+function restartText(row: Said, lang: Locale): string | null {
+  const t = (en: string, fr: string) => tr(lang, { en, fr });
+  const name =
+    Array.isArray(row.args) && typeof row.args[1] === "string"
+      ? row.args[1]
+      : (/^restarted (.+)$/.exec(row.detail ?? "")?.[1] ?? null);
+  if (!name) return null;
+  if (row.state === "done")
+    return t(`Container ${name} restarted.`, `Conteneur ${name} redémarré.`);
+  if (row.state === "failed" && row.detail === "not_running")
+    return t(
+      `Container ${name} did not restart: it is not running a minute later.`,
+      `Le conteneur ${name} n'a pas redémarré : il ne tourne pas une minute après.`,
+    );
+  return null;
+}
+
+/** Un ordre suivi là où on l'a signé : la phrase entière quand l'ordre la porte, sinon son état et
+ * son issue. */
+export function followedText(row: OrderRow, lang: Locale, tz: string): string {
+  if (row.state === "done") {
+    if (row.act === "rights.change") return rightsChanged(row, lang, tz);
+    if (row.act === "containers.restart") {
+      const said = restartText(row, lang);
+      if (said) return said;
+    }
+  }
+  const state = (ORDER_STATES[row.state] ?? ORDER_STATES.queued)[lang];
+  const said = outcomeText(row, lang, tz);
+  return said
+    ? `${state}${lang === "fr" ? " : " : ": "}${inline(said)}.`
+    : `${state}.`;
+}
 
 /** Pourquoi un paquet n'a pas été mis à jour, dit de lui (`run_packages` du programme). */
 const PACKAGE_WHY: Record<string, { en: string; fr: string }> = {
@@ -164,7 +258,12 @@ export function orderText(
     const said = packagesText(row, packages, lang);
     if (said) return said;
   }
+  if (row.act === "containers.restart") {
+    const said = restartText(row, lang);
+    if (said) return said;
+  }
   if (row.state === "done") {
+    if (row.act === "rights.change") return rightsChanged(row, lang, tz);
     if (row.act === "access.open") return openText(row, lang, tz);
     if (row.act === "access.close") {
       const what = row.args === "telnet" ? "Telnet" : "SSH";
@@ -304,6 +403,19 @@ export function fulmarLine(
         );
   // L'issue de l'ordre, écrite juste après, dit la même chose.
   if (line.startsWith("SSH open until ")) return say(line, "ok", "echo");
+  if (/^[a-z.,]+ will be allowed on this NAS from /.test(line))
+    return say(line, "warning", "echo");
+  const allowed = /^([a-z.,]+) is now allowed on this NAS$/.exec(line);
+  if (allowed) {
+    const names = rightsText(allowed[1], lang);
+    return say(
+      t(
+        `Now allowed on this NAS: ${names}.`,
+        `Désormais permis sur ce NAS : ${names}.`,
+      ),
+      "warning",
+    );
+  }
   const known: Record<string, FulmarLine> = {
     "SSH closed, its time is over": say(
       t("SSH closed: its time is over.", "SSH refermé : l'heure est passée."),

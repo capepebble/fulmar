@@ -21,6 +21,7 @@ from nas_agent.deposit.store import TOKEN_TTL_S, DepositStore
 from nas_agent.dsm.gateway import (
     DsmError,
     DsmFirstReading,
+    DsmNeverLinked,
     DsmNoAnswer,
     DsmNotKept,
     DsmUnreachable,
@@ -283,6 +284,18 @@ def test_too_frequent_deposits_are_refused(store, clock):
     assert store.accept("nas00001", parse_vitals(vitals_body(seq=2))) == 429
     clock.t += 6
     assert store.accept("nas00001", parse_vitals(vitals_body(seq=3))) == 204
+
+
+def test_a_survey_soon_after_the_last_one_is_kept(store, clock):
+    """Telnet fermé 17 secondes après un relevé, essai réel du 2026-12-24 : le relevé d'après
+    l'ordre était refusé, et la console gardait « Telnet ouvert » jusqu'à dix minutes."""
+    store.authenticate(SECRET, store.issue("nas00001"))
+    assert store.accept("nas00001", parse_survey(survey_body(seq=1))) == 204
+    clock.t += 5
+    assert store.accept("nas00001", parse_survey(survey_body(seq=2))) == 429
+    clock.t += 12
+    assert store.ready("nas00001", "survey") == 204
+    assert store.accept("nas00001", parse_survey(survey_body(seq=3))) == 204
 
 
 def test_slow_reads_stay_until_new_ones_arrive(store, clock):
@@ -615,6 +628,17 @@ async def test_engine_gives_the_same_verdicts_from_a_deposit(
     assert from_deposit == direct
 
 
+async def test_a_bare_list_is_not_lost(store, clock):
+    # DSM répond aux prises réseau par une liste nue ; perdue de la 0.3.0 à la 0.6.0.
+    store.authenticate(SECRET, store.issue("nas00001"))
+    port = {"ifname": "eth0", "status": "connected"}
+    reads = [["Core.Network.Interface", "list", 1, {}, 1, [port]]]
+    store.accept("nas00001", parse_survey(survey_body(reads=reads)))
+    caller = DepositCaller(lambda: store.latest_survey("nas00001"), clock=clock)
+    got = await caller.call("SYNO.Core.Network.Interface", "list", max_version=1)
+    assert got == {"items": [port]}
+
+
 async def test_missing_reads_are_unknown_never_good(store, clock):
     store.authenticate(SECRET, store.issue("nas00001"))
     reads = [
@@ -816,6 +840,26 @@ async def test_a_nas_heard_from_but_not_yet_surveyed_is_on_its_first_reading(sto
         "nas00001", parse_survey(survey_body(reads=[["Core.System", "info", 3, {}, 1, {}]]))
     )
     assert await caller.call("SYNO.Core.System", "info", max_version=3) == {}
+
+
+async def test_a_nas_added_but_never_linked_is_not_said_down(store, clock, audit, settings):
+    """Vu le 2026-12-24, premier lancement rejoué : ajouté, son texte pas encore collé, un NAS se
+    disait en panne (« ne répond plus », « regardez s'il est allumé »)."""
+    store.authenticate(SECRET, store.issue("nas00001"))
+    caller = _first_caller(store, clock)
+    with pytest.raises(DsmNeverLinked):
+        await caller.call("SYNO.Core.System", "info", max_version=3)
+    engine = Engine(build_catalog(), caller, audit, settings)
+    for op, scope in (("system.info", "system:read"), ("audit.checks", "audit:checks")):
+        with pytest.raises(OpError) as err:
+            await run_op(engine, op, scope)
+        assert (err.value.code, err.value.status) == ("never_linked", 503)
+    # Un signe de lui, puis le silence : là, oui, il ne répond plus.
+    store.accept("nas00001", parse_vitals(vitals_body(seq=1)))
+    clock.t += 310
+    with pytest.raises(DsmUnreachable) as silent:
+        await caller.call("SYNO.Core.System", "info", max_version=3)
+    assert not isinstance(silent.value, DsmNeverLinked)
 
 
 async def test_a_refused_first_survey_is_not_on_its_way(store, clock):
@@ -1182,6 +1226,40 @@ def test_unanswered_order_expires(store, clock):
     assert store.recent_orders()[0]["targets"][0]["state"] == "expired"
 
 
+def test_an_order_never_taken_ends_at_its_time(store, clock):
+    """NAS muet quand on signe, revenu quatorze minutes plus tard : l'ordre partait encore, à la
+    faveur des cinq minutes laissées aux horloges des NAS (essai réel du 2026-12-24). Le hub a
+    écrit lui-même l'heure de fin : passé dix minutes, il ne l'envoie plus, et le dit."""
+    _queued(store, clock)
+    clock.t += 599
+    assert store.recent_orders()[0]["targets"][0]["state"] == "queued"
+    clock.t += 2
+    assert store.deliver("nas00001", TEXT) == []
+    assert store.recent_orders()[0]["targets"][0]["state"] == "expired"
+
+
+def test_an_order_taken_in_time_keeps_waiting_for_its_answer(store, clock):
+    _queued(store, clock)
+    clock.t += 590
+    assert len(store.deliver("nas00001", TEXT)) == 1
+    clock.t += 60
+    assert store.recent_orders()[0]["targets"][0]["state"] == "sent"
+
+
+def test_an_order_running_for_a_day_without_news_expires(store, clock):
+    """Un NAS éteint pendant l'action, ou son issue perdue : « en cours » ne reste pas pour
+    toujours ; une issue arrivée plus tard compte encore."""
+    _queued(store, clock)
+    store.deliver("nas00001", TEXT)
+    store.outcome("nas00001", OID, "running", None, "")
+    clock.t += 86400 - 60
+    assert store.recent_orders()[0]["targets"][0]["state"] == "running"
+    clock.t += 120
+    assert store.recent_orders()[0]["targets"][0]["state"] == "expired"
+    store.outcome("nas00001", OID, "done", None, "closed")
+    assert store.recent_orders()[0]["targets"][0]["state"] == "done"
+
+
 # La table des actions des programmes des actions 0.4.0 à 0.4.2, envoyée à la place de leur
 # empreinte (retour d'essai du 2026-12-21).
 FIRST_ACTIONS_TABLE = {
@@ -1237,3 +1315,11 @@ def test_a_recheck_waits_five_minutes_between_two_asks(store, clock):
     assert store.ask_again("nas00001") == 240
     clock.t += 240
     assert store.ask_again("nas00001") == 0
+
+
+def test_a_removed_nas_deposits_nothing_even_when_already_recognised(store):
+    """Reconnu, puis retiré pendant que son dépôt arrive (corps lent, relève en cours)."""
+    store.authenticate(SECRET, store.issue("nas00001"))
+    store.revoke("nas00001")
+    assert store.accept("nas00001", parse_survey(survey_body())) == 403
+    assert store._conn.execute("SELECT COUNT(*) FROM survey").fetchone() == (0,)

@@ -59,10 +59,6 @@ async function fleetEntries(
     status: nasState(nas),
     fictive: !nas.live,
     issues: issues.filter((i) => i.nas.id === nas.id).length,
-    waiting:
-      nas.agent.kind === "none" ||
-      nas.agent.kind === "pending" ||
-      (nas.agent.kind === "down" && nas.agent.lastReadAt === null),
   }));
 }
 

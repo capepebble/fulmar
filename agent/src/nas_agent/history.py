@@ -11,7 +11,7 @@ import math
 import os
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -116,6 +116,17 @@ class HistoryStore:
         self._conn = _open(path)
         self._lock = threading.Lock()
         self.status = SamplingStatus()
+        # La dernière minute de chaque série (heure, moyenne, nombre de relevés), tenue en
+        # mémoire : la chercher dans la base relisait toute la journée, 50 ms par NAS et par état
+        # à cent courbes (revue du 2026-12-23). Ce processus est le seul à écrire.
+        # SQLite rend les colonnes de la ligne qui porte le MAX (agrégat simple).
+        self._latest: dict[SeriesKey, tuple[int, float, int]] = {
+            (m, s): (ts, avg, n)
+            for m, s, ts, avg, n in self._conn.execute(
+                "SELECT metric, subject, MAX(ts), avg, n FROM samples WHERE tier = '1m'"
+                " GROUP BY metric, subject"
+            )
+        }
 
     def close(self) -> None:
         with self._lock:
@@ -133,6 +144,13 @@ class HistoryStore:
         if rows:
             with self._lock, transaction(self._conn):
                 self._conn.executemany(_UPSERT, rows)
+            minute = ts - ts % TIERS[0].step_s
+            for metric, subject, value in kept:
+                last_ts, avg, n = self._latest.get((metric, subject), (minute, 0.0, 0))
+                if minute > last_ts:
+                    avg, n = 0.0, 0
+                if minute >= last_ts:
+                    self._latest[(metric, subject)] = (minute, (avg * n + value) / (n + 1), n + 1)
         return len(kept)
 
     def prune(self, now: datetime) -> None:
@@ -143,16 +161,26 @@ class HistoryStore:
                 self._conn.execute(
                     "DELETE FROM samples WHERE tier = ? AND ts < ?", (tier.name, cutoff)
                 )
+        gone = ts - TIERS[0].retention_h * 3600 - TIERS[0].step_s
+        self._latest = {k: v for k, v in self._latest.items() if v[0] >= gone}
 
-    def read(self, tier: str, since: datetime) -> dict[SeriesKey, list[Point]]:
-        """Points d'un palier depuis le palier qui contient `since`, par série, dans l'ordre."""
+    def read(
+        self, tier: str, since: datetime, metrics: Collection[str] | None = None
+    ) -> dict[SeriesKey, list[Point]]:
+        """Points d'un palier depuis le palier qui contient `since`, par série, dans l'ordre ;
+        `metrics` : ces constantes-là seulement."""
+        if metrics is not None and not metrics:
+            return {}
         step = _BY_NAME[tier].step_s
         start = int(since.timestamp())
         start -= start % step
+        only = tuple(sorted(metrics)) if metrics is not None else ()
         rows = self._conn.execute(
-            "SELECT ts, metric, subject, avg, max, n FROM samples"
-            " WHERE tier = ? AND ts >= ? ORDER BY metric, subject, ts",
-            (tier, start),
+            "SELECT ts, metric, subject, avg, max, n FROM samples"  # noqa: S608 - des « ? » seuls
+            " WHERE tier = ? AND ts >= ?"
+            + (f" AND metric IN ({', '.join('?' * len(only))})" if only else "")
+            + " ORDER BY metric, subject, ts",
+            (tier, start, *only),
         ).fetchall()
         out: dict[SeriesKey, list[Point]] = {}
         for ts, metric, subject, avg, mx, n in rows:
@@ -161,9 +189,4 @@ class HistoryStore:
 
     def latest(self) -> dict[SeriesKey, tuple[datetime, float]]:
         """Dernier relevé d'une minute de chaque série."""
-        # SQLite rend les colonnes de la ligne qui porte le MAX (agrégat simple).
-        rows = self._conn.execute(
-            "SELECT metric, subject, MAX(ts), avg FROM samples WHERE tier = '1m'"
-            " GROUP BY metric, subject"
-        ).fetchall()
-        return {(m, s): (_instant(ts), avg) for m, s, ts, avg in rows}
+        return {k: (_instant(ts), avg) for k, (ts, avg, _n) in self._latest.items()}

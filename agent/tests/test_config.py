@@ -76,6 +76,9 @@ def test_audit_thresholds_of_the_2026_11_26_checks(tmp_path):
     assert (a.scrubbing_max_age_days, a.password_min_length) == (180, 10)
     assert (a.login_failures_warning, a.login_burst, a.mass_change_count) == (10, 20, 200)
     assert a.pc_backup_max_age_days == 7
+    assert (a.ssd_temperature_warning_c, a.ssd_temperature_failure_c) == (65, 75)
+    assert (a.certificate_renewed_min_days, a.scrubbing_scheduled_max_age_days) == (21, 400)
+    assert a.container_stopped_days == 30
 
 
 @pytest.mark.parametrize(
@@ -89,6 +92,9 @@ def test_audit_thresholds_of_the_2026_11_26_checks(tmp_path):
         "cpu_warning_pct = 101",
         "disk_temperature_warning_c = 65",  # au-dessus du seuil d'échec
         "unreachable_minutes = 0",
+        "ssd_temperature_warning_c = 80",  # au-dessus du seuil d'échec
+        "certificate_renewed_min_days = 0",
+        "container_stopped_days = 0",
         "login_burst = 0",
     ],
 )

@@ -164,7 +164,7 @@ export async function setLock(
     if (!gesture.ok) return { ok: false, reason: refusal(gesture, l) };
   }
   authStore().setLock(enabled);
-  console.log(`Verrou de la console ${enabled ? "rallumé" : "coupé"}.`);
+  console.log(`Console lock turned ${enabled ? "on" : "off"}.`);
   revalidatePath("/", "layout");
   return { ok: true };
 }
@@ -205,7 +205,7 @@ export async function setPasskeyRequired(
     store.rotateSessionKey();
   }
   console.log(
-    `Connexion : clé d'accès ${required ? "exigée" : "plus exigée"}.`,
+    `Sign-in: a passkey is ${required ? "now" : "no longer"} required.`,
   );
   revalidatePath("/", "layout");
   return { ok: true };

@@ -73,7 +73,7 @@ export function VolumeLimitLine({
         <span className="meta">{limitText(own, d, lang)}</span>
         <button
           type="button"
-          className="text-[var(--accent)] text-small"
+          className="hit text-[var(--accent-text)] text-small"
           aria-label={t(
             `Change the alert thresholds of ${name}`,
             `Modifier les seuils d'alerte de ${name}`,
@@ -128,7 +128,7 @@ export function VolumeLimitLine({
         {own ? (
           <button
             type="button"
-            className="mr-auto text-[var(--accent)] text-small"
+            className="mr-auto text-[var(--accent-text)] text-small"
             disabled={demo || busy}
             onClick={() => send({ warning: "", failure: "" })}
           >

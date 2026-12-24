@@ -885,3 +885,20 @@ def test_the_console_creates_and_revokes_an_ai_token(hub):
         assert listed[0]["revoked"] is True
         assert c.delete(f"{url}/nope", headers=headers(project)).status_code == 404
         assert c.get("/v1/fleet/ffff0000/tokens", headers=headers(project)).status_code == 404
+
+
+def test_the_hub_forgets_year_old_calls_when_it_starts(hub):
+    project, _pin = hub
+    runtime = build_runtime(project)
+    runtime.audit.clock = lambda: datetime(2024, 1, 1, tzinfo=UTC)
+    runtime.audit.record(
+        channel="rest", op="agent.fleet", token_id="t", client_ip="10.0.0.9", outcome="ok"
+    )
+    runtime.audit.clock = lambda: datetime.now(UTC)
+    with client_of(runtime):
+        for _ in range(100):
+            if not any(e.client_ip == "10.0.0.9" for e in runtime.audit.tail()):
+                break
+            time.sleep(0.02)
+    assert not any(e.client_ip == "10.0.0.9" for e in runtime.audit.tail())
+    assert runtime.audit.verify().ok

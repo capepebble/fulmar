@@ -31,6 +31,11 @@ def _smb1(s, r: Reads) -> Verdict:
                 en="SMB1 accepted. It is the door WannaCry and its kin use.",
             ),
         )
+    if smb.min_protocol is None:
+        return Verdict(
+            "unknown",
+            r.say(fr="Protocole SMB minimal illisible.", en="Minimum SMB protocol unreadable."),
+        )
     if smb.ntlmv1:
         return Verdict(
             "warning",
@@ -44,7 +49,7 @@ def _smb1(s, r: Reads) -> Verdict:
                 en="Turn NTLMv1 off (Control Panel, File Services, SMB, Advanced Settings).",
             ),
         )
-    level = smb.min_protocol or "?"
+    level = smb.min_protocol
     return Verdict(
         "ok",
         r.say(fr=f"SMB1 refusé, protocole minimal {level}.", en=f"SMB1 refused, minimum {level}."),
@@ -70,9 +75,28 @@ def _cleartext(s, r: Reads) -> Verdict:
             ),
             tuple(found),
         )
+    # AFP peut manquer (DSM l'abandonne) : son absence ne dit rien.
+    unread = [
+        name
+        for name, on in (
+            ("FTP", s.ftp and s.ftp.enabled),
+            ("rsync", s.rsync and s.rsync.enabled),
+            ("SNMP", s.snmp and s.snmp.enabled),
+        )
+        if on is None
+    ]
+    if len(unread) == 3:
+        return Verdict(
+            "unknown",
+            r.say(fr="Réglages de ces services illisibles.", en="Service settings unreadable."),
+        )
+    tail = f" ({', '.join(unread)} : " if r.lang == "fr" else f" ({', '.join(unread)}: "
     return Verdict(
         "ok",
-        r.say(fr="Aucun service ne transmet en clair.", en="No service sends in clear text."),
+        r.say(
+            fr="Aucun service ne transmet en clair" + (f"{tail}illisible)." if unread else "."),
+            en="No service sends in clear text" + (f"{tail}unreadable)." if unread else "."),
+        ),
     )
 
 
@@ -113,7 +137,7 @@ def _password_policy(s, r: Reads) -> Verdict:
                 en=f"minimum length {p.min_length or 0} (at least {limit} expected)",
             )
         )
-    if not p.exclude_common:
+    if p.exclude_common is False:
         gaps.append(r.say(fr="mots de passe courants acceptés", en="common passwords accepted"))
     if gaps:
         return Verdict(
@@ -123,6 +147,14 @@ def _password_policy(s, r: Reads) -> Verdict:
                 en="DSM accepts passwords that are too easy.",
             ),
             tuple(gaps),
+        )
+    if p.exclude_common is None:
+        return Verdict(
+            "unknown",
+            r.say(
+                fr="DSM ne dit pas s'il refuse les mots de passe courants.",
+                en="DSM does not say whether it refuses common passwords.",
+            ),
         )
     return Verdict(
         "ok",

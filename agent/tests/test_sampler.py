@@ -76,7 +76,7 @@ def test_sampled_ops_are_simple_reads_of_the_catalog():
 
 async def test_values_from_the_recorded_responses(audit, settings, store, wall):
     sampler = sampler_for(REAL, audit, settings, store, wall)
-    assert await sampler.sample_once() == 34
+    assert await sampler.sample_once() == 35
     minute = T0.replace(second=0)
     values = {key: value for key, (at, value) in store.latest().items() if at == minute}
     assert values == {
@@ -115,6 +115,7 @@ async def test_values_from_the_recorded_responses(audit, settings, store, wall):
         ("disk_reallocated", "sata1"): 0.0,
         ("disk_pending", "sata1"): 0.0,
         ("disk_uncorrectable", "sata1"): 0.0,
+        ("disk_crc", "sata1"): 0.0,
     }
     assert store.status.last_sample_at == T0 and store.status.failing == {}
     # Le relevé ne journalise pas chaque lecture.

@@ -1,3 +1,4 @@
+import { Cable } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { TextWatch } from "@/components/nas/text-watch";
@@ -75,16 +76,14 @@ function tabsFor(nas: Nas, lang: Locale): TabItem[] {
       ? { count: failedTasks, tone: "crit" as const }
       : {}),
   }));
-  return nas.agent.kind === "none"
-    ? read
-    : [
-        ...read,
-        {
-          href: nasSettingsHref(nas.id),
-          label: SETTINGS_LABEL[lang],
-          action: true,
-        },
-      ];
+  return [
+    ...read,
+    {
+      href: nasSettingsHref(nas.id),
+      label: SETTINGS_LABEL[lang],
+      action: true,
+    },
+  ];
 }
 
 /** Ce qu'il faut faire, en haut de la page du NAS, là où l'on regarde : une tâche d'une version
@@ -136,9 +135,60 @@ async function TaskNotice({
         </div>
       </div>
     );
-  const silent = state.lastAt === null && state.refused === null;
+  // Jamais relié : le geste qui manque, dit comme une étape à finir et non comme une panne. Avant,
+  // la page parlait d'un « nouveau texte » à mettre « à la place de l'ancien » (2026-12-24).
+  if (state.lastAt === null)
+    return (
+      <section
+        aria-labelledby="a-relier"
+        className="card flex gap-4 p-[18px] max-md:flex-col md:gap-5 md:p-6"
+      >
+        <TextWatch nasId={nasId} />
+        <span
+          className="flex size-11 flex-none items-center justify-center rounded-full bg-accent-bg text-accent"
+          aria-hidden="true"
+        >
+          <Cable className="size-5" />
+        </span>
+        <div className="flex min-w-0 max-w-[68ch] flex-col items-start gap-3">
+          <div>
+            <h2
+              className="m-0 font-semibold text-head leading-[1.25] tracking-[-0.016em]"
+              id="a-relier"
+            >
+              {t(`${name} is not linked yet`, `${name} n'est pas encore relié`)}
+            </h2>
+            <p className="m-0 mt-1 text-body text-fg-2">
+              {t(
+                "One gesture is left, in its DSM: paste its text in a boot-up task, then run the task. This page fills in by itself as soon as the NAS answers.",
+                "Il reste un geste, dans son DSM : coller son texte dans une tâche de démarrage, puis exécuter la tâche. Cette page se remplit d'elle-même dès que le NAS répond.",
+              )}
+            </p>
+          </div>
+          {state.refused ? (
+            <p role="alert" className="m-0 text-body text-crit-text">
+              {t(
+                `The hub received something from this NAS and refused it (${state.refused.kind}, code ${state.refused.code}). Prepare its text again.`,
+                `Le hub a reçu un dépôt de ce NAS et l'a refusé (${state.refused.kind}, code ${state.refused.code}). Préparez de nouveau son texte.`,
+              )}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={`${nasSettingsHref(nasId)}#remplacer`}
+              className="btn btn-primary"
+            >
+              {t("Prepare its text again", "Préparer de nouveau son texte")}
+            </Link>
+            <Link href={`${nasSettingsHref(nasId)}#liaison`} className="btn">
+              {t("Pasted, and nothing arrives?", "Collé, et rien n'arrive ?")}
+            </Link>
+          </div>
+        </div>
+      </section>
+    );
   const older = state.textCurrent === false;
-  if (!waiting && !silent && !older) return null;
+  if (!waiting && !older) return null;
   const at = (iso: string | null) =>
     iso
       ? new Intl.DateTimeFormat(INTL_TAG[lang], { timeStyle: "short" }).format(
@@ -171,29 +221,17 @@ async function TaskNotice({
             ),
             t("Replace the text", "Remplacer le texte"),
           ]
-        : older
-          ? [
-              t(
-                `${name} needs a new text, once`,
-                `${name} attend un nouveau texte, une seule fois`,
-              ),
-              t(
-                "Its task in DSM comes from an earlier version of Fulmar. Prepare the new text here, paste it in place of the old one in the same task, then Run the task. Two minutes; afterwards, updates need nothing in DSM.",
-                "Sa tâche dans DSM vient d'une version précédente de Fulmar. Préparez le nouveau texte ici, collez-le à la place de l'ancien dans la même tâche, puis exécutez la tâche. Deux minutes ; ensuite, les mises à jour ne demandent plus rien dans DSM.",
-              ),
-              t("Replace the text", "Remplacer le texte"),
-            ]
-          : [
-              t(
-                `Nothing received from ${name} yet`,
-                `Rien reçu de ${name} pour l'instant`,
-              ),
-              t(
-                "Was the task run in DSM? Through Tailscale, DSM must be allowed to connect out (one boot-up task, see “Nothing arriving?” in Access) and the deposit address must be the hub's 100.x address.",
-                "La tâche a-t-elle été exécutée dans DSM ? Par Tailscale, DSM doit pouvoir se connecter vers le tailnet (une tâche de démarrage, voir « Rien n'arrive ? » dans Accès) et l'adresse de dépôt doit être l'adresse en 100.x du hub.",
-              ),
-              t("Replace the text", "Remplacer le texte"),
-            ];
+        : [
+            t(
+              `${name} needs a new text, once`,
+              `${name} attend un nouveau texte, une seule fois`,
+            ),
+            t(
+              "Its task in DSM comes from an earlier version of Fulmar. Prepare the new text here, paste it in place of the old one in the same task, then Run the task. Two minutes; afterwards, updates need nothing in DSM.",
+              "Sa tâche dans DSM vient d'une version précédente de Fulmar. Préparez le nouveau texte ici, collez-le à la place de l'ancien dans la même tâche, puis exécutez la tâche. Deux minutes ; ensuite, les mises à jour ne demandent plus rien dans DSM.",
+            ),
+            t("Replace the text", "Remplacer le texte"),
+          ];
   return (
     <div
       role="status"
@@ -248,7 +286,7 @@ async function NasHeader({ params }: { params: NasParams }) {
         className="meta flex items-center gap-1.5"
         aria-label={t("Breadcrumb", "Fil d'Ariane")}
       >
-        <Link href="/" className="text-fg-3">
+        <Link href="/" className="hit text-fg-3">
           {t("Fleet", "Le parc")}
         </Link>
         <span aria-hidden="true">/</span>
@@ -296,7 +334,7 @@ async function NasHeader({ params }: { params: NasParams }) {
               <>
                 <Link
                   href={`/?group=folder&folder=${nas.folder.id}`}
-                  className="text-fg-2"
+                  className="hit text-fg-2"
                 >
                   {nas.folder.name}
                 </Link>

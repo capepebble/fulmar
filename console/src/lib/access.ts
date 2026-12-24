@@ -148,3 +148,18 @@ export function passwordAccess(r: PasswordRequest): PasswordDecision {
         : `/sign-in?next=${encodeURIComponent(r.path)}`,
   };
 }
+
+/** Où revenir après la connexion : une page de la console, jamais une adresse d'un autre site.
+ * L'adresse se lit comme un navigateur la lirait (il retire tabulations et sauts de ligne, et
+ * prend « \\ » pour « / ») : « /⇥/ailleurs.example » menait ailleurs (revue du 2026-12-24). */
+export function safeNext(value: unknown): string {
+  if (typeof value !== "string" || !value.startsWith("/")) return "/";
+  const here = "https://console.invalid";
+  try {
+    const url = new URL(value, here);
+    if (url.origin !== here || url.pathname.startsWith("//")) return "/";
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return "/";
+  }
+}

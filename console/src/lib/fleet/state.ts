@@ -10,6 +10,7 @@ export type NasState =
   | "denied"
   | "agent_down"
   | "warning"
+  | "unlinked"
   | "unknown"
   | "pending"
   | "ok";
@@ -21,6 +22,7 @@ export const NAS_STATE_ORDER: NasState[] = [
   "denied",
   "agent_down",
   "warning",
+  "unlinked",
   "unknown",
   "pending",
   "ok",
@@ -32,6 +34,7 @@ export const NAS_STATE_LABEL: Record<NasState, Texts> = {
   denied: { en: "Access denied", fr: "Accès refusé" },
   agent_down: { en: "Agent unreachable", fr: "Agent injoignable" },
   warning: { en: "Warning", fr: "À surveiller" },
+  unlinked: { en: "Not linked yet", fr: "Pas encore relié" },
   unknown: { en: "Unknown", fr: "Inconnu" },
   pending: { en: "First reading under way", fr: "Premier relevé en cours" },
   ok: { en: "OK", fr: "OK" },
@@ -65,7 +68,8 @@ export function checksStatus(nas: Nas): Status {
 
 export function nasState(nas: Nas): NasState {
   switch (nas.agent.kind) {
-    case "none":
+    case "unlinked":
+      return "unlinked";
     case "down":
       return "offline";
     case "denied":
@@ -119,13 +123,12 @@ export function checkCounts(nas: Nas): {
 export function sidebarMark(
   status: NasState,
   issues: number,
-  waiting: boolean,
 ):
   | { kind: "count"; n: number }
   | { kind: "word"; word: "offline" | "waiting" }
   | null {
-  if (status === "pending") return { kind: "word", word: "waiting" };
-  if (status === "offline")
-    return { kind: "word", word: waiting ? "waiting" : "offline" };
+  if (status === "pending" || status === "unlinked")
+    return { kind: "word", word: "waiting" };
+  if (status === "offline") return { kind: "word", word: "offline" };
   return issues ? { kind: "count", n: issues } : null;
 }

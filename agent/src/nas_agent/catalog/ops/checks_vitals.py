@@ -11,7 +11,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 
-from nas_agent.catalog.ops.checks_base import Reads, Spec, Verdict, minutes_text, pair, plural
+from nas_agent.catalog.ops.checks_base import (
+    Reads,
+    Spec,
+    Verdict,
+    hours_between,
+    minutes_text,
+    pair,
+    plural,
+)
 from nas_agent.i18n import Lang, Text, say
 
 WINDOW = timedelta(minutes=15)
@@ -19,6 +27,8 @@ WINDOW = timedelta(minutes=15)
 _MIN_SAMPLES = 5
 # Codes du relevé qui disent que DSM ne répond plus, ou ne doit plus être écouté.
 _SILENT = {"dsm_unreachable", "dsm_certificate"}
+# Ajouté au hub, jamais relié : ni joignable, ni en panne (revue du 2026-12-24).
+NEVER_LINKED = "never_linked"
 _CORE_READS = ("system.utilization", "system.info", "storage.overview")
 # Codes de sortie d'un arrêt voulu : 0 (propre), 137 (SIGKILL de docker stop), 143 (SIGTERM).
 _CLEAN_EXITS = {0, 137, 143}
@@ -85,10 +95,16 @@ def _temperature(info, r: Reads) -> Verdict:
         temp = disk.temperature_c
         if not temp or temp <= 0:
             continue
-        if temp >= limits.disk_temperature_failure_c:
+        # Un SSD travaille plus chaud qu'un disque dur : ses fabricants l'admettent jusqu'à 70 °C.
+        warn_at, fail_at = (
+            (limits.ssd_temperature_warning_c, limits.ssd_temperature_failure_c)
+            if disk.ssd
+            else (limits.disk_temperature_warning_c, limits.disk_temperature_failure_c)
+        )
+        if temp >= fail_at:
             status = "failed"
-        elif temp >= limits.disk_temperature_warning_c and status != "failed":
-            status = "warning"
+        elif temp >= warn_at:
+            status = "warning" if status != "failed" else status
         else:
             continue
         hot.append(pair(r, disk.name or disk.id or "?", f"{temp} °C"))
@@ -102,8 +118,8 @@ def _temperature(info, r: Reads) -> Verdict:
             status = "warning"
     if hot:
         return Verdict(status, _hot_headline(r, len(hot), disks, max(readings)), tuple(hot))
-    temps = [d.temperature_c for d in getattr(storage, "disks", None) or [] if d.temperature_c]
-    hottest = max(temps, default=None)
+    temps = [d.temperature_c or 0 for d in getattr(storage, "disks", None) or []]
+    hottest = max((t for t in temps if t > 0), default=None)
     parts = []
     if system:
         parts.append(r.say(fr=f"système à {system} °C", en=f"system at {system} °C"))
@@ -111,7 +127,9 @@ def _temperature(info, r: Reads) -> Verdict:
         parts.append(
             r.say(fr=f"disque le plus chaud à {hottest} °C", en=f"hottest disk at {hottest} °C")
         )
-    text = ", ".join(parts) if parts else r.say(fr="aucune lue", en="none read")
+    if not parts:
+        return Verdict("unknown", r.say(fr="Aucune température lue.", en="No temperature read."))
+    text = ", ".join(parts)
     return Verdict("ok", r.say(fr=f"Températures normales : {text}.", en=f"Normal: {text}."))
 
 
@@ -124,6 +142,22 @@ def silence(
     bloc 1 (2026-12-08), le hub ne lit plus DSM lui-même : `dsm_unreachable` dit qu'aucun relevé
     n'arrive de la tâche « Fulmar » du NAS (lecteur des dépôts).
     """
+    failing = list(failing)
+    if any(op in _CORE_READS and code == NEVER_LINKED for op, code, _ in failing):
+        return Verdict(
+            "unknown",
+            say(
+                lang,
+                fr="Pas encore relié : son texte n'a pas encore été exécuté dans DSM.",
+                en="Not linked yet: its text has not run in DSM.",
+            ),
+            advice=say(
+                lang,
+                fr="Coller son texte dans le Planificateur de tâches de DSM, puis exécuter la "
+                "tâche.",
+                en="Paste its text in DSM’s Task Scheduler, then run the task.",
+            ),
+        )
     silent = [(code, since) for op, code, since in failing if op in _CORE_READS and code in _SILENT]
     if not silent:
         return Verdict(
@@ -171,8 +205,21 @@ def _reachable(_info, r: Reads) -> Verdict:
         return Verdict(
             "ok", r.say(fr="Le NAS envoie ses relevés.", en="The NAS sends its readings.")
         )
-    failing = ((op, f.code, f.since) for op, f in r.history.status.failing.items())
+    # Un rapport qui se lit vient d'un relevé : « jamais relié » date alors de la lecture d'avant.
+    failing = (
+        (op, f.code, f.since)
+        for op, f in r.history.status.failing.items()
+        if f.code != NEVER_LINKED
+    )
     return silence(failing, r.now, r.limits.unreachable_minutes, r.lang)
+
+
+def _long_gone(x, r: Reads) -> bool:
+    """Arrêté depuis plus d'un mois : un conteneur que personne n'a relancé ne manque à personne,
+    et certains sortent avec un code quand on les arrête (portainer, 2 ; vu sur un vrai NAS)."""
+    at = datetime.fromisoformat(x.finished_at) if x.finished_at else None
+    hours = hours_between(r.now, at)
+    return hours is not None and hours / 24 > r.limits.container_stopped_days
 
 
 def _containers(c, r: Reads) -> Verdict:
@@ -180,6 +227,7 @@ def _containers(c, r: Reads) -> Verdict:
         return Verdict("ok", r.say(fr="Aucun conteneur.", en="No container."))
     failed: list[str] = []
     warned: list[str] = []
+    old = 0
     for x in c.containers:
         if x.state == "restarting":
             failed.append(pair(r, x.name, r.say(fr="redémarre en boucle", en="restart loop")))
@@ -190,6 +238,9 @@ def _containers(c, r: Reads) -> Verdict:
                 pair(r, x.name, r.say(fr="tué, mémoire épuisée", en="killed, out of memory"))
             )
         elif x.state in ("exited", "dead") and x.exit_code not in _CLEAN_EXITS:
+            if _long_gone(x, r):
+                old += 1
+                continue
             code = x.exit_code if x.exit_code is not None else "?"
             warned.append(
                 pair(r, x.name, r.say(fr=f"arrêté seul (code {code})", en=f"stopped (code {code})"))
@@ -205,13 +256,14 @@ def _containers(c, r: Reads) -> Verdict:
             tuple(failed + warned),
             levels=("failed",) * len(failed) + ("warning",) * len(warned),
         )
-    total, running = c.summary.total, c.summary.running
+    total, running, days = c.summary.total, c.summary.running, r.limits.container_stopped_days
     return Verdict(
         "ok",
         r.say(
             fr=f"{plural(total, 'conteneur', 'conteneurs')}, {running} en marche, aucun en "
-            "difficulté.",
-            en=f"{plural(total, 'container', 'containers')}, {running} running, none in trouble.",
+            "difficulté." + (f" {old} à l'arrêt depuis plus de {days} jours." if old else ""),
+            en=f"{plural(total, 'container', 'containers')}, {running} running, none in trouble."
+            + (f" {old} stopped for over {days} days." if old else ""),
         ),
     )
 
@@ -300,11 +352,13 @@ SPECS = (
         ("system.info", "storage.overview"),
         lambda t, lang: say(
             lang,
-            fr=f"Disques sous {t.disk_temperature_warning_c} °C (échec à "
-            f"{t.disk_temperature_failure_c} °C), système sous "
+            fr=f"Disques durs sous {t.disk_temperature_warning_c} °C (échec à "
+            f"{t.disk_temperature_failure_c} °C), SSD sous {t.ssd_temperature_warning_c} °C (échec "
+            f"à {t.ssd_temperature_failure_c} °C), système sous "
             f"{t.system_temperature_warning_c} °C.",
-            en=f"Disks below {t.disk_temperature_warning_c} °C (failure at "
-            f"{t.disk_temperature_failure_c} °C), system below "
+            en=f"Hard disks below {t.disk_temperature_warning_c} °C (failure at "
+            f"{t.disk_temperature_failure_c} °C), SSDs below {t.ssd_temperature_warning_c} °C "
+            f"(failure at {t.ssd_temperature_failure_c} °C), system below "
             f"{t.system_temperature_warning_c} °C.",
         ),
         Text(
@@ -319,10 +373,12 @@ SPECS = (
         Text(fr="Conteneurs", en="Containers"),
         "medium",
         ("containers.list",),
-        lambda _t, lang: say(
+        lambda t, lang: say(
             lang,
-            fr="Aucun conteneur en boucle, en mauvaise santé ou arrêté seul.",
-            en="No container looping, unhealthy or stopped on its own.",
+            fr="Aucun conteneur en boucle, en mauvaise santé, ni arrêté seul depuis moins de "
+            f"{t.container_stopped_days} jours.",
+            en="No container looping, unhealthy, or stopped on its own in the last "
+            f"{t.container_stopped_days} days.",
         ),
         Text(
             fr="Ouvrir le journal du conteneur dans Container Manager et corriger la cause "

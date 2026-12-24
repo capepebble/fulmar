@@ -22,6 +22,11 @@ const ACTS: Record<string, { en: string; fr: string }> = {
   "packages.update": { en: "Update packages", fr: "Mettre à jour les paquets" },
   "access.close": { en: "Close access", fr: "Fermer un accès" },
   "access.open": { en: "Open SSH", fr: "Ouvrir SSH" },
+  "containers.restart": {
+    en: "Restart a container",
+    fr: "Redémarrer un conteneur",
+  },
+  "rights.change": { en: "Change rights", fr: "Changer les droits" },
 };
 
 export function OrderOutcomes({
@@ -51,7 +56,10 @@ export function OrderOutcomes({
         id="ordres"
         title={t("Signed orders", "Ordres signés")}
         meta={
-          <Link href={`/nas/${nas}/activity`} className="text-[var(--accent)]">
+          <Link
+            href={`/nas/${nas}/activity`}
+            className="text-[var(--accent-text)]"
+          >
             {t(
               "All that Fulmar did on this NAS",
               "Tout ce que Fulmar a fait sur ce NAS",

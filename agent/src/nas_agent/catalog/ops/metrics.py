@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from nas_agent.catalog.model import OpContext, Operation
 from nas_agent.history import TIERS, HistoryStore, tier_named
@@ -38,6 +38,7 @@ METRICS: dict[str, tuple[Unit, bool]] = {
     "disk_reallocated": ("count", True),
     "disk_pending": ("count", True),
     "disk_uncorrectable": ("count", True),
+    "disk_crc": ("count", True),
 }
 Metric = Literal[
     "cpu_pct",
@@ -63,6 +64,7 @@ Metric = Literal[
     "disk_reallocated",
     "disk_pending",
     "disk_uncorrectable",
+    "disk_crc",
 ]
 
 
@@ -79,6 +81,20 @@ class HistoryParams(BaseModel):
         description="Window in hours up to now, at most the tier's retention. Default: 1 h for "
         "1m, 24 h for 20m, 7 days for 120m, 30 days for 480m.",
     )
+    metrics: str | None = Field(
+        None,
+        max_length=600,
+        description="Only these metrics, separated by commas (cpu_pct,temperature_c). "
+        "Default: all of them, which is long over many days.",
+    )
+
+    @field_validator("metrics")
+    @classmethod
+    def _known(cls, value: str | None) -> str | None:
+        unknown = set(value.split(",")) - set(METRICS) if value is not None else None
+        if unknown:
+            raise ValueError("unknown metric; known: " + ", ".join(METRICS))
+        return value
 
     @model_validator(mode="after")
     def _within_retention(self) -> HistoryParams:
@@ -175,7 +191,8 @@ def _history(ctx: OpContext, _responses) -> MetricsHistory:
     since = until - timedelta(hours=params.hours or tier.default_h)
     with_storage = "storage:read" in ctx.principal.scopes
     store = ctx.history
-    points = store.read(tier.name, since) if store else {}
+    only = params.metrics.split(",") if params.metrics is not None else None
+    points = store.read(tier.name, since, only) if store else {}
     latest = store.latest() if points and store else {}
     series = []
     for metric, (unit, storage) in METRICS.items():

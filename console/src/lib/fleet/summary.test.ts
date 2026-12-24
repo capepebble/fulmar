@@ -19,6 +19,8 @@ function nasIn(state: NasState, i = 0): Nas {
       });
     case "pending":
       return makeNas({ id, agent: { kind: "pending" }, checks: [] });
+    case "unlinked":
+      return makeNas({ id, agent: { kind: "unlinked" }, checks: [] });
     case "ok":
       return makeNas({ id, checks: [makeCheck()] });
     default:
@@ -49,6 +51,7 @@ describe("phrase du parc", () => {
       ["failed", "pending", "ok"],
       "1 NAS sur 3 demande votre attention · 1 en échec · 1 en premier relevé",
     ],
+    [["ok", "unlinked"], "1 NAS sur 2 demande votre attention · 1 à relier"],
     [[], "Aucun NAS"],
   ] as [NasState[], string][])("phrase du parc %j", (states, sentence) =>
     expect(
@@ -65,10 +68,12 @@ describe("chiffres du parc", () => {
 
   test("NAS en ligne : tous les NAS", () => {
     const s = fleetStats(
-      ["ok", "offline", "ok"].map((x, i) => nasIn(x as NasState, i)),
+      ["ok", "offline", "ok", "unlinked"].map((x, i) =>
+        nasIn(x as NasState, i),
+      ),
       NOW,
     );
-    expect(s.online).toEqual({ n: 2, total: 3 });
+    expect(s.online).toEqual({ n: 2, total: 4 });
   });
 
   test("contrôles et sauvegardes ne comptent que les NAS avec agent", () => {
@@ -81,7 +86,7 @@ describe("chiffres du parc", () => {
           makeCheck({ id: "c", status: "warning", severity: "info" }),
         ],
       }),
-      makeNas({ id: "z", agent: { kind: "none" } }),
+      makeNas({ id: "z", agent: { kind: "unlinked" } }),
       makeNas({
         id: "d",
         agent: { kind: "down", reason: "x", lastReadAt: null },

@@ -32,6 +32,7 @@ import type {
   SynologyInfo,
   VaultInfo,
 } from "@/lib/fleet/types";
+import { plainName } from "@/lib/format";
 import { historyVitals, keepsHistory } from "./history-map";
 import {
   bytes,
@@ -379,7 +380,7 @@ function securityFrom(
   const rows: SecuritySetting[] = [
     {
       label: tr(lang, { en: "Firewall", fr: "Pare-feu" }),
-      state: st("access.firewall", fw.enabled ? "ok" : "failed"),
+      state: st("access.firewall", fw.enabled ? "ok" : "warning"),
       value: fw.enabled
         ? `${on}${
             fw.profile && fw.profile !== "default"
@@ -729,13 +730,15 @@ function systemFrom(
           hostname: net.hostname ?? null,
           gateway: net.gateway?.address ?? null,
           dns: net.dns_servers ?? [],
-          interfaces: (net.interfaces ?? []).map((i) => ({
-            name: i.name ?? "–",
-            kind: i.kind ?? null,
-            connected: i.connected ?? null,
-            address: i.address ?? null,
-            speedMbps: i.speed_mbps ?? null,
-          })),
+          interfaces: (net.interfaces ?? [])
+            .filter((i) => i.kind !== "pppoe" || i.connected)
+            .map((i) => ({
+              name: i.name ?? "–",
+              kind: i.kind ?? null,
+              connected: i.connected ?? null,
+              address: i.connected === false ? null : (i.address ?? null),
+              speedMbps: i.speed_mbps ?? null,
+            })),
         }
       : null,
   };
@@ -771,6 +774,15 @@ export function pendingNas(agent: AgentConfig, why: string, lang: Locale): Nas {
     problem: why,
     checks: unknownChecks(why, lang),
   };
+}
+
+/** Un NAS ajouté au hub, dont le texte n'a pas encore tourné dans DSM. */
+export function unlinkedNas(
+  agent: AgentConfig,
+  why: string,
+  lang: Locale,
+): Nas {
+  return { ...pendingNas(agent, why, lang), agent: { kind: "unlinked" } };
 }
 
 /** Un NAS dont l'agent ne répond pas (ou refuse la console) : rien d'inventé, tout est
@@ -955,6 +967,7 @@ function containersFrom(reads: AgentReads): AgentContainer[] | null {
   if (!list) return null;
   return list.map((c) => ({
     name: c.name,
+    own: c.own === true,
     image: c.image ?? null,
     project: c.project ?? null,
     state: c.state ?? null,
@@ -992,6 +1005,9 @@ export function mapNas(
     );
     if (!denied && arriving && !arriving.ok)
       return pendingNas(agent, arriving.reason[lang], lang);
+    const never = failed.find((r) => r && !r.ok && r.code === "never_linked");
+    if (!denied && never && !never.ok)
+      return unlinkedNas(agent, never.reason[lang], lang);
     const first = denied ?? failed[0];
     return {
       ...offlineNas(
@@ -1078,7 +1094,7 @@ export function mapNas(
         level: e.level === "warning" || e.level === "error" ? "warning" : "ok",
         source,
         who: e.account ?? "–",
-        text: e.event ?? "",
+        text: plainName(e.event ?? ""),
         ...fulmarEvent(e, packages, lang, tz),
       });
     }
@@ -1094,7 +1110,7 @@ export function mapNas(
       level: e.action?.toLowerCase() === "delete" ? "warning" : "ok",
       source: "files",
       who: e.account ?? "–",
-      text: fileEventText(e, lang),
+      text: plainName(fileEventText(e, lang)),
     });
   }
   const logging = files?.logging;
@@ -1243,7 +1259,7 @@ export function mapNas(
             : count
               ? tr(lang, {
                   en: `${count} ${count === 1 ? "snapshot" : "snapshots"}, ${snap?.scheduled ? "scheduled" : "not scheduled"}`,
-                  fr: `${count} ${count > 1 ? "instantanés" : "instantané"}, ${snap?.scheduled ? "planifiés" : "non planifiés"}`,
+                  fr: `${count} instantané${count > 1 ? "s" : ""}, ${snap?.scheduled ? "" : "non "}planifié${count > 1 ? "s" : ""}`,
                 })
               : snap?.scheduled
                 ? tr(lang, { en: "none, scheduled", fr: "aucun, planifiés" })

@@ -793,7 +793,7 @@ function base(lang: Locale, now: Date): DemoBase[] {
             t({ en: "Telnet off.", fr: "Telnet coupé." }),
           ],
           "access.firewall": [
-            "failed",
+            "warning",
             t({ en: "Firewall off.", fr: "Pare-feu coupé." }),
           ],
           "access.auto_block": [
@@ -1040,7 +1040,7 @@ function base(lang: Locale, now: Date): DemoBase[] {
         {
           name: officeDomain,
           issuer: "Let's Encrypt",
-          ...until(21),
+          ...until(14),
           services: 3,
           isDefault: true,
         },
@@ -1217,13 +1217,13 @@ function base(lang: Locale, now: Date): DemoBase[] {
           "certificates.validity": [
             "warning",
             t({
-              en: "A certificate expires in 21 days.",
-              fr: "Un certificat expire dans 21 jours.",
+              en: "A certificate expires in 14 days.",
+              fr: "Un certificat expire dans 14 jours.",
             }),
             [
               t({
-                en: `${officeDomain}: expires in 21 days`,
-                fr: `${officeDomain} : expire dans 21 jours`,
+                en: `${officeDomain}: expires in 14 days`,
+                fr: `${officeDomain} : expire dans 14 jours`,
               }),
             ],
           ],

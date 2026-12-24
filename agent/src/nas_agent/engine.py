@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
+from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, ValidationError
 
@@ -27,11 +28,12 @@ from nas_agent.catalog.model import (
     OpRefused,
     SubResult,
 )
-from nas_agent.config import AuditThresholds, Settings
+from nas_agent.config import AuditThresholds, NotifySettings, Settings
 from nas_agent.dsm.gateway import (
     DsmCaller,
     DsmError,
     DsmFirstReading,
+    DsmNeverLinked,
     DsmNoAnswer,
     DsmNotKept,
     DsmUnreachable,
@@ -137,7 +139,9 @@ class Engine:
         # Un échec gardé, avec le relevé servi à ce moment-là (un relevé neuf l'efface).
         self._failures: dict[str, tuple[float, Exception, Any]] = {}
         self._answered_at: float | None = None
-        self._locks: dict[str, asyncio.Lock] = {}
+        # Un verrou ne vit que le temps d'un appel : la clé d'un appel à fenêtre change chaque
+        # minute, et chacune laissait le sien (revue du 2026-12-23).
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._throttle_logged: dict[str, float] = {}
         # Module relay, posé par l'assemblage (opérations devices.*).
         self.relay: Any = None
@@ -165,6 +169,10 @@ class Engine:
     def set_aside(self, aside: Aside) -> None:
         """Ce que la console met de côté sur ce NAS, appliqué sans redémarrer."""
         self._settings = replace(self._settings, aside=aside)
+
+    def set_alerts(self, notify: NotifySettings, language: str) -> None:
+        """Les canaux d'alerte et leur langue, réglés depuis la console, sans redémarrer."""
+        self._settings = replace(self._settings, notify=notify, language=language)
 
     def _record(self, **fields: Any) -> None:
         try:
@@ -274,6 +282,14 @@ class Engine:
                 "first_reading",
                 503,
                 "This NAS was just linked: its first full reading is on its way (about a minute).",
+                outcome="error",
+            ) from None
+        except DsmNeverLinked:
+            raise deny(
+                "never_linked",
+                503,
+                "This NAS was added but has never reported: paste its text in DSM, then run the "
+                "task.",
                 outcome="error",
             ) from None
         except (DsmUnreachable, TimeoutError):
@@ -483,7 +499,8 @@ class Engine:
                 and self._clock() - failure[0] < _FAILURE_TTL
                 and failure[2] == generation
             ):
-                raise failure[1]
+                # Sans la pile de l'échec d'origine : redite, elle s'allongerait à chaque fois.
+                raise failure[1].with_traceback(None)
             try:
                 data = await self._dsm.call(
                     call.api,
@@ -496,7 +513,10 @@ class Engine:
             except (DsmUnreachable, DsmError) as exc:
                 # Un refus gardé pour la transformation n'est pas une panne à retenir.
                 if not (call.keep_error and isinstance(exc, DsmError)):
-                    self._failures[key] = (self._clock(), exc, generation)
+                    now = self._clock()
+                    for old in [k for k, f in self._failures.items() if now - f[0] >= _FAILURE_TTL]:
+                        del self._failures[old]
+                    self._failures[key] = (now, exc, generation)
                 raise
             self._failures.pop(key, None)
             self._answered_at = self._clock()

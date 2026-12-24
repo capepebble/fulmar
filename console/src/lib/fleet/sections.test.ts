@@ -23,12 +23,10 @@ describe("les sections de la page d'un NAS", () => {
       "backups",
     ));
 
-  test("sans agent : ce qu'on sait sans lui", () =>
-    expect(nasSections(makeNas({ agent: { kind: "none" } }))).toEqual([
+  test("jamais relié : rien à lire encore", () =>
+    expect(nasSections(makeNas({ agent: { kind: "unlinked" } }))).toEqual([
       "vitals",
       "todo",
-      "storage",
-      "system",
     ]));
 
   test("muet et sans rien de gardé : pas d'onglets vides", () => {

@@ -35,7 +35,7 @@ describe("depuis quand", () => {
         TZ,
         "fr",
       ),
-    ).toBe("vu à 8:00");
+    ).toBe("signalé à 8:00");
   });
   test("la veille", () => {
     expect(
@@ -53,7 +53,7 @@ describe("depuis quand", () => {
         TZ,
         "fr",
       ),
-    ).toBe("vu hier");
+    ).toBe("signalé hier");
   });
   test("au-delà : le jour", () => {
     expect(
@@ -71,7 +71,7 @@ describe("depuis quand", () => {
         TZ,
         "fr",
       ),
-    ).toBe("vu le 9 nov.");
+    ).toBe("signalé le 9 nov.");
   });
   test("rien de connu : rien", () =>
     expect(formatSince(null, NOW, TZ, "fr")).toBe(""));
@@ -107,10 +107,10 @@ describe("dernière sauvegarde", () => {
       task: null,
     });
     expect(
-      lastBackup(makeNas({ agent: { kind: "none" } }), NOW, TZ, "fr"),
+      lastBackup(makeNas({ agent: { kind: "unlinked" } }), NOW, TZ, "fr"),
     ).toEqual({
       status: "unknown",
-      text: "Sans agent",
+      text: "Pas encore relié",
       task: null,
     });
     expect(

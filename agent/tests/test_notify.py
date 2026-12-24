@@ -351,6 +351,25 @@ async def test_a_failed_channel_keeps_its_message_and_retries_without_blocking_t
     assert ("error", "webhook") in journal(conn, "notify.send")
 
 
+async def test_a_channel_in_trouble_is_journaled_once_not_every_minute(parts):
+    """Un serveur de courriel en panne une nuit écrivait 1 440 lignes par nuit et par NAS au
+    journal, sur le disque du hub (revue du 2026-12-24) : la panne s'inscrit une fois."""
+    conn, _, now = parts
+    source = Source(built({"a": "ok"}))
+    broken = Recorder("webhook", fail=True)
+    svc = service(parts, source, [broken])
+    await svc.tick()
+    source.state = built({"a": "failed"})
+    for minute in range(1, 40):
+        now["t"] = T0 + timedelta(minutes=minute)
+        await svc.tick()
+    assert journal(conn, "notify.send") == [("error", "webhook")]
+    broken.fail = False
+    now["t"] = T0 + timedelta(minutes=41)
+    await svc.tick()
+    assert sorted(journal(conn, "notify.send")) == [("error", "webhook"), ("ok", "webhook")]
+
+
 async def test_queue_is_capped_and_old_messages_are_dropped(parts):
     conn, _, now = parts
     source = Source(built({"a": "ok"}))
@@ -530,7 +549,7 @@ def test_cli_notify_test_reports_a_redirect_as_a_failure(tmp_path: Path, receive
 def test_cli_notify_without_channels_says_so(tmp_path: Path, capsys):
     (tmp_path / "config.toml").write_text(DSM)
     assert main(["--data-dir", str(tmp_path), "notify", "test"]) == 2
-    assert "[notify]" in capsys.readouterr().err
+    assert "Settings, Alerts" in capsys.readouterr().err
 
 
 def test_messages_in_english():

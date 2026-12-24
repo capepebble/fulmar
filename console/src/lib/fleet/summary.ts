@@ -24,6 +24,7 @@ const ATTENTION_WORDS: Partial<
     en: ["to watch", "to watch"],
     fr: ["à surveiller", "à surveiller"],
   },
+  unlinked: { en: ["to link", "to link"], fr: ["à relier", "à relier"] },
 };
 
 export function fleetSentence(fleet: Nas[], lang: Locale): string {
@@ -119,7 +120,8 @@ export function fleetStats(fleet: Nas[], now: Date): FleetStats {
         fullest = { nas, volume };
   return {
     online: {
-      n: fleet.filter((n) => nasState(n) !== "offline").length,
+      n: fleet.filter((n) => !["offline", "unlinked"].includes(nasState(n)))
+        .length,
       total: fleet.length,
     },
     checks: {

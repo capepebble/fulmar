@@ -1,6 +1,6 @@
 """La relève des boîtes du relais, côté moteur (conception 2026-12-13-depot-par-le-relais).
 
-Toutes les quinze secondes, quand des NAS du hub déposent par le relais : les enveloppes de ses
+Toutes les trente secondes, quand des NAS du hub déposent par le relais : les enveloppes de ses
 boîtes, ouvertes avec sa clé de chiffrement, passent par la même porte que les dépôts directs
 (`DepositGate`) ; chaque enveloppe est accusée, lue ou non ; la réponse (ordres, mise à jour,
 refus) repart scellée pour le NAS et signée par la clé `M`. Le relais ne lit rien.
@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,25 @@ _BOX = re.compile(r"^[0-9a-f]{32}$")
 _KEY = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _KEY_Q = re.compile(r"^[A-Za-z0-9_-]{22}$")
 KINDS = ("survey", "vitals")
+# Un NAS dépose toutes les deux minutes au plus : relever plus souvent ne montre rien plus tôt, et
+# chaque relève, même vide, compte dans le forfait du relais (15 secondes jusqu'au 2026-12-24).
+# Pas plus rare non plus : un dépôt perdu en route ferait dire le NAS muet (cinq minutes).
+PULL_EVERY_S = 30.0
+
+
+@dataclass(frozen=True)
+class Opened:
+    """Une enveloppe ouverte : sa boîte, le NAS reconnu (ou None et le refus), et son âge."""
+
+    box: str
+    kind: str
+    nas: str
+    secret: str
+    q: str
+    body: bytes
+    member: str | None
+    status: int
+    age: float
 
 
 class RelayDrop:
@@ -38,7 +58,7 @@ class RelayDrop:
         store: DepositStore,
         gate: DepositGate,
         *,
-        interval: float = 15.0,
+        interval: float = PULL_EVERY_S,
     ):
         self.data_dir = data_dir
         self.licence = licence
@@ -61,52 +81,65 @@ class RelayDrop:
             await self.licence.drop_program(current["r"], body)
         self.published = True
 
-    def _open(self, e: dict[str, Any]) -> tuple[bool, str | None, dict[str, str] | None]:
-        """Une enveloppe : déposée ou non, et la réponse scellée à laisser dans sa boîte."""
+    def _open(self, e: dict[str, Any]) -> Opened | None:
+        """Une enveloppe ouverte et son NAS reconnu, ou refusé ; None : illisible, sans suite."""
         box, kind, envelope = e.get("box"), e.get("k"), e.get("e")
         if not isinstance(box, str) or not _BOX.match(box) or kind not in KINDS:
-            return False, None, None
+            return None
         if not isinstance(envelope, str):
-            return False, None, None
+            return None
         try:
             head, body = open_deposit(self.data_dir, box, envelope)
         except Unreadable:
             log.warning("Relay envelope does not open: refused")
-            return False, None, None
+            return None
         secret, token, nas = head.get("a"), head.get("e") or None, head.get("n")
         # Le numéro du dépôt, rendu dans la réponse : le NAS n'en accepte qu'une par dépôt récent.
         q = head.get("q")
         if not isinstance(q, str) or not _KEY_Q.match(q):
-            return False, None, None
+            return None
         if head.get("k") != kind or not isinstance(secret, str) or not _SECRET.match(secret):
-            return False, None, None
+            return None
         if token is not None and (not isinstance(token, str) or not _TOKEN.match(token)):
-            return False, None, None
+            return None
         if not isinstance(nas, str) or not _KEY.match(nas):
-            return False, None, None
+            return None
         member, status = self.store.authenticate(secret, token)
-        if member is None:
-            answer: dict[str, Any] | None = {"c": status, "q": q}
-        elif self.store.box_of(member) != box:
+        if member is not None and self.store.box_of(member) != box:
             # Le secret d'un NAS déposé dans la boîte d'un autre : refusé, sans réponse.
             log.warning("Relay envelope in another NAS's box: member=%s refused", member)
-            return False, None, None
-        elif self.store.ready(member, kind) != 204 or (member, kind) in self.gate.busy:
-            answer = {"c": 429, "q": q}
-        else:
-            status, answer = self.gate.process(member, kind, body)
-            if answer is None and status // 100 != 2:
-                answer = {"c": status}
-            if answer is not None:
-                answer = {**answer, "q": q}
-            if status // 100 == 2:
-                sealed = (
-                    seal_answer(self.data_dir, box, nas, json.dumps(answer).encode())
-                    if answer is not None
-                    else None
+            return None
+        return Opened(box, kind, nas, secret, q, body, member, status, float(e.get("age") or 0))
+
+    def _handle(self, o: Opened, last: bool) -> tuple[bool, dict[str, str] | None]:
+        """Un dépôt ouvert : gardé ou non, et la réponse scellée à laisser dans sa boîte. `last` :
+        aucun autre dépôt de ce NAS ne le suit dans cette relève."""
+        answer: dict[str, Any] | None = None
+        # Reconnu à l'ouverture, revérifié ici : entre les deux, le hub a pu retirer ce NAS du
+        # parc, ou la même relève lui donner un secret neuf (NAS réinstallé), et ses anciens
+        # dépôts ne valent plus (revue de sécurité automatique du 2026-12-24).
+        member, status = (
+            self.store.authenticate(o.secret, None) if o.member is not None else (None, o.status)
+        )
+        if member is not None and (member != o.member or self.store.box_of(member) != o.box):
+            return False, None
+        if member is not None:
+            # Un dépôt qui a attendu garde l'heure de sa réception : après une absence du hub, la
+            # file se lit dans l'ordre et finit sur l'état du moment (essai du 2026-12-24).
+            received = self.gate.clock() - o.age if o.age else None
+            busy = (member, o.kind) in self.gate.busy
+            if busy or self.store.ready(member, o.kind, received) != 204:
+                status = 429
+            else:
+                status, answer = self.gate.process(
+                    member, o.kind, o.body, received=received, last=last
                 )
-                return True, box, sealed
-        return False, box, seal_answer(self.data_dir, box, nas, json.dumps(answer).encode())
+        if answer is None and status // 100 != 2 and last:
+            answer = {"c": status}
+        if answer is None:
+            return status // 100 == 2, None
+        body = json.dumps({**answer, "q": o.q}).encode()
+        return status // 100 == 2, seal_answer(self.data_dir, o.box, o.nas, body)
 
     async def pull_once(self) -> int:
         """Une relève : le nombre de dépôts reçus. Chaque enveloppe est accusée."""
@@ -114,6 +147,7 @@ class RelayDrop:
             await self.publish_key()
         envelopes = await self.licence.drop_list()
         ids: list[int] = []
+        opened: list[Opened] = []
         received = 0
         try:
             for e in envelopes[:100]:
@@ -123,16 +157,29 @@ class RelayDrop:
                 if isinstance(e.get("id"), int):
                     ids.append(e["id"])
                 try:
-                    done, box, sealed = self._open(e)
+                    got = self._open(e)
+                except Exception:
+                    log.warning("Relay envelope refused: it could not be handled")
+                    continue
+                if got is not None:
+                    opened.append(got)
+            # Le dernier dépôt de chaque NAS reconnu porte la réponse : une enveloppe fabriquée
+            # n'est d'aucun NAS, elle ne la prend à personne.
+            last = {o.member: i for i, o in enumerate(opened) if o.member is not None}
+            for i, o in enumerate(opened):
+                try:
+                    done, sealed = self._handle(o, o.member is None or last[o.member] == i)
                 except Exception:
                     log.warning("Relay envelope refused: it could not be handled")
                     continue
                 received += done
-                if box is not None and sealed is not None:
+                if sealed is not None:
                     try:
-                        await self.licence.drop_answer(box, sealed)
+                        await self.licence.drop_answer(o.box, sealed)
                     except LicenceError:
                         log.warning("Relay answer not delivered: box closed or relay unavailable")
+                # Un long arriéré ne retient pas le reste du hub.
+                await asyncio.sleep(0)
         finally:
             if ids:
                 await self.licence.drop_ack(ids)

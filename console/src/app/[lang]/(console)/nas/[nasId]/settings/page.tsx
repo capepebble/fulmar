@@ -6,7 +6,7 @@ import {
 } from "@/components/nas/nas-settings";
 import { PhonesSection } from "@/components/nas/phones";
 import { ReplaceText } from "@/components/nas/replace-text";
-import { NoAgent, WithNas } from "@/components/with-nas";
+import { WithNas } from "@/components/with-nas";
 import { type Locale, tr } from "@/i18n";
 import { nasRights } from "@/lib/agents/actions-ready";
 import { loadAgents } from "@/lib/agents/config";
@@ -29,13 +29,7 @@ export default function NasSettingsPage({
 }) {
   return (
     <WithNas params={params}>
-      {(nas, lang) =>
-        nas.agent.kind === "none" ? (
-          <NoAgent lang={lang} />
-        ) : (
-          <Settings nas={nas} lang={lang} />
-        )
-      }
+      {(nas, lang) => <Settings nas={nas} lang={lang} />}
     </WithNas>
   );
 }
@@ -56,6 +50,8 @@ function demoDeposit(): DepositState {
     programN: null,
     sshClosesAt: null,
     sshClosed: false,
+    rightsPending: [],
+    folders: false,
   };
 }
 
@@ -105,6 +101,10 @@ async function Settings({ nas, lang }: { nas: Nas; lang: Locale }) {
             rights={ready ? nasRights(ready, nas.id) : null}
             relay={deposit?.relay === true}
             current={deposit?.allow ?? []}
+            folders={deposit?.folders ?? false}
+            waiting={deposit?.rightsPending ?? []}
+            tz={tz}
+            loadedAt={now.toISOString()}
             reason={
               deposit?.textCurrent === false
                 ? "older"

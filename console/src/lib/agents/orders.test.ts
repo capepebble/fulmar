@@ -152,3 +152,13 @@ describe("refus de licence (actions payantes)", () => {
     expect(reasonText("licence:time", "en")).toMatch(/expired/);
   });
 });
+
+describe("un NAS qui ne permet pas encore l'action", () => {
+  it("la phrase envoie au réglage du NAS, pas à un texte à recoller", () => {
+    for (const reason of ["not_allowed", "not_writer"]) {
+      expect(reasonText(reason, "fr")).toMatch(/Réglages de ce NAS/);
+      expect(reasonText(reason, "fr")).not.toMatch(/remplacez/);
+      expect(reasonText(reason, "en")).toMatch(/this NAS's Settings/);
+    }
+  });
+});

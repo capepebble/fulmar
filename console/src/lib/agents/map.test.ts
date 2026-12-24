@@ -205,6 +205,34 @@ describe("mapNas", () => {
     expect(size).toEqual({ a: null, b: null, c: 0, d: 1024 ** 2 });
   });
 
+  it("un seul instantané s'accorde au singulier (2026-12-23)", () => {
+    const list = fixture("shares.list");
+    const [first] = list.data.shares;
+    const snap = (count: number, scheduled: boolean) => ({
+      ...first.snapshots,
+      supported: true,
+      count,
+      scheduled,
+    });
+    list.data.shares = [
+      { ...first, name: "a", used_mib: 3, snapshots: snap(1, false) },
+      { ...first, name: "b", used_mib: 2, snapshots: snap(1, true) },
+      { ...first, name: "c", used_mib: 1, snapshots: snap(2, false) },
+    ];
+    const { shares } = mapNas(
+      AGENT,
+      { ...allReads(), "shares.list": list },
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(shares.map((s) => s.snapshots)).toEqual([
+      "1 instantané, non planifié",
+      "1 instantané, planifié",
+      "2 instantanés, non planifiés",
+    ]);
+  });
+
   it("sans Container Manager ni SMART : rien d'inventé", () => {
     const bare = mapNas(
       AGENT,
@@ -485,7 +513,7 @@ describe("mapNas", () => {
             protocol: "SMB",
             account: "jeanne",
             action: "delete",
-            path: "/essai/a.txt",
+            path: "/essai/a\u202etxt.exe",
             is_dir: false,
             size: 10,
           },
@@ -511,7 +539,8 @@ describe("mapNas", () => {
         level: "warning",
         source: "files",
         who: "jeanne",
-        text: "A supprimé « /essai/a.txt » (SMB).",
+        // Un nom qui renverse l'écriture se montre, au lieu de se déguiser.
+        text: "A supprimé « /essai/a\ufffdtxt.exe » (SMB).",
       },
       {
         at: "2026-11-09T15:10:00.000Z",
@@ -684,10 +713,11 @@ describe("mapNas", () => {
       gateway: "192.0.2.1",
       dns: ["192.0.2.1"],
     });
-    expect(nas.network?.interfaces.map((i) => i.name)).toEqual([
-      "eth0",
-      "eth1",
-      "pppoe",
+    // La liaison PPPoE que DSM déclare sur tout NAS, jamais montée ici, ne dit rien ; une prise
+    // débranchée n'a pas d'adresse, même si DSM lui en garde une.
+    expect(nas.network?.interfaces.map((i) => [i.name, i.address])).toEqual([
+      ["eth0", "192.0.2.1"],
+      ["eth1", null],
     ]);
   });
 
@@ -862,6 +892,18 @@ describe("premier relevé en route", () => {
     expect(nas.agent).toEqual({ kind: "pending" });
     expect(nas.reachable).toBe(false);
     expect(nas.checks.every((c) => c.status === "unknown")).toBe(true);
+  });
+
+  it("ajouté mais jamais relié : ni en panne, ni en route", () => {
+    const nas = mapNas(
+      AGENT,
+      failing("never_linked"),
+      NOW,
+      "Europe/Paris",
+      "fr",
+    );
+    expect(nas.agent).toEqual({ kind: "unlinked" });
+    expect(nas.reachable).toBe(false);
   });
 
   it("un NAS qui ne répond pas reste hors ligne", () => {

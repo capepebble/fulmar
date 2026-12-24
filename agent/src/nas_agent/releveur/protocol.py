@@ -3,11 +3,16 @@
 # tel quel, inséré avant son propre code. Python 3.8 de DSM, bibliothèque standard seule, plus
 # cryptography (présente dans DSM) dans check_order seulement. Écrit serré, comme le releveur.
 import base64,hashlib,json,re
-# Les quatre actions, la forme d'un ordre et ses bornes. UPDATE n'est pas une action : l'accord
+# Les six actions, la forme d'un ordre et ses bornes. UPDATE n'est pas une action : l'accord
 # d'une clé d'accès à une mise à jour du programme (conception 2026-12-13-mise-a-jour-signee), que
 # la ligne A ne peut pas permettre.
-ACTS=("access.close","access.open","packages.update","dsm.update")
+ACTS=("access.close","access.open","containers.restart","packages.update","dsm.update","rights.change")
 UPDATE="program.update"
+# Ce que `rights.change` accorde ou retire (conception 2026-12-23-pour-la-0.7.0, section 7) : les
+# actions, et la lecture du poids des dossiers. Un droit ajouté ne vaut qu'après RIGHTS_WAIT.
+FOLDERS="folders.read"
+RIGHTS=ACTS+(FOLDERS,)
+RIGHTS_WAIT=86400
 ORDER_KEYS={"v","nas","act","args","ack","nonce","nb","na"}
 MAX_ORDER=16384
 # Les seules durées d'un SSH ouvert, en minutes (conception 2026-12-22-ouvrir-ssh) : le NAS referme.
@@ -17,6 +22,9 @@ WINDOW=600
 B64=re.compile(r"^[A-Za-z0-9_-]*$")
 ORIGIN=re.compile(r"^https://([a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?)(?::[0-9]{1,5})?$")
 NAS_ID=re.compile(r"^[0-9a-f]{8}$")
+# Un conteneur se dit par son identifiant et son nom (conception 2026-12-23-pour-la-0.7.0).
+CID=re.compile(r"^[0-9a-f]{64}$")
+CNAME=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
 def b64d(s):
@@ -66,6 +74,11 @@ def _arg(act,a):
         return a in ("ssh","telnet")
     if act=="access.open":
         return isinstance(a,list) and len(a)==2 and a[0]=="ssh" and type(a[1]) is int and a[1] in OPEN_MINUTES
+    if act=="containers.restart":
+        return isinstance(a,list) and len(a)==2 and all(isinstance(x,str) for x in a) and bool(CID.match(a[0]) and len(a[0])==64 and CNAME.match(a[1]) and "\n" not in a[1])
+    if act=="rights.change":
+        # La liste entière voulue, dans l'ordre d'ici ; ouvrir SSH jamais sans pouvoir le fermer.
+        return isinstance(a,list) and a==[r for r in RIGHTS if r in a] and ("access.open" not in a or "access.close" in a)
     if act=="dsm.update":
         return isinstance(a,str) and 0<len(a)<=64
     return isinstance(a,list) and 0<len(a)<=64 and all(
@@ -82,8 +95,8 @@ def _form(o):
         return False
     if o["act"] not in ACTS+(UPDATE,) or not isinstance(args,dict) or set(args)!=set(nas):
         return False
-    # Ouvrir : un seul NAS par signature.
-    if o["act"]=="access.open" and len(nas)!=1:
+    # Ouvrir SSH, redémarrer un conteneur, changer les droits : un seul NAS par signature.
+    if o["act"] in ("access.open","containers.restart","rights.change") and len(nas)!=1:
         return False
     if not isinstance(ack,list) or len(ack)>32 or not all(isinstance(a,str) and 0<len(a)<=64 for a in ack):
         return False

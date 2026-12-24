@@ -5,6 +5,14 @@ import "server-only";
 import { connection } from "next/server";
 import type { Texts } from "@/i18n";
 import type { VolumeLimit, VolumeLimits } from "@/lib/fleet/volume-limits";
+import {
+  type FolderResult,
+  type FolderScans,
+  mapResult,
+  mapScans,
+  scanFailure,
+} from "@/lib/fleet/weights";
+import type { AlertChannel, Alerts } from "./alerts";
 import { agentToken, localAgent } from "./config";
 import {
   type OrderRow,
@@ -125,6 +133,8 @@ export async function addReleveur(input: {
   relay?: boolean;
   allow?: readonly string[];
   keys?: readonly string[];
+  /** Lire le poids des dossiers (conception 2026-12-23-pour-la-0.7.0, section 8). */
+  folders?: boolean;
 }): Promise<AddReleveurResult> {
   const reply = await call("/fleet/releveur", input, 20_000);
   if ("failure" in reply) return { ok: false, error: reply.failure };
@@ -140,6 +150,7 @@ export async function replaceText(
     relay?: boolean;
     allow: readonly string[];
     keys: readonly string[];
+    folders?: boolean;
   },
 ): Promise<AddReleveurResult> {
   const reply = await call(
@@ -232,6 +243,82 @@ export async function revokeAiToken(
   return { ok: false, error: refusal(reply) };
 }
 
+const foldersPath = (id: string, rest = "") =>
+  `/fleet/${encodeURIComponent(id)}/folders${rest}`;
+
+/** Le poids des dossiers d'un NAS du hub (conception 2026-12-23-pour-la-0.7.0, section 8). */
+export async function readFolderScans(id: string): Promise<FolderScans | null> {
+  const reply = await call(foldersPath(id));
+  if ("failure" in reply || reply.status !== 200) return null;
+  return mapScans(reply.body);
+}
+
+export async function readFolderResult(
+  id: string,
+  share: string,
+): Promise<FolderResult | null> {
+  const reply = await call(
+    foldersPath(id, `/result?share=${encodeURIComponent(share)}`),
+  );
+  if ("failure" in reply || reply.status !== 200) return null;
+  return mapResult(reply.body);
+}
+
+type Done = { ok: true } | { ok: false; error: Texts };
+
+/** Demande au NAS de peser les dossiers de ce dossier partagé, un seul à la fois. */
+export async function scanFolders(
+  id: string,
+  share: string,
+  files: boolean,
+): Promise<Done> {
+  const reply = await call(foldersPath(id), { share, files });
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status === 409)
+    return {
+      ok: false,
+      error: {
+        en: "This NAS is already reading a shared folder. One at a time.",
+        fr: "Ce NAS lit déjà un dossier partagé. Un à la fois.",
+      },
+    };
+  if (reply.status === 403)
+    return { ok: false, error: scanFailure("not_allowed") };
+  return reply.status === 202
+    ? { ok: true }
+    : { ok: false, error: refusal(reply) };
+}
+
+export async function stopFolderScan(id: string): Promise<Done> {
+  const reply = await call(
+    foldersPath(id, "/scan"),
+    undefined,
+    10_000,
+    "DELETE",
+  );
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  return reply.status === 204
+    ? { ok: true }
+    : { ok: false, error: refusal(reply) };
+}
+
+export async function eraseFolderResult(
+  id: string,
+  share: string,
+): Promise<Done> {
+  const reply = await call(
+    foldersPath(id, `/result?share=${encodeURIComponent(share)}`),
+    undefined,
+    10_000,
+    "DELETE",
+  );
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  // Déjà effacé : c'est ce qu'on voulait.
+  return reply.status === 204 || reply.status === 404
+    ? { ok: true }
+    : { ok: false, error: refusal(reply) };
+}
+
 /** Les seuils propres aux volumes d'un NAS du hub, et la règle commune (2026-12-21). */
 export async function readVolumeLimits(
   id: string,
@@ -255,6 +342,58 @@ export async function saveVolumeLimits(
   if (reply.status === 200)
     return { ok: true, limits: reply.body as unknown as VolumeLimits };
   return { ok: false, error: refusal(reply) };
+}
+
+/** Les canaux d'alerte du hub, sans aucun secret ; null : hub muet, ou d'une version d'avant. */
+export async function readAlerts(): Promise<Alerts | null> {
+  const reply = await call("/fleet/notify");
+  if ("failure" in reply || reply.status !== 200) return null;
+  return reply.body as unknown as Alerts;
+}
+
+/** Une écriture sur les alertes : `problem`, le code de l'échec d'un envoi, ou null si le message
+ * d'essai est parti. */
+export type AlertsWritten =
+  | { ok: true; problem: string | null }
+  | { ok: false; error: Texts };
+
+async function alertsWritten(
+  reply: Reply | { failure: Texts },
+): Promise<AlertsWritten> {
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status !== 200) return { ok: false, error: refusal(reply) };
+  const { error } = reply.body as { error?: unknown };
+  return { ok: true, problem: typeof error === "string" ? error : null };
+}
+
+// Vingt-cinq secondes : le hub essaie le canal avant de répondre, dix secondes par étape.
+const TRIAL_MS = 25_000;
+
+export async function saveAlertChannel(
+  channel: AlertChannel,
+  body: Record<string, unknown>,
+) {
+  return alertsWritten(
+    await call(`/fleet/notify/${channel}`, body, TRIAL_MS, "PUT"),
+  );
+}
+
+export async function testAlertChannel(channel: AlertChannel) {
+  return alertsWritten(
+    await call(`/fleet/notify/${channel}/test`, undefined, TRIAL_MS, "POST"),
+  );
+}
+
+export async function removeAlertChannel(channel: AlertChannel) {
+  return alertsWritten(
+    await call(`/fleet/notify/${channel}`, undefined, 10_000, "DELETE"),
+  );
+}
+
+export async function saveAlertLanguage(language: string) {
+  return alertsWritten(
+    await call("/fleet/notify/language", { language }, 10_000, "PUT"),
+  );
 }
 
 /** Ce qui est mis de côté au hub (« Ignorer », « Plus tard »), NAS par NAS et sur tout le parc. */
@@ -354,6 +493,8 @@ export async function prepareOrder(input: {
   nas: string[];
   service?: string;
   minutes?: number;
+  container?: string;
+  rights?: readonly string[];
   ack?: string[];
 }): Promise<{ ok: true; prepared: Prepared } | { ok: false; error: Texts }> {
   const reply = await call("/orders/prepare", input, 20_000);
@@ -411,10 +552,15 @@ export async function fleetAllow(): Promise<Record<string, WriteAct[]>> {
 // La licence des actions (conception 2026-12-12-actions-payantes, section 8) : la console passe
 // par le hub, seul à parler au relais de Cape Pebble.
 
+// La dernière licence lue : un hub qui redémarre ou tarde ne fait pas croire à un abonnement perdu
+// (essai du 2026-12-23 : « Gratuit » affiché à un compte Pro, le temps d'une lecture ratée).
+let lastLicence: LicenceState | null = null;
+
 export async function licenceStatus(): Promise<LicenceState | null> {
   const reply = await call("/licence");
-  if ("failure" in reply || reply.status !== 200) return null;
-  return licenceState(reply.body);
+  if ("failure" in reply || reply.status !== 200) return lastLicence;
+  lastLicence = licenceState(reply.body);
+  return lastLicence;
 }
 
 export async function startLicence(
@@ -443,6 +589,7 @@ export async function claimLicence(
 
 export async function forgetLicence(): Promise<boolean> {
   const reply = await call("/licence", undefined, 20_000, "DELETE");
+  lastLicence = null;
   return !("failure" in reply) && reply.status === 204;
 }
 

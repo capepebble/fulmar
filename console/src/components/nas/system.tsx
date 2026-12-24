@@ -1,5 +1,6 @@
 import { type Locale, tr } from "@/i18n";
 import { bytes } from "@/lib/agents/time";
+import type { TodoButton } from "@/lib/fleet/todo";
 import type { Nas } from "@/lib/fleet/types";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
@@ -25,15 +26,18 @@ export function SystemSection({
   lang,
   nas,
   now,
+  restart = null,
 }: {
   lang: Locale;
   nas: Nas;
   now: Date;
+  /** Redémarrer un conteneur d'ici, ou ce qui manque pour le faire. */
+  restart?: TodoButton;
 }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const ram = nas.ramMb ? bytes(nas.ramMb * 1024 * 1024, lang) : "–";
   const upd = nas.dsmUpdate;
-  const withAgent = nas.agent.kind !== "none";
+  const withAgent = nas.agent.kind !== "unlinked";
   const updateText = !upd ? (
     t("Could not read", "Lecture impossible")
   ) : upd.available || upd.major ? (
@@ -133,35 +137,39 @@ export function SystemSection({
               ["DNS", nas.network.dns.join(", ") || "–"],
             ]}
           />
-          <div className="border-border border-t">
-            <DataTable
-              label={t("Interfaces", "Prises réseau")}
-              columns={[
-                { label: "Interface", kind: "name" },
-                { label: t("Address", "Adresse") },
-                { label: t("Link", "Lien"), kind: "state" },
-              ]}
-              rows={nas.network.interfaces.map((i) => ({
-                key: i.name,
-                cells: [
-                  i.name,
-                  i.address,
-                  i.connected === false
-                    ? t("Disconnected", "Déconnectée")
-                    : i.speedMbps
-                      ? i.speedMbps >= 1000
-                        ? `${i.speedMbps / 1000} Gb/s`
-                        : `${i.speedMbps} Mb/s`
-                      : null,
-                ],
-              }))}
-            />
-          </div>
+          {nas.network.interfaces.length ? (
+            <div className="border-border border-t">
+              <DataTable
+                label={t("Interfaces", "Prises réseau")}
+                columns={[
+                  { label: "Interface", kind: "name" },
+                  { label: t("Address", "Adresse") },
+                  { label: t("Link", "Lien"), kind: "state" },
+                ]}
+                rows={nas.network.interfaces.map((i) => ({
+                  key: i.name,
+                  cells: [
+                    i.name,
+                    i.address,
+                    i.connected === false
+                      ? t("Disconnected", "Déconnectée")
+                      : i.speedMbps
+                        ? i.speedMbps >= 1000
+                          ? `${i.speedMbps / 1000} Gb/s`
+                          : `${i.speedMbps} Mb/s`
+                        : null,
+                  ],
+                }))}
+              />
+            </div>
+          ) : null}
         </Card>
       ) : null}
       {nas.containers?.length ? (
         <ContainersCard
           lang={lang}
+          nasId={nas.id}
+          restart={restart}
           containers={nas.containers}
           checks={nas.checks}
           now={now}

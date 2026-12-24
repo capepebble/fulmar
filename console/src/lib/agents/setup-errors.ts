@@ -33,6 +33,11 @@ export function setupProblem(reply: SetupReply): Texts {
         en: "This hub does not follow this NAS.",
         fr: "Ce hub ne suit pas ce NAS.",
       };
+    case "set_in_file":
+      return {
+        en: "This channel is written in the hub's config.toml: change it there.",
+        fr: "Ce canal est écrit dans le config.toml du hub : changez-le là-bas.",
+      };
     case "nothing_to_pause":
       return {
         en: "Nothing to postpone: this check is no longer failed or to watch.",
@@ -57,8 +62,8 @@ export function setupProblem(reply: SetupReply): Texts {
       };
     case "program_too_old":
       return {
-        en: "This hub's actions program cannot open SSH yet: the hub could not fetch the newer one from Cape Pebble. Check its Internet connection and try again, or switch off “Open SSH for a limited time” to go on without it.",
-        fr: "Le programme des actions de ce hub ne sait pas encore ouvrir SSH : le hub n'a pas pu prendre le nouveau chez Cape Pebble. Vérifiez sa connexion à Internet et réessayez, ou éteignez « Ouvrir SSH pour un temps limité » pour continuer sans.",
+        en: "This hub's actions program does not know one of these actions yet: the hub could not fetch the newer one from Cape Pebble. Check its Internet connection and try again, or switch off the latest action to go on without it.",
+        fr: "Le programme des actions de ce hub ne connaît pas encore une de ces actions : le hub n'a pas pu prendre le nouveau chez Cape Pebble. Vérifiez sa connexion à Internet et réessayez, ou éteignez l'action la plus récente pour continuer sans.",
       };
     case "bad_code":
       return {

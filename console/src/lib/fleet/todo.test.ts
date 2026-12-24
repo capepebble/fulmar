@@ -23,13 +23,38 @@ describe("ouvrir SSH pour un temps", () => {
   test("se propose quand le texte de ce NAS le permet, sinon mène à l'autoriser", () => {
     expect(orderButton(OPEN_SSH, rights({}), NAS)).toMatchObject({
       kind: "link",
-      href: "/nas/abcd1234/settings#remplacer",
+      href: "/nas/abcd1234/settings#droits",
+      why: { fr: expect.stringMatching(/collez-en un nouveau/) },
     });
     const r = rights({ allow: ["access.close", "access.open"] });
     expect(orderButton(OPEN_SSH, r, NAS)).toEqual({
       kind: "order",
       act: OPEN_SSH,
     });
+  });
+});
+
+describe("un NAS dont les droits se changent d'ici", () => {
+  test("rien à recoller : la phrase parle du délai, pas d'un texte", () => {
+    const b = orderButton(OPEN_SSH, rights({ allow: ["rights.change"] }), NAS);
+    expect(b).toMatchObject({
+      kind: "link",
+      href: "/nas/abcd1234/settings#droits",
+      why: {
+        en: expect.stringMatching(/24 hours/),
+        fr: expect.not.stringMatching(/collez/),
+      },
+    });
+  });
+});
+
+describe("les conteneurs", () => {
+  test("un conteneur en difficulté mène à sa ligne, où il se redémarre", () => {
+    expect(todoButton("containers.state", rights({}), NAS)).toMatchObject({
+      kind: "link",
+      href: "/nas/abcd1234/system#conteneurs",
+    });
+    expect(todoButton("containers.state", null, NAS)).toBeNull();
   });
 });
 
@@ -72,9 +97,9 @@ describe("le bouton d'une ligne à faire", () => {
       rights({ mode: "read", allow: [], missing: "text" }),
       rights({ allow: ["dsm.update"] }),
     ]) {
-      expect(todoButton("access.ssh", r, NAS)).toEqual({
+      expect(todoButton("access.ssh", r, NAS)).toMatchObject({
         kind: "link",
-        href: "/nas/abcd1234/settings#remplacer",
+        href: "/nas/abcd1234/settings#droits",
         label: { en: "Allow on Atelier…", fr: "Autoriser sur Atelier…" },
       });
     }

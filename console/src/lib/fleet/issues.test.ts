@@ -57,6 +57,22 @@ describe("points à traiter", () => {
     expect(issues.map((i) => i.checkId)).toEqual(["copy", "disk", "ssh"]);
   });
 
+  test("un NAS jamais relié : un geste à finir, après les vraies pannes", () => {
+    const issues = fleetIssues(
+      [
+        makeNas({ id: "new", name: "Bureau", agent: { kind: "unlinked" } }),
+        makeNas({ id: "off", agent: down() }),
+      ],
+      "fr",
+    );
+    expect(issues.map((i) => i.nas.id)).toEqual(["off", "new"]);
+    expect(issues[1]).toMatchObject({
+      level: "warning",
+      title: "Bureau n'est pas encore relié",
+      checkId: null,
+    });
+  });
+
   test("textes exacts de l'accessibilité", () => {
     const byId = (id: string, nas: Parameters<typeof makeNas>[0]) =>
       fleetIssues([makeNas({ id, ...nas })], "fr")[0];

@@ -293,3 +293,42 @@ def test_parse_keys_keeps_four_and_skips_malformed():
     assert [k[2] for k in keys] == [s.raw for s in signers[:4]]
     assert keys[0][:2] == ("es256", "https://console.test:3410")
     assert rv.parse_keys("") == []
+
+
+CID = "3" * 64
+
+
+def test_restarting_one_container_passes():
+    s = Signer()
+    raw = raw_of(order(act="containers.restart", args={ME: [CID, "my_app-1.web"]}))
+    assert check(raw, s.sign(raw), s, allow={"containers.restart"})[0] == ""
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "web",
+        ["web"],
+        ["web", CID],
+        [CID, ""],
+        [CID, "a b"],
+        [CID, "-rf"],
+        [CID, "web\n"],
+        [CID + "\n", "web"],
+        [CID[:12], "web"],
+        [CID, "web", "sh"],
+        [CID, 1],
+        None,
+    ],
+)
+def test_restarting_anything_else_is_refused(arg):
+    s = Signer()
+    raw = raw_of(order(act="containers.restart", args={ME: arg}))
+    assert check(raw, s.sign(raw), s, allow={"containers.restart"})[0] == "format"
+
+
+def test_a_container_restarts_on_a_single_nas_per_signature():
+    s = Signer()
+    two = [ME, "abcd1235"]
+    raw = raw_of(order(act="containers.restart", nas=two, args={n: [CID, "web"] for n in two}))
+    assert check(raw, s.sign(raw), s, allow={"containers.restart"})[0] == "format"

@@ -72,6 +72,12 @@ describe("la vue du parc", () => {
     expect(row.trouble).toBe("Ne répond plus depuis 20:09");
   });
 
+  test("un NAS jamais relié ne se dit pas en panne", () => {
+    const row = item({ agent: { kind: "unlinked" }, checks: [] });
+    expect(row.trouble).toBe("Pas encore relié");
+    expect(row.group).toBe("watch");
+  });
+
   test("la place libre du volume le plus rempli", () => {
     const TB = 1024 ** 4;
     const row = item({

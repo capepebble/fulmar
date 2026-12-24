@@ -5,11 +5,12 @@ from datetime import UTC, datetime, timedelta
 
 from nas_agent.aside import Aside
 from nas_agent.catalog.ops import build_catalog
-from nas_agent.dsm.gateway import DsmUnreachable
+from nas_agent.dsm.gateway import DsmNeverLinked, DsmUnreachable
 from nas_agent.engine import Engine
 from nas_agent.history import FailingRead, HistoryStore
 from nas_agent.relay.alerts import Memory, detect
 from nas_agent.relay.state import build_state
+from nas_agent.sampler import error_code
 
 T = datetime(2026, 11, 26, 14, 0, tzinfo=UTC)
 
@@ -49,6 +50,35 @@ async def test_silent_dsm_rings_without_the_audit(audit, settings, tmp_path):
 async def test_a_short_silence_does_not_ring(audit, settings, tmp_path):
     state = await state_with(audit, settings, tmp_path, 2)
     assert state.checks["system.reachable"][0] == "ok"
+
+
+async def test_a_nas_never_linked_never_rings(audit, settings, tmp_path):
+    """Vu le 2026-12-24 en rejouant le premier lancement : cinq minutes après l'ajout d'un NAS dont
+    le texte n'était pas encore collé, une alerte grave partait, « NAS joignable, en échec »."""
+    code, _ = error_code(DsmNeverLinked("added, its text has never run"))
+    assert code == "never_linked"
+    store = HistoryStore(tmp_path / "history.db")
+    for op in ("system.utilization", "system.info", "storage.overview"):
+        store.status.failing[op] = FailingRead(code, None, T - timedelta(hours=3))
+
+    class NeverLinked:
+        async def call(self, api, method, *, max_version, min_version=1, params=None):
+            raise DsmNeverLinked("added, its text has never run")
+
+    engine = Engine(
+        build_catalog(), NeverLinked(), audit, settings, wall_clock=lambda: T, history=store
+    )
+    state = await build_state(engine, lambda: T, unreachable_minutes=5, lang="fr", name="Bureau")
+    assert state.checks["system.reachable"] == (
+        "unknown",
+        "NAS joignable",
+        "Pas encore relié : son texte n'a pas encore été exécuté dans DSM.",
+    )
+    memory = Memory()
+    memory.started = True
+    assert detect(state, memory, T, "fr") == []
+    # Et il porte le nom donné à l'ajout, pas « NAS ».
+    assert state.content["nas"]["name"] == "Bureau"
 
 
 async def test_a_nas_switched_off_on_purpose_stays_quiet(audit, settings, tmp_path):

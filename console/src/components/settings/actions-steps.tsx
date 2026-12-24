@@ -168,8 +168,8 @@ export function ActionsSteps({
       >
         <p className="srow-d m-0">
           {t(
-            "NAS by NAS, you choose what it accepts. It is written in its text: changing it means pasting a new text in its DSM, once.",
-            "NAS par NAS, vous choisissez ce qu'il accepte. C'est écrit dans son texte : le changer, c'est coller un nouveau texte dans son DSM, une fois.",
+            "NAS by NAS, you choose what it accepts. The first time, by pasting a text in its DSM. After that with your passkey, if you allowed it on this NAS.",
+            "NAS par NAS, vous choisissez ce qu'il accepte. La première fois, en collant un texte dans son DSM. Ensuite d'un Touch ID, si vous l'avez permis sur ce NAS.",
           )}
         </p>
         {ready.nas.length ? (
@@ -201,7 +201,7 @@ export function ActionsSteps({
                   ) : null}
                 </span>
                 <Link
-                  href={`${nasSettingsHref(nas.id)}#remplacer`}
+                  href={`${nasSettingsHref(nas.id)}#droits`}
                   className="btn"
                 >
                   {nas.state === "read-only"

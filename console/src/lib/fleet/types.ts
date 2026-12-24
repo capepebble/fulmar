@@ -141,6 +141,8 @@ export interface DiskWear {
 /** Un conteneur de Container Manager, lu par l'agent (2026-11-26). */
 export interface AgentContainer {
   name: string;
+  /** Un conteneur de Fulmar lui-même (le hub, sa console) : il ne se redémarre pas d'ici. */
+  own: boolean;
   image: string | null;
   project: string | null;
   state: string | null;
@@ -243,7 +245,9 @@ export interface ActivityEvent {
 /** Lien avec l'agent du NAS. */
 export type AgentLink =
   | { kind: "ok"; readAt: string }
-  | { kind: "none" }
+  /** Ajouté au hub, jamais relié : son texte n'a pas encore tourné dans DSM. Ni en panne, ni
+   * hors ligne (revue du 2026-12-24). */
+  | { kind: "unlinked" }
   /** Relié à l'instant : le hub reçoit ses constantes, son premier relevé complet arrive
    * (une minute environ). Pas hors ligne (vu le 2026-12-17). */
   | { kind: "pending" }

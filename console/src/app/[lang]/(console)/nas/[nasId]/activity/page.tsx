@@ -1,5 +1,5 @@
 import { ActivityJournal, ConnectedCard } from "@/components/nas/activity";
-import { NoAgent, WithNas } from "@/components/with-nas";
+import { NotLinked, WithNas } from "@/components/with-nas";
 import type { Locale } from "@/i18n";
 import { loadAgents } from "@/lib/agents/config";
 import { ordersOf } from "@/lib/agents/setup";
@@ -18,8 +18,8 @@ export default function ActivityPage({
   return (
     <WithNas params={params}>
       {(nas, lang) =>
-        nas.agent.kind === "none" ? (
-          <NoAgent lang={lang} />
+        nas.agent.kind === "unlinked" ? (
+          <NotLinked lang={lang} />
         ) : (
           <>
             <ConnectedCard connected={nas.connected} />

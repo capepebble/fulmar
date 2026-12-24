@@ -1,11 +1,14 @@
 import { FileText, Plus, Server } from "lucide-react";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
+import { AlertsNotice } from "@/components/fleet/alerts-notice";
 import { FleetBoard } from "@/components/fleet/fleet-board";
 import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
-import { localSetupStatus } from "@/lib/agents/setup";
+import { ALERTS_LATER, alertProblem, alertsGap } from "@/lib/agents/alerts";
+import { localSetupStatus, readAlerts } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { getFleet, type Nas } from "@/lib/fleet";
 import { boardItem } from "@/lib/fleet/board";
@@ -112,12 +115,32 @@ async function Fleet({ lang }: { lang: Locale }) {
       {fleet.length === 0 ? (
         <EmptyFleet lang={lang} />
       ) : (
-        <Suspense fallback={<div className="card h-[420px] animate-pulse" />}>
-          <FleetBoard items={items} />
-        </Suspense>
+        <>
+          {setup.kind === "enrolled" ? (
+            <Suspense fallback={null}>
+              <Alerted />
+            </Suspense>
+          ) : null}
+          <Suspense fallback={<div className="card h-[420px] animate-pulse" />}>
+            <FleetBoard items={items} />
+          </Suspense>
+        </>
       )}
     </>
   );
+}
+
+/** Un parc relié mais dont personne ne reçoit les alertes, ou plus (revue du 2026-12-24). */
+async function Alerted() {
+  const alerts = await readAlerts();
+  const gap = alertsGap(alerts);
+  if (!gap) return null;
+  if (gap.kind === "failing") {
+    const why = alerts?.channels[gap.channel]?.failing?.error ?? "";
+    return <AlertsNotice failing={alertProblem(why, gap.channel)} />;
+  }
+  if ((await cookies()).has(ALERTS_LATER)) return null;
+  return <AlertsNotice failing={null} />;
 }
 
 /** Un hub tout neuf : aucun NAS encore, et le seul geste qui compte. */

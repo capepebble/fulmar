@@ -305,9 +305,9 @@ export function ReportDocument({
           <p className="m-0 font-semibold text-[#cc4700] text-small">
             {PRODUCT_NAME}
           </p>
-          <h1 className="mt-6 mb-1 font-bold text-display tracking-[-0.025em]">
+          <h2 className="mt-6 mb-1 font-bold text-display tracking-[-0.025em]">
             {t("Report for", "Bilan de")} {monthLabel}
-          </h1>
+          </h2>
           <p className="m-0 text-lead text-[#424245]">{scopeLabel}</p>
           <p className="mt-1 mb-0 text-small text-[#6e6e73]">
             {t("Made on", "Établi le")} {when(generatedAt.toISOString())}

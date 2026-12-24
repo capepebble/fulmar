@@ -7,6 +7,7 @@ client du relais). Courriel : TLS toujours, certificat vérifié, jamais en clai
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -177,7 +178,11 @@ class EmailChannel:
                     client.login(self.username, self.password or "")
                 client.send_message(self._message(m))
             finally:
-                client.quit()
+                # Le message est accepté (ou refusé) avant QUIT : un serveur qui coupe là faisait
+                # prendre un envoi réussi pour un échec, et l'alerte repartait chaque minute
+                # pendant 24 heures (revue du 2026-12-24).
+                with contextlib.suppress(smtplib.SMTPException, OSError):
+                    client.quit()
         except smtplib.SMTPAuthenticationError as exc:
             raise NotifyError("smtp_auth") from exc
         except smtplib.SMTPException as exc:

@@ -5,10 +5,15 @@ import { Suspense } from "react";
 import { ReleveurAdd } from "@/components/setup/releveur-add";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { alertsGap } from "@/lib/agents/alerts";
 import { isHub } from "@/lib/agents/config";
 import { proposedDeposit } from "@/lib/agents/deposit-memory";
 import { depositAddress } from "@/lib/agents/releveur";
-import { licenceStatus, localSetupStatus } from "@/lib/agents/setup";
+import {
+  licenceStatus,
+  localSetupStatus,
+  readAlerts,
+} from "@/lib/agents/setup";
 import { authStore, consoleDataDir } from "@/lib/auth";
 import { writerKeys } from "@/lib/auth/writer-keys";
 import { addReleveurAction, releveurStateAction } from "./actions";
@@ -52,6 +57,7 @@ async function Add({ lang }: { lang: Locale }) {
   // L'adresse de dépôt proposée : l'hôte de cette page, suivi du port du dépôt.
   const host = (await headers()).get("host");
   const port = Number(process.env.NAS_CONSOLE_DEPOSIT_PORT ?? 0);
+  const [licence, alerts] = await Promise.all([licenceStatus(), readAlerts()]);
   return (
     <ReleveurAdd
       deposit={proposedDeposit(
@@ -65,7 +71,8 @@ async function Add({ lang }: { lang: Locale }) {
       add={addReleveurAction}
       state={releveurStateAction}
       writers={writerKeys(authStore().passkeys()).length}
-      licensed={(await licenceStatus())?.active === true}
+      licensed={licence?.active === true}
+      alerts={alertsGap(alerts)?.kind !== "none"}
     />
   );
 }

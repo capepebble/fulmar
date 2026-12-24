@@ -1,5 +1,8 @@
 import asyncio
+import gc
+from contextlib import suppress
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import BaseModel, ConfigDict
@@ -756,3 +759,29 @@ async def test_internal_read_only_for_known_reads_with_valid_params(audit, setti
     result, _ = await engine.read_internal("fake.logs", {"limit": 3})
     assert result == Info(model="l3")
     assert audit.tail() == []
+
+
+async def test_a_window_that_moves_leaves_nothing_behind(audit, settings, clock):
+    """La clé d'un appel à fenêtre change chaque minute : son verrou et son échec retenu ne
+    restaient jamais libérés, 2 880 par jour et par NAS (revue du 2026-12-23)."""
+    windowed = replace(
+        OPS[0],
+        id="fake.window",
+        path="/fake/window",
+        calls=(DsmCall("SYNO.Fake.Info", "get", 1, since={"from": 3600}),),
+    )
+    wall = [datetime(2026, 12, 23, tzinfo=UTC)]
+    dsm = FakeDsm({"SYNO.Fake.Info.get": {"model": "DS"}})
+    eng = Engine(Catalog([windowed]), dsm, audit, settings, clock=clock, wall_clock=lambda: wall[0])
+    for minute in range(300):
+        wall[0] += timedelta(minutes=1)
+        clock.now += 60
+        if minute % 2:
+            dsm.responses["SYNO.Fake.Info.get"] = DsmUnreachable("down")
+        else:
+            dsm.responses["SYNO.Fake.Info.get"] = {"model": "DS"}
+        with suppress(DsmUnreachable):
+            await eng.read_internal("fake.window")
+    gc.collect()
+    assert len(eng._locks) <= 1
+    assert len(eng._failures) <= 1

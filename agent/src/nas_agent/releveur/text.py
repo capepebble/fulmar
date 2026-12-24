@@ -24,12 +24,14 @@ from typing import Any
 
 from nas_agent import __version__
 from nas_agent.catalog.ops import build_catalog
+from nas_agent.releveur.protocol import ACTS
 from nas_agent.releveur.reads import encode, read_list
 from nas_agent.releveur.signing import RELEASE_KEYS, release_keys, version_number
 
 MAX_TEXT_CHARS = 8192
 VERSION = "2"
-WRITE_ACTS = ("access.close", "access.open", "packages.update", "dsm.update")
+# Les actions que peut permettre la ligne `A` : celles du protocole, dans son ordre.
+WRITE_ACTS = ACTS
 MAX_KEYS = 4
 
 _HUB = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?:[0-9]{1,5}$")
@@ -37,9 +39,12 @@ _PIN = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
 _MEMBER = re.compile(r"^[0-9a-f]{8}$")
 _HEAD = re.compile(r"^([HPTIAKMB])='[^']*'$", re.MULTILINE)
-_VALUE = re.compile(r"^([HPTIAKMBR])='([^']*)'$", re.MULTILINE)
+_VALUE = re.compile(r"^([HPTIAKMBRS])='([^']*)'$", re.MULTILINE)
 _BOX = re.compile(r"^[0-9a-f]{32}$")
 _B64KEY = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_VALUES = {"T": _TOKEN, "I": _MEMBER, "M": _B64KEY, "R": _PIN}
+# Le relais de Fulmar, dont l'adresse est la même pour tous ; un autre se signale à qui vérifie.
+FULMAR_RELAY = "api.nasrelay.com:443"
 _RELEASE_ID = re.compile(r"^P[0-9]$")
 
 # Le chargeur, écrit tel quel sur le NAS et lancé par le service : il ne fait rien d'autre que
@@ -142,6 +147,14 @@ systemctl restart fulmar
 """
 
 
+# La permission de lire le poids des dossiers (conception 2026-12-23-pour-la-0.7.0, section 8) :
+# une ligne de plus, absente par défaut. Elle ne compte pas dans l'empreinte : un texte sans elle
+# est celui des versions d'avant, et aucun NAS n'est à recoller pour une permission qu'il n'a pas.
+FOLDERS_LINE = "S='folder-sizes'\n"
+# Retirée du calcul seulement à sa place : ailleurs, elle change l'empreinte.
+_FOLDERS_LINE = re.compile("^" + FOLDERS_LINE + "(?=exec >/dev/null)", re.MULTILINE)
+
+
 def valid_deposit_address(value: str) -> bool:
     """`hôte:port` tel que le NAS doit le joindre, sans rien qui sorte de ses guillemets."""
     return bool(_HUB.match(value)) and 1 <= int(value.rsplit(":", 1)[1]) <= 65535
@@ -191,6 +204,7 @@ def build_text(
     *,
     hub_key: str = "",
     box: str = "",
+    folders: bool = False,
 ) -> str:
     """`program_sha` : l'empreinte d'un programme des actions signé (conception
     2026-12-12-actions-payantes, section 3) ; sans elle, celle du programme libre. `hub_key` : la
@@ -242,6 +256,8 @@ def build_text(
         ),
         loader=loader(release_keys()),
     )
+    if folders:
+        text = text.replace("exec >/dev/null", FOLDERS_LINE + "exec >/dev/null", 1)
     if len(text) > MAX_TEXT_CHARS:
         raise TextTooLong(len(text))
     return text
@@ -249,7 +265,7 @@ def build_text(
 
 def text_values(text: str) -> dict[str, str]:
     """Les valeurs de tête d'un texte collé, lues strictement : une ligne et une seule par lettre,
-    sinon `ValueError`."""
+    sinon `ValueError` ; `S` (le poids des dossiers) seule est facultative."""
     found: dict[str, str] = {}
     for letter, value in _VALUE.findall(text):
         if letter in found:
@@ -258,12 +274,40 @@ def text_values(text: str) -> dict[str, str]:
     missing = [letter for letter in "HPTIAKMBR" if letter not in found]
     if missing:
         raise ValueError(f"Missing line {', '.join(missing)}")
+    if wrong := [letter for letter in found if not _well_formed(letter, found)]:
+        raise ValueError(f"Line {', '.join(wrong)} is malformed")
     return found
 
 
+def _well_formed(letter: str, values: dict[str, str]) -> bool:
+    """Une valeur telle que le hub l'écrit, et rien d'autre : un texte trafiqué ne doit rien
+    pouvoir écrire dans le terminal de qui le vérifie. Mêmes règles que la page du site."""
+    value = values[letter]
+    if letter == "H":
+        return _HUB.fullmatch(value) is not None and 1 <= int(value.rpartition(":")[2]) <= 65535
+    if letter == "P":
+        # Par le relais (ligne B), aucun certificat épinglé ; en direct, un ou deux.
+        pins = value.split(",") if value else []
+        return not pins if values["B"] else 1 <= len(pins) <= 2 and all(map(_PIN.fullmatch, pins))
+    if letter == "A":
+        allow = value.split(",") if value else []
+        return len(set(allow)) == len(allow) and set(allow) <= set(WRITE_ACTS)
+    if letter == "K":
+        keys = value.split(",") if value else []
+        return (
+            bool(keys) == bool(values["A"]) and len(keys) <= MAX_KEYS and all(map(_valid_key, keys))
+        )
+    if letter == "B":
+        return not value or _BOX.fullmatch(value) is not None
+    if letter == "S":
+        return f"S='{value}'\n" == FOLDERS_LINE
+    return _VALUES[letter].fullmatch(value) is not None
+
+
 def text_fingerprint(text: str) -> str:
-    """Empreinte du texte sans ses huit valeurs propres au NAS ou au hub : la même sur tous les NAS d'une
-    version. Le releveur calcule la même (variable `F`) et la joint à chaque dépôt."""
+    """Empreinte du texte sans ses huit valeurs propres au NAS ou au hub, ni sa ligne `S` : la
+    même sur tous les NAS d'une version. Le releveur calcule la même (variable `F`) et la joint à chaque dépôt."""
+    text = _FOLDERS_LINE.sub("", text, count=1)
     return hashlib.sha256(_HEAD.sub(r"\1=''", text).encode("utf-8")).hexdigest()
 
 

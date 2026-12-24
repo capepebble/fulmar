@@ -53,6 +53,8 @@ _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")
 _CODE = re.compile(r"^[0-9]{8}$")
 PLANS = ("perso", "pro")
 MAX_MEMBERS = 1000
+# Le relais garde un dépôt un jour au plus.
+DROP_KEPT_S = 86400
 MAX_PROGRAM = 2 * 1024 * 1024
 MAX_LABEL = 60
 
@@ -284,11 +286,21 @@ class Licence:
             raise self._refused(status, answer)
 
     async def drop_list(self) -> list[dict[str, Any]]:
+        """Les enveloppes en attente, chacune avec `age` : les secondes passées au relais, à
+        l'heure du relais (celle du hub peut en différer). Un relais d'avant le 2026-12-24 ne dit
+        pas son heure : l'âge se compte depuis la plus récente."""
         status, answer = await self._keyed("GET", "/v1/drop")
         got = answer.get("envelopes") if isinstance(answer, dict) else None
         if status != 200 or not isinstance(got, list):
             raise self._refused(status, answer)
-        return [e for e in got if isinstance(e, dict)]
+        envelopes = [e for e in got if isinstance(e, dict)]
+        times = [e["at"] for e in envelopes if type(e.get("at")) is int]
+        said = answer.get("now")
+        now = said if type(said) is int else max(times, default=0)
+        return [
+            {**e, "age": min(max(now - e["at"], 0), DROP_KEPT_S) if type(e.get("at")) is int else 0}
+            for e in envelopes
+        ]
 
     async def drop_ack(self, ids: list[int]) -> None:
         status, answer = await self._keyed("POST", "/v1/drop/ack", {"ids": ids})

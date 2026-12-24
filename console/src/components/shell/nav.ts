@@ -41,7 +41,7 @@ export const SETTINGS_LABEL: Texts = { en: "Settings", fr: "Réglages" };
 
 /** Les réglages de la console, comme ceux d'un Mac : une page par sujet. */
 export const SETTINGS_PAGES: readonly {
-  slug: "" | "security" | "actions" | "groups";
+  slug: "" | "alerts" | "security" | "actions" | "groups";
   label: Texts;
   /** Ce qu'on y trouve, pour la palette et le sommaire. */
   hint: Texts;
@@ -52,6 +52,14 @@ export const SETTINGS_PAGES: readonly {
     hint: {
       en: "Appearance, language, about",
       fr: "Apparence, langue, à propos",
+    },
+  },
+  {
+    slug: "alerts",
+    label: { en: "Alerts", fr: "Alertes" },
+    hint: {
+      en: "Email, phone, webhook, language of the messages",
+      fr: "Courriel, téléphone, webhook, langue des messages",
     },
   },
   {
@@ -86,6 +94,12 @@ export function settingsHref(slug = ""): string {
 
 export function nasHref(id: string, slug = ""): string {
   return `/nas/${id}${slug ? `/${slug}` : ""}`;
+}
+
+/** Ce qui pèse dans un dossier partagé ; `folder` : un dossier du résultat, par son rang. */
+export function shareHref(id: string, share: string, folder = 0): string {
+  const page = nasHref(id, `storage/${encodeURIComponent(share)}`);
+  return folder ? `${page}?d=${folder}` : page;
 }
 
 /** Les réglages d'un NAS : sa liaison, ses actions, ses téléphones ; `access` : qui le lit. */

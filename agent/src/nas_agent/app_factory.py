@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -150,6 +151,18 @@ async def _licence_loop(fleet: Fleet) -> None:
         await asyncio.sleep(86400)
 
 
+async def _audit_loop(audit: AuditLog) -> None:
+    """Le journal des appels, au démarrage puis chaque jour : vérifié dans un fil à part, pour que
+    la console n'attende pas (la première lecture repart de là), puis allégé de ce qui a un an."""
+    while True:
+        try:
+            await asyncio.to_thread(audit.verify, incremental=True)
+            audit.prune(datetime.now(UTC))
+        except Exception:
+            log.exception("Call log upkeep failed")
+        await asyncio.sleep(86400)
+
+
 def build_runtime(
     settings: Settings,
     *,
@@ -204,7 +217,9 @@ def build_runtime(
         lambda: build_state(
             engine,
             unreachable_minutes=settings.audit.unreachable_minutes,
-            lang=settings.language,  # type: ignore[arg-type]
+            # Lue au moteur : la console peut la changer sans redémarrer.
+            lang=engine.settings.language,  # type: ignore[arg-type]
+            name=settings.nas_name,
         )
     )
     # Le relais (téléphones) n'est là qu'avec PyNaCl et son code : le moteur publié avant le
@@ -232,9 +247,10 @@ def build_runtime(
     engine.verdicts = verdicts
 
     # Les alertes du moteur (conception, 4.11) : sur l'état partagé avec le relais, gardé 30
-    # secondes. Un secret illisible arrête le démarrage.
+    # secondes. Un secret de config.toml illisible arrête le démarrage. Sans canal, le service
+    # attend que la console en pose un.
     notify = None
-    if settings.notify.configured and not bare:
+    if not bare:
         notify = NotifyService(
             RelayStore(conn),
             audit,
@@ -296,7 +312,9 @@ def build_runtime(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         # Le relevé et le module relay vivent avec l'application : lancés au démarrage,
         # arrêtés avant la passerelle. Les NAS ajoutés démarrent après, s'arrêtent avant.
-        tasks = [asyncio.create_task(relay.run())] if relay is not None else []
+        tasks = [asyncio.create_task(_audit_loop(audit))]
+        if relay is not None:
+            tasks.append(asyncio.create_task(relay.run()))
         if sampler is not None:
             tasks.append(asyncio.create_task(sampler.run()))
         if notify is not None:

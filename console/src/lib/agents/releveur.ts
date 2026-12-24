@@ -42,6 +42,18 @@ export function depositAddress(host: string | null, port: number): string {
   return validDeposit(address) ? address : "";
 }
 
+/** Le hub que nomme un texte, montré comme sur la page « Vérifier un texte » : les seize premiers
+ * caractères de sa clé (ligne M) et, par le relais, sa boîte (ligne B). L'empreinte ne les couvre
+ * pas, et l'adresse du relais est la même pour tous. */
+export function hubMarks(text: string): {
+  hub: string | null;
+  box: string | null;
+} {
+  const one = (key: string) =>
+    new RegExp(`^${key}='([^'\\n]+)'$`, "m").exec(text)?.[1] ?? null;
+  return { hub: one("M")?.slice(0, 16) ?? null, box: one("B") };
+}
+
 /** Une adresse de dépôt dans le tailnet (100.64.0.0/10) : le NAS la joint par Tailscale. */
 export function viaTailscale(address: string): boolean {
   const m = /^100\.(\d{1,3})\./.exec(address.trim());
@@ -60,8 +72,10 @@ export const TAILSCALE_OUTBOUND =
 export const WRITE_ACTS = [
   "access.close",
   "access.open",
+  "containers.restart",
   "packages.update",
   "dsm.update",
+  "rights.change",
 ] as const;
 export type WriteAct = (typeof WRITE_ACTS)[number];
 
@@ -69,8 +83,10 @@ export type WriteAct = (typeof WRITE_ACTS)[number];
 export const WRITE_ACT_ORDER: readonly WriteAct[] = [
   "dsm.update",
   "packages.update",
+  "containers.restart",
   "access.close",
   "access.open",
+  "rights.change",
 ];
 export const WRITE_ACT_LABEL: Record<WriteAct, Texts> = {
   "dsm.update": { en: "Update DSM", fr: "Mettre à jour DSM" },
@@ -80,17 +96,61 @@ export const WRITE_ACT_LABEL: Record<WriteAct, Texts> = {
     en: "Open SSH for a limited time",
     fr: "Ouvrir SSH pour un temps limité",
   },
+  "containers.restart": {
+    en: "Restart a container",
+    fr: "Redémarrer un conteneur",
+  },
+  "rights.change": {
+    en: "Change these rights from here",
+    fr: "Changer ces droits d'ici",
+  },
 };
 export const WRITE_ACT_SHORT: Record<WriteAct, Texts> = {
   "dsm.update": { en: "DSM", fr: "DSM" },
   "packages.update": { en: "Packages", fr: "Paquets" },
   "access.close": { en: "SSH and Telnet", fr: "SSH et Telnet" },
   "access.open": { en: "Opening SSH", fr: "Ouverture de SSH" },
+  "containers.restart": { en: "Containers", fr: "Conteneurs" },
+  "rights.change": { en: "Its own rights", fr: "Ses propres droits" },
 };
+
+/** Lire le poids des dossiers partagés (conception 2026-12-23-pour-la-0.7.0, section 8) : une
+ * lecture, pas une action ; gratuite, et éteinte par défaut comme elles. */
+export const FOLDERS = "folders.read";
+export type Right = WriteAct | typeof FOLDERS;
+/** Tous les droits d'un NAS, dans l'ordre où on les lit. */
+export const RIGHT_ORDER: readonly Right[] = [...WRITE_ACT_ORDER, FOLDERS];
+export const RIGHT_LABEL: Record<Right, Texts> = {
+  ...WRITE_ACT_LABEL,
+  [FOLDERS]: { en: "Read folder sizes", fr: "Lire le poids des dossiers" },
+};
+
+/** Ce que change une nouvelle liste de droits : un droit ajouté attend un jour sur le NAS, un droit
+ * retiré l'est tout de suite, un droit qui attendait et n'y est plus est annulé. */
+export function rightsChange(
+  now: readonly Right[],
+  waiting: readonly Right[],
+  wanted: readonly Right[],
+): { added: Right[]; removed: Right[]; cancelled: Right[] } {
+  const of = (keep: (r: Right) => boolean) => RIGHT_ORDER.filter(keep);
+  return {
+    added: of(
+      (r) => wanted.includes(r) && !now.includes(r) && !waiting.includes(r),
+    ),
+    removed: of((r) => now.includes(r) && !wanted.includes(r)),
+    cancelled: of((r) => waiting.includes(r) && !wanted.includes(r)),
+  };
+}
 
 /** Un interrupteur touché. Ouvrir SSH ne va jamais sans pouvoir le fermer (conception
  * 2026-12-22-ouvrir-ssh) : allumer l'un allume l'autre, éteindre « Fermer » éteint les deux. */
 export function toggleAct(value: readonly WriteAct[], act: WriteAct) {
+  const next = toggleRight(value, act);
+  return WRITE_ACTS.filter((a) => next.includes(a));
+}
+
+/** Le même geste, sur tous les droits. */
+export function toggleRight(value: readonly Right[], act: Right): Right[] {
   const next = new Set(value);
   if (next.has(act)) {
     next.delete(act);
@@ -99,7 +159,7 @@ export function toggleAct(value: readonly WriteAct[], act: WriteAct) {
     next.add(act);
     if (act === "access.open") next.add("access.close");
   }
-  return WRITE_ACTS.filter((a) => next.has(a));
+  return RIGHT_ORDER.filter((r) => next.has(r));
 }
 
 /** Les cases « Autoriser » d'un formulaire, chacune une fois, dans l'ordre du texte ; null si
@@ -195,6 +255,10 @@ export interface DepositState {
   sshClosesAt: string | null;
   /** Il l'a refermé depuis son dernier relevé complet. */
   sshClosed: boolean;
+  /** Les droits ajoutés par un ordre signé, qui attendent leur heure sur ce NAS. */
+  rightsPending: { right: Right; from: string }[];
+  /** Ce NAS laisse lire le poids de ses dossiers. */
+  folders: boolean;
 }
 
 /** Où en est un NAS relié par le releveur, lu dans `GET /v1/fleet`. */
@@ -239,6 +303,14 @@ export function depositState(
     programN: typeof d.program_n === "number" ? d.program_n : null,
     sshClosesAt: typeof d.ssh_closes_at === "string" ? d.ssh_closes_at : null,
     sshClosed: d.ssh_closed === true,
+    rightsPending: Array.isArray(d.rights_pending)
+      ? (d.rights_pending as { right?: unknown; from?: unknown }[]).filter(
+          (p): p is { right: Right; from: string } =>
+            RIGHT_ORDER.some((r) => r === p?.right) &&
+            typeof p.from === "string",
+        )
+      : [],
+    folders: d.folders === true,
   };
 }
 

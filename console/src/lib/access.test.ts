@@ -129,7 +129,7 @@ describe("accessDecision avec une liste d'identités", () => {
   });
 });
 
-import { passwordAccess } from "./access";
+import { passwordAccess, safeNext } from "./access";
 
 describe("passwordAccess, la console du projet", () => {
   const base = {
@@ -183,5 +183,32 @@ describe("passwordAccess, la console du projet", () => {
       action: "redirect",
       to: "/",
     });
+  });
+});
+
+describe("la page où l'on revient après s'être connecté", () => {
+  it("une page de la console, avec sa recherche", () => {
+    expect(safeNext("/nas/local/checks")).toBe("/nas/local/checks");
+    expect(safeNext("/?group=folder&folder=a#b")).toBe(
+      "/?group=folder&folder=a#b",
+    );
+  });
+
+  it("jamais un autre site, même déguisé", () => {
+    for (const to of [
+      "https://evil.example/",
+      "//evil.example",
+      "/\\evil.example",
+      // Le navigateur retire tabulations et sauts de ligne : ceci devenait « //evil.example ».
+      "/\t/evil.example",
+      "/\n/evil.example",
+      "/\r\\evil.example",
+      "/.//evil.example",
+      "javascript:alert(1)",
+      "",
+      null,
+      42,
+    ])
+      expect(safeNext(to)).toBe("/");
   });
 });

@@ -115,7 +115,7 @@ function manifest(local = localAgent()): Manifest {
       members: Array.isArray(parsed.nas) ? parsed.nas.flatMap(member) : [],
     };
   } catch (error) {
-    console.error(`Console : ${file} illisible`, error);
+    console.error(`Console: cannot read ${file}`, error);
     return none;
   }
 }
@@ -169,7 +169,7 @@ function fileAgents(): AgentConfig[] {
     const agents = list.filter(isAgent);
     if (agents.length !== list.length) {
       console.error(
-        `Console : ${list.length - agents.length} entrée(s) invalide(s) ignorée(s) dans ${file}`,
+        `Console: ${list.length - agents.length} invalid entries ignored in ${file}`,
       );
     }
     return agents.map((a) => ({
@@ -177,7 +177,7 @@ function fileAgents(): AgentConfig[] {
       url: a.url.replace(/\/+$/, ""),
     }));
   } catch (error) {
-    console.error(`Console : ${file} illisible`, error);
+    console.error(`Console: cannot read ${file}`, error);
     return [];
   }
 }

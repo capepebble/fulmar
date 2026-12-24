@@ -72,6 +72,21 @@ function reachIssue(nas: Nas, lang: Locale): Issue | null {
       since: since(agentAt),
     };
   }
+  // Ajouté, jamais relié : un geste à finir, pas une panne.
+  if (state === "unlinked")
+    return {
+      ...base,
+      level: "warning",
+      title: tr(lang, {
+        en: `${nas.name} is not linked yet`,
+        fr: `${nas.name} n'est pas encore relié`,
+      }),
+      todo: tr(lang, {
+        en: "Paste its text in DSM, then run the task.",
+        fr: "Coller son texte dans DSM, puis exécuter la tâche.",
+      }),
+      since: null,
+    };
   if (state === "denied")
     return {
       ...base,

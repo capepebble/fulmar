@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+from nas_agent.releveur.protocol import ACTS
+
 _MEMBER = re.compile(r"^[0-9a-f]{8}$")
 
 
@@ -25,7 +27,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         "--allow",
         action="append",
         default=[],
-        choices=["access.close", "access.open", "packages.update", "dsm.update"],
+        choices=ACTS,
         help="Action the NAS accepts on a signed order; none: read only. access.open opens SSH "
         "for a limited time and needs access.close.",
     )
@@ -34,6 +36,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         action="append",
         default=[],
         help='Passkey allowed to sign orders: "es256|ed25519 <origin> <raw key, base64url>".',
+    )
+    text.add_argument(
+        "--folder-sizes",
+        action="store_true",
+        help="Let the NAS measure what takes up space in its shared folders (read only).",
     )
     text.add_argument("--hub", required=True, help="Deposit address seen by the NAS: host:port.")
     text.add_argument(
@@ -55,6 +62,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
 def run(args: argparse.Namespace, data_dir: Path) -> int:
     from nas_agent.releveur.protocol import parse_keys
     from nas_agent.releveur.text import (
+        FULMAR_RELAY,
         program,
         program_fingerprint,
         text_fingerprint,
@@ -82,6 +90,12 @@ def run(args: argparse.Namespace, data_dir: Path) -> int:
         print(f"fingerprint {text_fingerprint(text)}")
         print("program: identical to this version" if same else "program: DIFFERENT")
         print(f"deposit address: {values['H']}")
+        # Par le relais, l'adresse est la même pour tous : clé et boîte disent quel hub reçoit.
+        print(f"hub key: {values['M'][:16]}…")
+        if values["B"]:
+            print(f"relay box: {values['B']}")
+            if values["H"] != FULMAR_RELAY:
+                print("WARNING: not the Fulmar relay. Paste it only if this relay is yours.")
         print(f"allowed: {values['A'] or 'nothing, read only'}")
         for alg, origin, raw in parse_keys(values["K"]):
             print(f"key: {alg} {origin} {base64.urlsafe_b64encode(raw).decode()[:16]}…")
@@ -99,7 +113,16 @@ def run(args: argparse.Namespace, data_dir: Path) -> int:
     # Le texte vérifié avant d'émettre le jeton : une valeur refusée n'en laisse aucun.
     try:
         hub_key = hub_public_key(data_dir)
-        build_text(args.hub, pins, "t" * 43, args.member, args.allow, args.key, hub_key=hub_key)
+        build_text(
+            args.hub,
+            pins,
+            "t" * 43,
+            args.member,
+            args.allow,
+            args.key,
+            hub_key=hub_key,
+            folders=args.folder_sizes,
+        )
     except ValueError as exc:
         print(f"Invalid text: {exc}", file=sys.stderr)
         return 2
@@ -108,7 +131,16 @@ def run(args: argparse.Namespace, data_dir: Path) -> int:
         token = store.issue(args.member)
     finally:
         store.close()
-    text = build_text(args.hub, pins, token, args.member, args.allow, args.key, hub_key=hub_key)
+    text = build_text(
+        args.hub,
+        pins,
+        token,
+        args.member,
+        args.allow,
+        args.key,
+        hub_key=hub_key,
+        folders=args.folder_sizes,
+    )
     sys.stdout.write(text)
     print(
         f"fingerprint {text_fingerprint(text)} ({len(text)} characters); "

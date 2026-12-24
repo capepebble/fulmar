@@ -86,3 +86,21 @@ def test_no_sqlite_injection_via_token(store):
     store.create("x", ["system:read"])
     assert store.authenticate("nag_' OR 1=1 --_" + "A" * 43, "100.64.0.1") is None
     assert isinstance(store.list(), list)
+
+
+def test_a_busy_token_is_not_written_at_each_call(tmp_path):
+    """Chaque appel écrivait l'heure du dernier usage : une écriture de plus sur le disque du NAS
+    qui porte le hub, pour une date que la console montre au jour (revue du 2026-12-23)."""
+    now = [datetime(2026, 12, 23, tzinfo=UTC)]
+    conn = open_db(tmp_path / "agent.db")
+    store = TokenStore(conn, clock=lambda: now[0])
+    _info, raw = store.create("t", ["system:read"])
+    assert store.authenticate(raw, "10.0.0.1")
+    written = []
+    conn.set_trace_callback(lambda sql: written.append(sql) if sql.startswith("UPDATE") else None)
+    now[0] += timedelta(seconds=30)
+    assert store.authenticate(raw, "10.0.0.1")
+    assert written == []
+    now[0] += timedelta(minutes=5)
+    assert store.authenticate(raw, "10.0.0.1")
+    assert len(written) == 1 and store.list()[0].last_used_at == now[0]

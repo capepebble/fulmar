@@ -1,11 +1,13 @@
 """Le projet du moteur (conception 2026-11-25) : le jeton de la console. L'attente et
 l'enrôlement par mot de passe sont retirés (bloc 1 du 2026-12-08)."""
 
+import os
+
 import pytest
 
 from nas_agent.audit import AuditLog
 from nas_agent.db import open_db
-from nas_agent.setup import CONSOLE_LABEL, CONSOLE_SCOPES, ensure_console_token
+from nas_agent.setup import CONSOLE_LABEL, CONSOLE_SCOPES, ensure_console_token, write_private
 from nas_agent.tokens import TokenStore
 
 CIDR = "172.29.54.0/24"
@@ -98,3 +100,14 @@ def test_a_console_token_bound_to_another_network_is_replaced(tmp_path, store):
     new = path.read_text().strip()
     assert tokens.authenticate(new, CONSOLE_IP) is not None
     assert tokens.authenticate(new, "172.29.54.1") is None
+
+
+def test_a_private_file_is_on_the_disk_before_it_replaces_the_old_one(tmp_path, monkeypatch):
+    """Une coupure de courant pouvait laisser un `nas.json` vide : ce NAS quittait le parc sans
+    un mot (revue du 2026-12-23)."""
+    steps = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: (steps.append("fsync"), real_fsync(fd)))
+    monkeypatch.setattr(os, "replace", lambda a, b: (steps.append("replace"), real_replace(a, b)))
+    write_private(tmp_path / "nas.json", "{}")
+    assert steps == ["fsync", "replace"]

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -45,15 +45,30 @@ from nas_agent.aside import (
 )
 from nas_agent.audit import AuditLog
 from nas_agent.auth import Authenticator, client_ip
-from nas_agent.config import NotifySettings, Settings, VolumeLimit
+from nas_agent.config import Settings, VolumeLimit
 from nas_agent.db import transaction
 from nas_agent.deposit.caller import DepositCaller
+from nas_agent.deposit.folders import Busy, FolderScans
 from nas_agent.deposit.store import DepositStore
 from nas_agent.dsm.gateway import DsmGatewayError
 from nas_agent.engine import OpError
 from nas_agent.history import HistoryStore
 from nas_agent.licence import Licence, LicenceError
+from nas_agent.notify.channels import NotifyError
+from nas_agent.notify.console import (
+    CHANNELS,
+    ChannelName,
+    ConsoleChannels,
+    EmailBody,
+    LanguageBody,
+    NtfyBody,
+    Refused,
+    WebhookBody,
+)
+from nas_agent.notify.messages import trial_message
+from nas_agent.notify.service import build_channels
 from nas_agent.orders import PrepareBody, SubmitBody, prepare, recent, submit
+from nas_agent.releveur.protocol import FOLDERS
 from nas_agent.setup import CONSOLE_LABEL, MEMBER_SCOPES, ensure_console_token, write_private
 from nas_agent.tokens import Principal
 from nas_agent.update import UpdateBody
@@ -94,7 +109,15 @@ class Member:
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]*$")
 
 
-WriteAct = Literal["access.close", "access.open", "packages.update", "dsm.update"]
+# Les actions du protocole (`nas_agent.releveur.protocol.ACTS`, un essai le vérifie).
+WriteAct = Literal[
+    "access.close",
+    "access.open",
+    "containers.restart",
+    "packages.update",
+    "dsm.update",
+    "rights.change",
+]
 
 
 _VOLUME = re.compile(r"^/volume[A-Za-z0-9_]{1,32}$")
@@ -224,6 +247,19 @@ class LicenceClaimBody(BaseModel):
     label: str = Field(default="Fulmar", max_length=60)
 
 
+class FoldersBody(BaseModel):
+    """Le dossier partagé dont on demande le poids, par son nom ; `files` : avec le nom de ses 50
+    plus gros fichiers."""
+
+    model_config = ConfigDict(extra="forbid")
+    share: str = Field(min_length=1, max_length=64, pattern=r"^[^/\x00-\x1f\x7f]+$")
+    files: bool = False
+
+
+def _iso(at: float | None) -> str | None:
+    return datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds") if at else None
+
+
 class TextBody(BaseModel):
     """Ce que porte un texte au-delà de son NAS : l'adresse de dépôt telle que le NAS doit la
     joindre (`hôte:port`, celle de la console et le port du dépôt), les actions permises sur
@@ -231,8 +267,10 @@ class TextBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     deposit: str | None = Field(default=None, min_length=3, max_length=260)
-    allow: list[WriteAct] = Field(default_factory=list, max_length=4)
+    allow: list[WriteAct] = Field(default_factory=list, max_length=len(get_args(WriteAct)))
     keys: list[str] = Field(default_factory=list, max_length=4)
+    # Lire le poids des dossiers (ligne `S`, conception 2026-12-23-pour-la-0.7.0, section 8).
+    folders: bool = False
     # Par le relais (conception 2026-12-13-depot-par-le-relais) : le NAS dépose chez Cape Pebble,
     # chiffré pour ce hub, sans rien ouvrir ; Perso ou Pro.
     relay: bool = False
@@ -298,25 +336,10 @@ def current_text_fingerprint() -> str:
     return fingerprint()
 
 
-def _hub_notify(hub: Settings) -> NotifySettings:
-    """Les alertes du hub, secrets ancrés dans le dossier du hub : un chemin relatif
-    (« secrets/ntfy-token ») se lit depuis `data_dir`, qui change pour un NAS ajouté."""
-
-    def anchor(path: Path | None) -> Path | None:
-        return path if path is None or path.is_absolute() else hub.data_dir / path
-
-    n = hub.notify
-    ntfy, email, hook = n.ntfy, n.email, n.webhook
-    return NotifySettings(
-        ntfy=replace(ntfy, token_file=anchor(ntfy.token_file)) if ntfy else None,
-        email=replace(email, password_file=anchor(email.password_file)) if email else None,
-        webhook=replace(hook, secret_file=anchor(hook.secret_file)) if hook else None,
-    )
-
-
 def member_settings(hub: Settings, directory: Path, member_id: str) -> Settings:
     """Les réglages du hub, sauf le dossier ; pas de jeton de projet, pas de parc, et pas de
     hub : ceux-là restent à la racine. Les alertes sont celles du hub, avec ses secrets."""
+    console = ConsoleChannels(hub)
     return replace(
         hub,
         hub=False,
@@ -324,7 +347,8 @@ def member_settings(hub: Settings, directory: Path, member_id: str) -> Settings:
         audit=replace(hub.audit, volume_limits=read_volume_limits(directory)),
         aside=read_aside(hub.data_dir, directory),
         console_token_file=None,
-        notify=_hub_notify(hub),
+        notify=console.settings(),
+        language=console.language(),
         relay=replace(
             hub.relay,
             direct_urls=[f"{u.rstrip('/')}/{FLEET_DIR}/{member_id}" for u in hub.direct_urls],
@@ -474,7 +498,9 @@ class Fleet:
         return runtime.history if runtime is not None else None
 
     async def _start(self, member: Member) -> None:
-        settings = member_settings(self.hub, self._dir(member.id), member.id)
+        settings = replace(
+            member_settings(self.hub, self._dir(member.id), member.id), nas_name=member.name
+        )
         caller = self._caller(member.id)
         if caller is None:
             raise RuntimeError("This engine has no deposit address")
@@ -604,13 +630,12 @@ class Fleet:
                 "The actions program is not available yet: try again in a moment.",
             )
         # Un hub plus récent que le programme servi : l'action cochée n'y serait pas.
-        if "access.open" in allow and b'"access.open"' not in (
-            licence.program(current["r"]) or b""
-        ):
+        served = licence.program(current["r"]) or b""
+        if any(f'"{act}"'.encode() not in served for act in allow):
             raise OpError(
                 "program_too_old",
                 409,
-                "The current actions program cannot open SSH yet.",
+                "The current actions program does not know one of these actions yet.",
             )
         if member_id not in licence.granted():
             raise OpError(
@@ -682,7 +707,11 @@ class Fleet:
             raise OpError("deposit_certificate_missing", 503, "The deposit address is not ready.")
         allow = [a for a in WRITE_ACTS if a in body.allow]
         token = store.issue(
-            member_id, ",".join(allow), ",".join(body.keys), fingerprint(program_sha)
+            member_id,
+            ",".join(allow),
+            ",".join(body.keys),
+            fingerprint(program_sha),
+            body.folders,
         )
         if box is not None:
             store.set_box(member_id, box)
@@ -697,6 +726,7 @@ class Fleet:
             program_sha=program_sha,
             hub_key=hub_public_key(self.hub.data_dir),
             box=box or "",
+            folders=body.folders,
         )
 
     def _deposit_ready(self) -> None:
@@ -725,6 +755,68 @@ class Fleet:
             client_ip=ip,
             outcome="ok",
             params={"id": member.id},
+        )
+
+    def folder_scans(self, member_id: str) -> tuple[Member, FolderScans]:
+        member = self._member(member_id)
+        if self.deposits is None:
+            raise OpError("not_found", 404, "This hub does not follow this NAS.")
+        return member, self.deposits.folders
+
+    def folders(self, member_id: str) -> dict[str, Any]:
+        """Le poids des dossiers de ce NAS (conception 2026-12-23-pour-la-0.7.0, section 8) : s'il
+        se laisse lire, le parcours en cours, et les résultats gardés."""
+        member, scans = self.folder_scans(member_id)
+        got = scans.state(member.id)
+        scan = got["scan"]
+        if scan is not None:
+            scan = {**scan, "asked_at": _iso(scan["asked_at"]), "told_at": _iso(scan["told_at"])}
+        return {
+            "allowed": FOLDERS in self.deposits.rights(member.id)[0],
+            "scan": scan,
+            "results": [{**r, "at": _iso(r["at"])} for r in got["results"]],
+        }
+
+    def folder_result(self, member_id: str, share: str) -> dict[str, Any]:
+        member, scans = self.folder_scans(member_id)
+        got = scans.result(member.id, share)
+        if got is None:
+            raise OpError("not_found", 404, "No folder sizes are kept for this shared folder.")
+        return {**got, "at": _iso(got["at"])}
+
+    def scan_folders(
+        self, member_id: str, body: FoldersBody, principal: Principal, ip: str
+    ) -> None:
+        member, scans = self.folder_scans(member_id)
+        if FOLDERS not in self.deposits.rights(member.id)[0]:
+            raise OpError("not_allowed", 403, "This NAS does not allow reading folder sizes.")
+        try:
+            scans.ask(member.id, body.share, body.files)
+        except Busy:
+            raise OpError(
+                "busy", 409, "A shared folder of this NAS is already being read."
+            ) from None
+        self._folders_done("agent.fleet.folders_scan", member, principal, ip, share=body.share)
+
+    def stop_folders(self, member_id: str, principal: Principal, ip: str) -> None:
+        member, scans = self.folder_scans(member_id)
+        if scans.stop(member.id):
+            self._folders_done("agent.fleet.folders_stop", member, principal, ip)
+
+    def erase_folders(self, member_id: str, share: str, principal: Principal, ip: str) -> None:
+        member, scans = self.folder_scans(member_id)
+        if not scans.erase(member.id, share):
+            raise OpError("not_found", 404, "No folder sizes are kept for this shared folder.")
+        self._folders_done("agent.fleet.folders_erase", member, principal, ip, share=share)
+
+    def _folders_done(self, op: str, member: Member, principal: Principal, ip: str, **more) -> None:
+        self.audit.record(
+            channel="rest",
+            op=op,
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="ok",
+            params={"id": member.id, **more},
         )
 
     def _member(self, member_id: str) -> Member:
@@ -849,6 +941,120 @@ class Fleet:
             params={"id": member.id, "volumes": len(body.volumes)},
         )
         return self.volume_limits(member.id)
+
+    # Les alertes (revue du 2026-12-24) : réglées une fois pour tout le parc.
+
+    def alerts(self) -> dict[str, Any]:
+        """Les canaux d'alerte, sans aucun secret ; `last_sent_at` et `failing` disent si les
+        messages partent vraiment."""
+        console = ConsoleChannels(self.hub)
+        channels = console.view()
+        health = [r.notify.health() for r in self._runtimes.values() if r.notify is not None]
+        for name, channel in channels.items():
+            seen = [h[name] for h in health if name in h]
+            sent = [h["ok_at"] for h in seen if h.get("ok_at")]
+            failing = [h for h in seen if h.get("error")]
+            first = min(failing, key=lambda h: h["since"]) if failing else None
+            channel["last_sent_at"] = max(sent) if sent else None
+            channel["failing"] = (
+                {"error": first["error"], "since": first["since"]} if first else None
+            )
+        # Un téléphone appairé reçoit déjà les alertes : la console ne réclame alors aucun canal.
+        phones = sum(
+            len(r.relay.store.devices()) for r in self._runtimes.values() if r.relay is not None
+        )
+        return {"language": console.language(), "channels": channels, "phones": phones}
+
+    def _apply_alerts(self, changed: str | None = None) -> None:
+        for member_id, runtime in self._runtimes.items():
+            if runtime.notify is None:
+                continue
+            own = member_settings(self.hub, self._dir(member_id), member_id)
+            runtime.engine.set_alerts(own.notify, own.language)
+            runtime.notify.set_channels(build_channels(own), own.language)  # type: ignore[arg-type]
+            if changed is not None:
+                runtime.notify.forgive(changed)
+            if runtime.relay is not None:
+                runtime.relay.settings = replace(runtime.relay.settings, language=own.language)
+
+    async def _trial(self, channel: Any, language: str) -> str | None:
+        """Un message d'essai par ce canal : None s'il est parti, sinon le code de l'échec."""
+        try:
+            await channel.send(
+                trial_message(None, datetime.now(UTC), language, hub=True)  # type: ignore[arg-type]
+            )
+        except NotifyError as exc:
+            return exc.code
+        except Exception as exc:
+            log.warning("Alert trial failed (%s).", type(exc).__name__)
+            return "unexpected"
+        return None
+
+    def _alerts_done(
+        self, op: str, name: str, error: str | None, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        self.audit.record(
+            channel="rest",
+            op=op,
+            token_id=principal.token_id,
+            client_ip=ip,
+            outcome="error" if error else "ok",
+            params={"channel": name, **({"error": error} if error else {})},
+        )
+        return {**self.alerts(), "error": error}
+
+    async def set_alert_channel(
+        self, name: ChannelName, body: Any, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        """Un canal posé ou changé : essayé d'abord, enregistré seulement si le message part."""
+        op = "agent.fleet.alerts"
+        console = ConsoleChannels(self.hub)
+        try:
+            candidate = console.candidate(name, body)
+        except Refused as exc:
+            if exc.code == "secret_required":
+                return self._alerts_done(op, name, exc.code, principal, ip)
+            raise OpError(exc.code, exc.status, "This alert channel cannot be set.") from exc
+        trial = replace(self.hub, notify=candidate.settings)
+        channel = build_channels(trial, lambda _s, path: candidate.secret if path else None)[0]
+        error = await self._trial(channel, console.language())
+        if error is None:
+            console.save(candidate)
+            self._apply_alerts(name)
+        return self._alerts_done(op, name, error, principal, ip)
+
+    async def test_alert_channel(
+        self, name: ChannelName, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        console = ConsoleChannels(self.hub)
+        found = [
+            x
+            for x in build_channels(replace(self.hub, notify=console.settings()))
+            if x.name == name
+        ]
+        if not found:
+            raise OpError("not_found", 404, "This alert channel is not set.")
+        error = await self._trial(found[0], console.language())
+        if error is None:
+            for runtime in self._runtimes.values():
+                if runtime.notify is not None:
+                    runtime.notify.forgive(name)
+        return self._alerts_done("agent.fleet.alerts_test", name, error, principal, ip)
+
+    def remove_alert_channel(
+        self, name: ChannelName, principal: Principal, ip: str
+    ) -> dict[str, Any]:
+        try:
+            ConsoleChannels(self.hub).remove(name)
+        except Refused as exc:
+            raise OpError(exc.code, exc.status, "This alert channel is set in a file.") from exc
+        self._apply_alerts(name)
+        return self._alerts_done("agent.fleet.alerts_remove", name, None, principal, ip)
+
+    def set_alert_language(self, body: LanguageBody, principal: Principal, ip: str):
+        ConsoleChannels(self.hub).set_language(body.language)
+        self._apply_alerts()
+        return self._alerts_done("agent.fleet.alerts_language", body.language, None, principal, ip)
 
     def aside(self) -> dict[str, Any]:
         """Ce qui est mis de côté, par NAS et sur tout le parc ; jamais les empreintes."""
@@ -1078,6 +1284,7 @@ class Fleet:
         rest = store.rest_since(member.id)
         pending = store.pending_since(member.id)
         ssh_open, closes_at = self.ssh_order(member.id)
+        rights, waiting = store.rights(member.id)
         return {
             "last_at": datetime.fromtimestamp(seen, UTC).isoformat() if seen else None,
             # Le dernier relevé complet ; None avant le premier, qui suit de peu les premières
@@ -1100,9 +1307,16 @@ class Fleet:
             # Disques au repos, relevé complet en attente de leur réveil (conception du
             # 2026-12-09) : depuis quand, ou None.
             "rest_since": datetime.fromtimestamp(rest, UTC).isoformat() if rest else None,
-            # Les actions que le texte réellement collé permet sur ordre signé (conception
-            # 2026-12-11-ecritures-ordre-signe) ; vide : lecture seule.
+            # Les actions que ce NAS exécute sur ordre signé (conceptions
+            # 2026-12-11-ecritures-ordre-signe et 2026-12-23-pour-la-0.7.0) ; vide : lecture seule.
             "allow": sorted(writer[0]) if (writer := store.writer(member.id)) else [],
+            # Les droits ajoutés par un ordre signé, qui attendent leur heure ; et s'il laisse lire
+            # le poids des dossiers.
+            "rights_pending": [
+                {"right": right, "from": datetime.fromtimestamp(at, UTC).isoformat()}
+                for right, at in waiting.items()
+            ],
+            "folders": FOLDERS in rights,
             # SSH ouvert pour un temps par un ordre signé (conception 2026-12-22-ouvrir-ssh) :
             # quand ce NAS le referme ; ou qu'il l'a refermé depuis son dernier relevé.
             "ssh_closes_at": datetime.fromtimestamp(closes_at, UTC).isoformat()
@@ -1232,7 +1446,7 @@ def add_fleet_routes(
 
         principal, ip = manager(request, op)
         if not is_console(principal):
-            raise OpError("forbidden", 403, "Only the console prepares and sends signed orders.")
+            raise OpError("forbidden", 403, "Only the console may do this.")
         return principal, ip
 
     @app.post("/v1/orders/prepare", include_in_schema=False)
@@ -1352,6 +1566,35 @@ def add_fleet_routes(
         fleet.ask_again(member_id, principal, ip)
         return Response(status_code=202)
 
+    # Des noms de dossiers : la console seule, jamais un jeton d'IA ou de téléphone.
+    @app.get("/v1/fleet/{member_id}/folders", include_in_schema=False)
+    async def get_folders(request: Request, member_id: str) -> dict[str, Any]:
+        console(request, "agent.fleet.folders")
+        return fleet.folders(member_id)
+
+    @app.get("/v1/fleet/{member_id}/folders/result", include_in_schema=False)
+    async def get_folder_result(request: Request, member_id: str, share: str) -> dict[str, Any]:
+        console(request, "agent.fleet.folders")
+        return fleet.folder_result(member_id, share)
+
+    @app.post("/v1/fleet/{member_id}/folders", status_code=202, include_in_schema=False)
+    async def scan_folders(request: Request, member_id: str, body: FoldersBody) -> Response:
+        principal, ip = console(request, "agent.fleet.folders_scan")
+        fleet.scan_folders(member_id, body, principal, ip)
+        return Response(status_code=202)
+
+    @app.delete("/v1/fleet/{member_id}/folders/scan", status_code=204, include_in_schema=False)
+    async def stop_folders(request: Request, member_id: str) -> Response:
+        principal, ip = console(request, "agent.fleet.folders_stop")
+        fleet.stop_folders(member_id, principal, ip)
+        return Response(status_code=204)
+
+    @app.delete("/v1/fleet/{member_id}/folders/result", status_code=204, include_in_schema=False)
+    async def erase_folders(request: Request, member_id: str, share: str) -> Response:
+        principal, ip = console(request, "agent.fleet.folders_erase")
+        fleet.erase_folders(member_id, share, principal, ip)
+        return Response(status_code=204)
+
     @app.get("/v1/fleet/{member_id}/tokens", include_in_schema=False)
     async def list_ai_tokens(request: Request, member_id: str) -> dict[str, Any]:
         manager(request, "agent.fleet.tokens")
@@ -1381,6 +1624,48 @@ def add_fleet_routes(
     ) -> dict[str, Any]:
         principal, ip = manager(request, "agent.fleet.volume_limits")
         return fleet.set_volume_limits(member_id, body, principal, ip)
+
+    # Les alertes : la console seule, car un canal reçoit ce que disent les contrôles.
+    @app.get("/v1/fleet/notify", include_in_schema=False)
+    async def get_alerts(request: Request) -> dict[str, Any]:
+        console(request, "agent.fleet.alerts")
+        return fleet.alerts()
+
+    @app.put("/v1/fleet/notify/language", include_in_schema=False)
+    async def put_alert_language(request: Request, body: LanguageBody) -> dict[str, Any]:
+        principal, ip = console(request, "agent.fleet.alerts_language")
+        return fleet.set_alert_language(body, principal, ip)
+
+    @app.put("/v1/fleet/notify/email", include_in_schema=False)
+    async def put_alert_email(request: Request, body: EmailBody) -> dict[str, Any]:
+        principal, ip = console(request, "agent.fleet.alerts")
+        return await fleet.set_alert_channel("email", body, principal, ip)
+
+    @app.put("/v1/fleet/notify/ntfy", include_in_schema=False)
+    async def put_alert_ntfy(request: Request, body: NtfyBody) -> dict[str, Any]:
+        principal, ip = console(request, "agent.fleet.alerts")
+        return await fleet.set_alert_channel("ntfy", body, principal, ip)
+
+    @app.put("/v1/fleet/notify/webhook", include_in_schema=False)
+    async def put_alert_webhook(request: Request, body: WebhookBody) -> dict[str, Any]:
+        principal, ip = console(request, "agent.fleet.alerts")
+        return await fleet.set_alert_channel("webhook", body, principal, ip)
+
+    def channel_name(name: str) -> ChannelName:
+        for known in CHANNELS:
+            if known == name:
+                return known
+        raise OpError("not_found", 404, "No such alert channel.")
+
+    @app.post("/v1/fleet/notify/{name}/test", include_in_schema=False)
+    async def test_alerts(request: Request, name: str) -> dict[str, Any]:
+        principal, ip = console(request, "agent.fleet.alerts_test")
+        return await fleet.test_alert_channel(channel_name(name), principal, ip)
+
+    @app.delete("/v1/fleet/notify/{name}", include_in_schema=False)
+    async def delete_alerts(request: Request, name: str) -> dict[str, Any]:
+        principal, ip = console(request, "agent.fleet.alerts_remove")
+        return fleet.remove_alert_channel(channel_name(name), principal, ip)
 
     @app.get("/v1/fleet/aside", include_in_schema=False)
     async def get_aside(request: Request) -> dict[str, Any]:

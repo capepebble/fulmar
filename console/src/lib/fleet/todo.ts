@@ -24,6 +24,12 @@ export const CLOSE_SSH: TodoAct = {
   label: { en: "Close SSH", fr: "Fermer SSH" },
 };
 
+/** Le geste d'une ligne de « Conteneurs » (conception 2026-12-23-pour-la-0.7.0, section 6). */
+export const RESTART_CONTAINER: TodoAct = {
+  act: "containers.restart",
+  label: { en: "Restart", fr: "Redémarrer" },
+};
+
 const ACTS: Record<string, TodoAct> = {
   "updates.dsm": {
     act: "dsm.update",
@@ -48,7 +54,13 @@ export function todoAct(checkId: string | null): TodoAct | null {
 
 export type TodoButton =
   | { kind: "order"; act: TodoAct }
-  | { kind: "link"; href: string; label: Texts }
+  | {
+      kind: "link";
+      href: string;
+      label: Texts;
+      /** Ce que le geste demandera, quand la place le permet. */
+      why?: Texts;
+    }
   | null;
 
 /** Le bouton d'une ligne : l'ordre, ou le lien vers ce qui manque. `rights` nul (pas de hub, NAS
@@ -65,6 +77,13 @@ export function todoButton(
       kind: "link",
       href: `${nasSettingsHref(nas.id)}#remplacer`,
       label: { en: "Replace the text…", fr: "Remplacer le texte…" },
+    };
+  // Plusieurs conteneurs peuvent être en cause : le geste est sur la ligne de chacun.
+  if (checkId === "containers.state" && rights)
+    return {
+      kind: "link",
+      href: `/nas/${nas.id}/system#conteneurs`,
+      label: { en: "See the containers", fr: "Voir les conteneurs" },
     };
   const act = todoAct(checkId);
   return act && rights ? orderButton(act, rights, nas) : null;
@@ -85,8 +104,18 @@ export function orderButton(
   if (!rights.allow.includes(act.act))
     return {
       kind: "link",
-      href: `${nasSettingsHref(nas.id)}#remplacer`,
+      href: `${nasSettingsHref(nas.id)}#droits`,
       label: { en: `Allow on ${nas.name}…`, fr: `Autoriser sur ${nas.name}…` },
+      // Un NAS qui laisse changer ses droits d'ici n'a pas de texte à recoller (0.7.0).
+      why: rights.allow.includes("rights.change")
+        ? {
+            en: "Allow it with your passkey, without pasting anything in DSM. A right you add waits 24 hours.",
+            fr: "Vous le permettez avec votre clé d'accès, sans rien coller dans DSM. Un droit ajouté attend 24 heures.",
+          }
+        : {
+            en: "This NAS's text must allow it: paste a new one, once.",
+            fr: "Le texte de ce NAS doit le permettre : collez-en un nouveau, une fois.",
+          },
     };
   if (rights.missing === "key")
     return {

@@ -71,7 +71,7 @@ async def test_attention_with_a_disk_in_trouble_still_fails(audit, settings):
     checks = await audit_of(audit, settings, responses_with(storage))
     assert checks["storage.pools"]["status"] == "failed"
     # Le groupe est en cause ; son volume, lui, n'est « attention » que par sa place.
-    assert checks["storage.pools"]["items"] == ["reuse_1 : attention"]
+    assert checks["storage.pools"]["items"] == ["Groupe de stockage 1 : à vérifier"]
 
 
 async def test_attention_with_a_disk_failure_still_fails(audit, settings):
@@ -86,7 +86,7 @@ async def test_attention_without_a_space_reason_still_fails(audit, settings):
     storage["volumes"][0]["status"] = "attention"
     checks = await audit_of(audit, settings, responses_with(storage))
     assert checks["storage.pools"]["status"] == "failed"
-    assert checks["storage.pools"]["items"] == ["/volume1 : attention"]
+    assert checks["storage.pools"]["items"] == ["/volume1 : à vérifier"]
 
 
 async def test_degraded_pool_still_fails(audit, settings):
@@ -94,7 +94,7 @@ async def test_degraded_pool_still_fails(audit, settings):
     storage["storagePools"][0]["status"] = "degraded"
     checks = await audit_of(audit, settings, responses_with(storage))
     assert checks["storage.pools"]["status"] == "failed"
-    assert "reuse_1 : degraded" in checks["storage.pools"]["items"]
+    assert "Groupe de stockage 1 : dégradé" in checks["storage.pools"]["items"]
 
 
 async def test_crashed_volume_that_is_also_almost_full_still_fails(audit, settings):
@@ -103,7 +103,7 @@ async def test_crashed_volume_that_is_also_almost_full_still_fails(audit, settin
     storage["volumes"][0]["status"] = "crashed"
     checks = await audit_of(audit, settings, responses_with(storage))
     assert checks["storage.pools"]["status"] == "failed"
-    assert checks["storage.pools"]["items"] == ["/volume1 : crashed"]
+    assert checks["storage.pools"]["items"] == ["/volume1 : en panne"]
 
 
 async def test_space_attention_that_is_not_about_filling_still_fails(audit, settings):
@@ -118,13 +118,13 @@ async def test_space_attention_that_is_not_about_filling_still_fails(audit, sett
 
 async def test_a_pool_being_scrubbed_is_not_degraded(audit, settings):
     """Vu le 2026-12-21 sur un DS1821+ : un groupe en « background_scrubbing » (nettoyage des
-    données en cours, opération normale et planifiée) classé en échec grave. Un groupe en
-    réparation, lui, reste en échec."""
+    données en cours, opération normale et planifiée) classé en échec grave. Un groupe
+    dégradé, lui, reste en échec (en réparation : `test_checks_2026_12_24.py`)."""
     storage = copy.deepcopy(real("storage_load_info"))
     storage["storagePools"][0]["status"] = "background_scrubbing"
     checks = await audit_of(audit, settings, responses_with(storage))
     assert checks["storage.pools"]["status"] == "ok"
     assert checks["storage.pools"]["items"] == []
-    storage["storagePools"][0]["status"] = "repairing"
+    storage["storagePools"][0]["status"] = "degrade"
     checks = await audit_of(audit, settings, responses_with(storage))
     assert checks["storage.pools"]["status"] == "failed"

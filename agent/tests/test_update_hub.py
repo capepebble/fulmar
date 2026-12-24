@@ -255,3 +255,17 @@ def test_a_signed_order_does_not_carry_other_nas(hub):
         done = c.post("/v1/updates", json=body, headers=headers(project)).json()
         assert done["offered"] == [keyed]
         assert {"nas": free, "reason": "order_scope"} in done["refused"]
+
+
+def test_signatures_are_checked_once_per_published_list(hub, monkeypatch):
+    """Chaque affichage du parc et chaque passage des contrôles les revérifiaient toutes, et
+    relisaient le fichier autant de fois qu'il a de programmes (revue du 2026-12-23)."""
+    calls = []
+    real = update.verify_update
+    monkeypatch.setattr(update, "verify_update", lambda *a: (calls.append(a), real(*a))[1])
+    update._verified.cache_clear()
+    first = update.signed_free_programs()
+    assert first and len(calls) == len(json.loads(update.SIGNATURES.read_text()))
+    assert update.signed_free_programs() == first
+    assert update.free_signature(first[0])["n"] == NUMBER
+    assert len(calls) == len(first)

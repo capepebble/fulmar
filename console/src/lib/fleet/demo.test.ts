@@ -88,8 +88,8 @@ describe("parc de démonstration", () => {
   it("montre un certificat à l'échéance que dit son contrôle", () => {
     const office = demoFleetAt(NOW, "fr").find((n) => n.id === "cabinet");
     expect(office?.certificates[0]).toMatchObject({
-      until: "16 déc. 2026",
-      days: 21,
+      until: "9 déc. 2026",
+      days: 14,
     });
   });
 

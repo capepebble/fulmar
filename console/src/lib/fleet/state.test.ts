@@ -25,6 +25,7 @@ describe("état d'un NAS", () => {
       "denied",
       "agent_down",
       "warning",
+      "unlinked",
       "unknown",
       "pending",
       "ok",
@@ -35,7 +36,7 @@ describe("état d'un NAS", () => {
     expect(nasState(nas)).toBe("pending");
     expect(NAS_STATE_LABEL.pending.fr).toBe("Premier relevé en cours");
     expect(STATE_TONE.pending).toBe("off");
-    expect(sidebarMark("pending", 0, false)).toEqual({
+    expect(sidebarMark("pending", 0)).toEqual({
       kind: "word",
       word: "waiting",
     });
@@ -51,6 +52,7 @@ describe("état d'un NAS", () => {
       "denied",
       "failed",
       "pending",
+      "unlinked",
       "unknown",
     ];
     const make = (s: NasState) => {
@@ -59,6 +61,8 @@ describe("état d'un NAS", () => {
           return makeNas({ id: s, agent: agentDown });
         case "pending":
           return makeNas({ id: s, agent: { kind: "pending" } });
+        case "unlinked":
+          return makeNas({ id: s, agent: { kind: "unlinked" } });
         case "denied":
           return makeNas({
             id: s,
@@ -79,9 +83,18 @@ describe("état d'un NAS", () => {
     expect(sorted).toEqual(NAS_STATE_ORDER.filter((s) => s !== "agent_down"));
   });
 
-  test("agent muet, ou absent : hors ligne", () => {
-    expect(nasState(makeNas({ agent: agentDown }))).toBe("offline");
-    expect(nasState(makeNas({ agent: { kind: "none" } }))).toBe("offline");
+  test("agent muet : hors ligne", () =>
+    expect(nasState(makeNas({ agent: agentDown }))).toBe("offline"));
+
+  test("ajouté mais jamais relié : ce n'est pas une panne", () => {
+    const nas = makeNas({ agent: { kind: "unlinked" }, checks: [] });
+    expect(nasState(nas)).toBe("unlinked");
+    expect(NAS_STATE_LABEL.unlinked.fr).toBe("Pas encore relié");
+    expect(STATE_TONE.unlinked).toBe("off");
+    expect(sidebarMark("unlinked", 1)).toEqual({
+      kind: "word",
+      word: "waiting",
+    });
   });
   test("les contrôles à titre indicatif ne comptent pas", () =>
     expect(
@@ -125,22 +138,15 @@ describe("la marque d'un NAS dans la barre latérale", () => {
   // Vu le 2026-12-16 : un NAS jamais relié s'affichait en rouge avec « 1 », comme un NAS
   // relié qui aurait une erreur. Hors ligne ne se compte pas et ne se colore pas comme un échec.
   it("un NAS lu montre le nombre de ses points à traiter, ou rien", () => {
-    expect(sidebarMark("failed", 18, false)).toEqual({ kind: "count", n: 18 });
-    expect(sidebarMark("warning", 2, false)).toEqual({ kind: "count", n: 2 });
-    expect(sidebarMark("ok", 0, false)).toBeNull();
+    expect(sidebarMark("failed", 18)).toEqual({ kind: "count", n: 18 });
+    expect(sidebarMark("warning", 2)).toEqual({ kind: "count", n: 2 });
+    expect(sidebarMark("ok", 0)).toBeNull();
   });
 
   it("un NAS hors ligne le dit en un mot, jamais par un nombre", () => {
-    expect(sidebarMark("offline", 1, false)).toEqual({
+    expect(sidebarMark("offline", 1)).toEqual({
       kind: "word",
       word: "offline",
-    });
-  });
-
-  it("un NAS jamais relié attend son premier relevé", () => {
-    expect(sidebarMark("offline", 1, true)).toEqual({
-      kind: "word",
-      word: "waiting",
     });
   });
 

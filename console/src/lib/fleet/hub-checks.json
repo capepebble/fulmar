@@ -96,8 +96,8 @@
       "fr": "Températures"
     },
     "expected": {
-      "en": "Disks below 50 °C (failure at 60 °C), system below 70 °C.",
-      "fr": "Disques sous 50 °C (échec à 60 °C), système sous 70 °C."
+      "en": "Hard disks below 50 °C (failure at 60 °C), SSDs below 65 °C (failure at 75 °C), system below 70 °C.",
+      "fr": "Disques durs sous 50 °C (échec à 60 °C), SSD sous 65 °C (échec à 75 °C), système sous 70 °C."
     },
     "advice": {
       "en": "Clear the vents, dust the NAS, check the fans and the room: heat wears disks out.",
@@ -600,8 +600,8 @@
       "fr": "Certificats"
     },
     "expected": {
-      "en": "Certificates in use valid for more than 30 days.",
-      "fr": "Certificats utilisés valides plus de 30 jours."
+      "en": "Certificates in use valid for more than 30 days (21 for those DSM renews on its own).",
+      "fr": "Certificats utilisés valides plus de 30 jours (21 pour ceux que DSM renouvelle seul)."
     },
     "advice": {
       "en": "Renew the certificate, or let DSM renew it (Let’s Encrypt), and check the services that use it (Control Panel, Security, Certificate).",
@@ -942,8 +942,8 @@
       "fr": "Disques qui faiblissent"
     },
     "expected": {
-      "en": "No pending or uncorrectable sector, no rising reallocated sectors, SSDs above 10% life.",
-      "fr": "Aucun secteur en attente ni illisible, aucun secteur réalloué en hausse, SSD à plus de 10 % de vie."
+      "en": "No pending or uncorrectable sector, no rising reallocated sectors or cable errors, SSDs above 10% life.",
+      "fr": "Aucun secteur en attente ni illisible, ni secteurs réalloués ni erreurs de câble en hausse, SSD à plus de 10 % de vie."
     },
     "advice": {
       "en": "1. An up-to-date backup first. 2. Storage Manager, HDD/SSD: note the disk's bay, check its tray or cable. 3. Order a disk of the same size or larger and replace it before it fails.",
@@ -1042,8 +1042,8 @@
       "fr": "Conteneurs"
     },
     "expected": {
-      "en": "No container looping, unhealthy or stopped on its own.",
-      "fr": "Aucun conteneur en boucle, en mauvaise santé ou arrêté seul."
+      "en": "No container looping, unhealthy, or stopped on its own in the last 30 days.",
+      "fr": "Aucun conteneur en boucle, en mauvaise santé, ni arrêté seul depuis moins de 30 jours."
     },
     "advice": {
       "en": "Open the container’s log in Container Manager and fix the cause (configuration, memory, image).",

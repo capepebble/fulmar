@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 export interface Column {
   label: string;
-  /** `name` ouvre la fiche, `state` se lit tout de suite à sa droite ; le reste vient dessous. */
-  kind?: "name" | "state";
+  /** `name` ouvre la fiche, `state` se lit tout de suite à sa droite ; le reste vient dessous, et
+   * `action`, le geste de la ligne, sans titre. */
+  kind?: "name" | "state" | "action";
 }
 
 /** Un tableau de la page d'un NAS. Sous 900 px, une fiche par ligne : le nom et l'état d'abord,
@@ -16,7 +17,8 @@ export function DataTable({
 }: {
   label: string;
   columns: Column[];
-  rows: { key: string; cells: ReactNode[] }[];
+  /** `detail` : ce que déplie le geste d'une ligne, sur toute la largeur, juste dessous. */
+  rows: { key: string; cells: ReactNode[]; detail?: ReactNode }[];
 }) {
   return (
     // biome-ignore lint/a11y/noRedundantRoles: en grille, un tableau perd son rôle.
@@ -26,8 +28,13 @@ export function DataTable({
         {/* biome-ignore lint/a11y/noRedundantRoles: même raison. */}
         <tr role="row">
           {columns.map((c) => (
-            // biome-ignore lint/a11y/noRedundantRoles: même raison.
-            <th key={c.label} scope="col" role="columnheader">
+            <th
+              key={c.label}
+              scope="col"
+              // biome-ignore lint/a11y/noRedundantRoles: même raison.
+              role="columnheader"
+              data-kind={c.kind}
+            >
               {c.label}
             </th>
           ))}
@@ -36,20 +43,31 @@ export function DataTable({
       {/* biome-ignore lint/a11y/noRedundantRoles: même raison. */}
       <tbody role="rowgroup">
         {rows.map((r) => (
-          // biome-ignore lint/a11y/noRedundantRoles: même raison.
-          <tr key={r.key} role="row">
-            {columns.map((c, i) => (
-              <td
-                key={c.label}
-                // biome-ignore lint/a11y/noRedundantRoles: même raison.
-                role="cell"
-                data-kind={c.kind}
-                data-label={c.label}
-              >
-                {r.cells[i]}
-              </td>
-            ))}
-          </tr>
+          <Fragment key={r.key}>
+            {/* biome-ignore lint/a11y/noRedundantRoles: même raison. */}
+            <tr role="row" data-open={r.detail ? "" : undefined}>
+              {columns.map((c, i) => (
+                <td
+                  key={c.label}
+                  // biome-ignore lint/a11y/noRedundantRoles: même raison.
+                  role="cell"
+                  data-kind={c.kind}
+                  data-label={c.label}
+                >
+                  {r.cells[i]}
+                </td>
+              ))}
+            </tr>
+            {r.detail ? (
+              // biome-ignore lint/a11y/noRedundantRoles: même raison.
+              <tr className="tbl-detail" role="row">
+                {/* biome-ignore lint/a11y/noRedundantRoles: même raison. */}
+                <td role="cell" colSpan={columns.length}>
+                  {r.detail}
+                </td>
+              </tr>
+            ) : null}
+          </Fragment>
         ))}
       </tbody>
     </table>

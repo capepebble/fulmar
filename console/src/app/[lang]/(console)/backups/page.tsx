@@ -54,7 +54,7 @@ async function Backups({ lang }: { lang: Locale }) {
   const fleet = await getFleet(lang);
   const now = new Date();
   const tz = consoleTimeZone();
-  const withAgent = fleet.filter((n) => n.agent.kind !== "none");
+  const withAgent = fleet.filter((n) => n.agent.kind !== "unlinked");
   const tasks = withAgent.flatMap((n) => n.tasks);
   const failed = tasks.filter((t) => t.result.status === "failed").length;
   const warning = tasks.filter((t) => t.result.status === "warning").length;
@@ -92,7 +92,7 @@ async function Backups({ lang }: { lang: Locale }) {
             <CardHeader
               id={id}
               title={
-                <Link href={nasHref(nas.id, "backups")} className="text-fg">
+                <Link href={nasHref(nas.id, "backups")} className="hit text-fg">
                   {nas.name}
                 </Link>
               }

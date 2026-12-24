@@ -374,7 +374,7 @@ export function memory(): Memory {
       instance = openMemory(file);
     } catch (error) {
       console.error(
-        `Mémoire de la console indisponible (${file}) :`,
+        `Console memory unavailable (${file}):`,
         error instanceof Error ? error.message : error,
       );
       instance = NONE;

@@ -63,6 +63,7 @@ export async function addReleveurAction(
       ok: false,
       error: { en: "Unknown action.", fr: "Action inconnue." },
     };
+  const folders = form.get("folders") === "1";
   const keys = allow.length ? writerKeys(authStore().passkeys()) : [];
   if (allow.length && !keys.length) return { ok: false, error: NO_WRITER_KEY };
   // Le texte porte un jeton qui relie un NAS au hub : geste exigé (verrou de la console).
@@ -74,8 +75,8 @@ export async function addReleveurAction(
     };
   const result = await addReleveur(
     relay
-      ? { name, place, relay: true, allow, keys }
-      : { name, place, deposit, allow, keys },
+      ? { name, place, relay: true, allow, keys, folders }
+      : { name, place, deposit, allow, keys, folders },
   );
   // Le NAS entre au parc tout de suite (injoignable jusqu'à son premier relevé).
   if (result.ok) {

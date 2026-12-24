@@ -135,8 +135,8 @@ const REASONS: Record<string, { en: string; fr: string }> = {
     fr: "l'accord de ce moteur ne correspond pas à la clé de son texte",
   },
   keys: {
-    en: "its text has passkeys: sign with Touch ID",
-    fr: "son texte a des clés d'accès : signer avec Touch ID",
+    en: "its text has passkeys: sign with yours",
+    fr: "son texte a des clés d'accès : signez avec la vôtre",
   },
   order: {
     en: "no signed order with it",

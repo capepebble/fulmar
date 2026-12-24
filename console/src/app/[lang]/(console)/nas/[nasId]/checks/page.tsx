@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CheckList } from "@/components/nas/check-list";
 import { OrderButton } from "@/components/nas/order-button";
-import { NoAgent, WithNas } from "@/components/with-nas";
+import { NotLinked, WithNas } from "@/components/with-nas";
 import type { Locale } from "@/i18n";
 import { loadAgents } from "@/lib/agents/config";
 import { releveurState } from "@/lib/agents/setup";
@@ -78,8 +78,8 @@ export default function ChecksPage({
   return (
     <WithNas params={params}>
       {(nas, lang) =>
-        nas.agent.kind === "none" ? (
-          <NoAgent lang={lang} />
+        nas.agent.kind === "unlinked" ? (
+          <NotLinked lang={lang} />
         ) : (
           <Checks nas={nas} lang={lang} />
         )

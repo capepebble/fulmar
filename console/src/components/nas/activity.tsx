@@ -177,7 +177,7 @@ export function ActivityJournal({
                     />
                     <span className="min-w-0 grow">
                       <span
-                        className={`font-semibold ${e.source === "fulmar" ? "text-[var(--accent)]" : ""}`}
+                        className={`font-semibold ${e.source === "fulmar" ? "text-[var(--accent-text)]" : ""}`}
                       >
                         {e.who}
                       </span>

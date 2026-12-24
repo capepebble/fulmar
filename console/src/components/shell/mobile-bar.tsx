@@ -56,7 +56,7 @@ export function MobileBars({ plan = null }: { plan?: PlanSummary | null }) {
             href={settingsHref()}
             aria-label={SETTINGS_LABEL[lang]}
             aria-current={pathname.startsWith("/settings") ? "page" : undefined}
-            className="flex size-11 items-center justify-center rounded-full text-fg-3 transition-transform active:scale-90 aria-[current=page]:text-[var(--accent)]"
+            className="flex size-11 items-center justify-center rounded-full text-fg-3 transition-transform active:scale-90 aria-[current=page]:text-[var(--accent-text)]"
           >
             <Settings className="icon size-5" aria-hidden="true" />
           </Link>
@@ -65,7 +65,7 @@ export function MobileBars({ plan = null }: { plan?: PlanSummary | null }) {
             aria-label={tr(lang, { en: "Read again", fr: "Relire" })}
             onClick={reload}
             disabled={reading}
-            className="flex size-11 items-center justify-center rounded-full text-[var(--accent)] active:scale-90 transition-transform"
+            className="flex size-11 items-center justify-center rounded-full text-[var(--accent-text)] active:scale-90 transition-transform"
           >
             <RefreshCw
               className={cn("icon size-5", reading && "animate-spin")}
@@ -118,7 +118,7 @@ export function MobileBars({ plan = null }: { plan?: PlanSummary | null }) {
             ))}
             <Link
               href="/nas/add"
-              className="flex min-h-[52px] items-center gap-3 border-border border-t px-4 font-medium text-[var(--accent)] hover:no-underline"
+              className="flex min-h-[52px] items-center gap-3 border-border border-t px-4 font-medium text-[var(--accent-text)] hover:no-underline"
             >
               <Plus className="icon size-4" aria-hidden="true" />
               {tr(lang, { en: "Add a NAS", fr: "Ajouter un NAS" })}

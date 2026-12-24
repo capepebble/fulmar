@@ -267,6 +267,14 @@ def hours_between(later: datetime | None, earlier: datetime | None) -> float | N
     return (later - earlier).total_seconds() / 3600
 
 
+def pool_name(r: Reads, pool) -> str:
+    """« Groupe de stockage 1 », le nom du Gestionnaire de stockage ; « reuse_1 » n'est qu'un code
+    interne de DSM."""
+    if pool.number is None:
+        return pool.id or "?"
+    return r.say(fr=f"Groupe de stockage {pool.number}", en=f"Storage pool {pool.number}")
+
+
 def pair(r: Reads, name: str, value: str) -> str:
     """« nom : valeur » en français, « name: value » en anglais."""
     return r.say(fr=f"{name} : {value}", en=f"{name}: {value}")

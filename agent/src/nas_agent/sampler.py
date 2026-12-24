@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pydantic import BaseModel, ValidationError
 
 from nas_agent.audit import AuditLog
+from nas_agent.catalog.ops.checks_vitals import NEVER_LINKED
 from nas_agent.catalog.ops.containers import ContainerList
 from nas_agent.catalog.ops.smart import SmartReport
 from nas_agent.catalog.ops.storage import StorageOverview
@@ -29,6 +30,7 @@ from nas_agent.catalog.ops.system import SystemInfo, Utilization
 from nas_agent.catalog.ops.ups import UpsStatus
 from nas_agent.dsm.gateway import (
     DsmError,
+    DsmNeverLinked,
     DsmUnreachable,
     DsmUnsupported,
 )
@@ -66,6 +68,8 @@ def error_code(exc: BaseException) -> tuple[str, int | None]:
     """Code stable d'une lecture ratée, comme l'API les rend."""
     if isinstance(exc, DsmUnsupported):
         return "unsupported", None
+    if isinstance(exc, DsmNeverLinked):
+        return NEVER_LINKED, None
     if isinstance(exc, (DsmUnreachable, TimeoutError)):
         return "dsm_unreachable", None
     if isinstance(exc, DsmError):
@@ -161,6 +165,7 @@ def extract(results: dict[str, BaseModel]) -> list[Value]:
             add("disk_reallocated", disk.id, disk.reallocated_sectors)
             add("disk_pending", disk.id, disk.pending_sectors)
             add("disk_uncorrectable", disk.id, disk.uncorrectable_sectors)
+            add("disk_crc", disk.id, disk.crc_errors)
     return values
 
 

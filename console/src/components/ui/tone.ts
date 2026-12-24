@@ -13,6 +13,8 @@ export const STATE_TONE: Record<NasState | Status, Tone> = {
   denied: "warn",
   agent_down: "warn",
   warning: "warn",
+  // Pas encore relié : il attend un geste, il n'est pas en panne.
+  unlinked: "off",
   unknown: "off",
   // Premier relevé en route : gris, comme ce qu'on ne sait pas encore ; jamais une alarme.
   pending: "off",

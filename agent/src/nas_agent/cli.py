@@ -123,6 +123,9 @@ _UVICORN = {
     "proxy_headers": False,
     "server_header": False,
     "log_level": "info",
+    # Une ligne par requête de la console, toutes les minutes et pour chaque NAS, userait le disque
+    # pour rien : les appels d'un outil sont déjà au journal de l'agent.
+    "access_log": False,
     "limit_concurrency": 32,
     "h11_max_incomplete_event_size": 16 * 1024,
 }

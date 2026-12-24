@@ -94,7 +94,8 @@ export function loadNas(agent: AgentConfig, lang: Locale): Promise<Nas> {
   // les 30 secondes de la mémoire.
   nas
     .then((n) => {
-      if (n.agent.kind === "pending") cache.expireIn(key, nas, PENDING_KEEP_MS);
+      if (n.agent.kind === "pending" || n.agent.kind === "unlinked")
+        cache.expireIn(key, nas, PENDING_KEEP_MS);
     })
     .catch(() => undefined);
   return nas;

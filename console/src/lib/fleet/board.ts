@@ -34,6 +34,7 @@ export function stateGroup(state: NasState): StateGroup {
     case "failed":
       return "failed";
     case "warning":
+    case "unlinked":
     case "unknown":
     case "pending":
       return "watch";
@@ -139,7 +140,9 @@ function trouble(
   const title =
     first.level === "offline"
       ? tr(lang, { en: "No longer answers", fr: "Ne répond plus" })
-      : first.title;
+      : state === "unlinked"
+        ? NAS_STATE_LABEL.unlinked[lang]
+        : first.title;
   return {
     trouble: [title, since].filter(Boolean).join(" "),
     more: rest.length

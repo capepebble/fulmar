@@ -1,11 +1,19 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import {
+  startTransition,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import type { FormState } from "./actions";
 
-/** Le formulaire d'une page d'accès : champs, erreur lue à voix haute, un seul bouton. */
+/** Le formulaire d'une page d'accès : champs, erreur lue à voix haute, un seul bouton. Un refus
+ * garde la saisie et mène au champ à corriger : avant, un mauvais code d'installation effaçait aussi
+ * les deux mots de passe déjà tapés (React vide un formulaire après son action ; 2026-12-24). */
 export function AccessForm({
   action,
   submit,
@@ -19,8 +27,27 @@ export function AccessForm({
 }) {
   const lang = useLocale();
   const [state, run, busy] = useActionState(action, {});
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!state.error || !state.field) return;
+    const field = form.current?.elements.namedItem(state.field);
+    if (field instanceof HTMLInputElement) {
+      field.focus();
+      field.select();
+    }
+  }, [state]);
   return (
-    <form action={run} className="flex flex-col gap-4">
+    <form
+      ref={form}
+      // Sans JavaScript, le formulaire part quand même.
+      action={run}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => run(data));
+      }}
+      className="flex flex-col gap-4"
+    >
       {children}
       {state.error ? (
         <p role="alert" className="m-0 text-body text-crit-text">

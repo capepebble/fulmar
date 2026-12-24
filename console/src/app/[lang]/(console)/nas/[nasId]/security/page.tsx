@@ -1,6 +1,6 @@
 import { SecuritySection } from "@/components/nas/security";
 import { SshCard } from "@/components/nas/ssh-card";
-import { NoAgent, WithNas } from "@/components/with-nas";
+import { NotLinked, WithNas } from "@/components/with-nas";
 import type { Locale } from "@/i18n";
 import { nasRights } from "@/lib/agents/actions-ready";
 import { hubReadiness } from "@/lib/agents/rights";
@@ -19,8 +19,8 @@ export default function SecurityPage({
   return (
     <WithNas params={params}>
       {(nas, lang) =>
-        nas.agent.kind === "none" ? (
-          <NoAgent lang={lang} />
+        nas.agent.kind === "unlinked" ? (
+          <NotLinked lang={lang} />
         ) : (
           <Security nas={nas} lang={lang} />
         )

@@ -78,7 +78,7 @@ export function VaultCard({
                     />
                   </span>
                 ) : null}
-                <span className="text-[var(--accent)]">
+                <span className="text-[var(--accent-text)]">
                   {v.pct !== null
                     ? formatPct(v.pct, lang, 0)
                     : t("receiving", "en réception")}

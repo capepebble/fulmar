@@ -230,7 +230,7 @@ export function TodoMenu({
                 onChange={(e) => setNote(e.target.value)}
                 aria-label={t("Note", "Note")}
               />
-              <span className="flex justify-end gap-2">
+              <span className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   className="btn h-8 px-3 text-small"
@@ -262,7 +262,7 @@ export function TodoMenu({
                     )}
               </span>
               {disk ? (
-                <span className="flex justify-end gap-2">
+                <span className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     className="btn h-8 px-3 text-small"

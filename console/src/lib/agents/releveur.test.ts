@@ -6,13 +6,28 @@ import {
   depositAddress,
   depositSilence,
   depositState,
+  hubMarks,
   NO_WRITER_KEY,
   nextReading,
+  rightsChange,
   textWaiting,
   toggleAct,
   validDeposit,
   viaTailscale,
+  WRITE_ACTS,
 } from "./releveur";
+
+describe("le hub que nomme un texte", () => {
+  const text = `H='hub.example:3420'\nM='${"m".repeat(16)}${"n".repeat(27)}'\nB=''\nR='00'\n`;
+  it("montre les mêmes caractères que la page de vérification", () => {
+    expect(hubMarks(text)).toEqual({ hub: "m".repeat(16), box: null });
+    expect(hubMarks(text.replace("B=''", `B='${"b".repeat(32)}'`))).toEqual({
+      hub: "m".repeat(16),
+      box: "b".repeat(32),
+    });
+    expect(hubMarks("echo bonjour")).toEqual({ hub: null, box: null });
+  });
+});
 
 describe("l'adresse de dépôt pré-remplie", () => {
   it("ne propose pas un nom du tailnet, que DSM ne résout pas", () => {
@@ -121,6 +136,8 @@ describe("où en est un NAS relié", () => {
       programN: null,
       sshClosesAt: null,
       sshClosed: false,
+      rightsPending: [],
+      folders: false,
     });
   });
 
@@ -142,6 +159,8 @@ describe("où en est un NAS relié", () => {
       programN: 4003,
       sshClosesAt: null,
       sshClosed: false,
+      rightsPending: [],
+      folders: false,
     });
   });
 
@@ -213,6 +232,8 @@ describe("où en est un NAS relié", () => {
       programN: null,
       sshClosesAt: null,
       sshClosed: false,
+      rightsPending: [],
+      folders: false,
     });
   });
 
@@ -258,6 +279,8 @@ describe("un NAS qui ne dépose pas", () => {
     programN: null,
     sshClosesAt: null,
     sshClosed: false,
+    rightsPending: [],
+    folders: false,
   });
 
   it("n'a encore rien déposé", () => {
@@ -300,6 +323,15 @@ describe("les actions cochées à la préparation d'un texte", () => {
       "access.open",
     ]);
     // L'interrupteur « Ouvrir » allume « Fermer » ; éteindre « Fermer » éteint « Ouvrir ».
+    // Ce que peut permettre un texte suit le protocole du NAS.
+    expect(WRITE_ACTS).toEqual([
+      "access.close",
+      "access.open",
+      "containers.restart",
+      "packages.update",
+      "dsm.update",
+      "rights.change",
+    ]);
     expect(toggleAct([], "access.open")).toEqual([
       "access.close",
       "access.open",
@@ -373,6 +405,8 @@ describe("un texte préparé qui attend son NAS", () => {
     programN: null,
     sshClosesAt: null,
     sshClosed: false,
+    rightsPending: [],
+    folders: false,
   };
 
   it("rien n'attend sans texte préparé", () => {
@@ -435,6 +469,8 @@ describe("le prochain relevé complet", () => {
     programN: 4003,
     sshClosesAt: null,
     sshClosed: false,
+    rightsPending: [],
+    folders: false,
   };
 
   it("dix minutes après le dernier, ou au réveil des disques, six heures au plus", () => {
@@ -455,5 +491,55 @@ describe("le prochain relevé complet", () => {
     expect(canRecheck({ ...state, programN: 4002 })).toBe(false);
     expect(canRecheck({ ...state, programN: null })).toBe(false);
     expect(canRecheck(null)).toBe(false);
+  });
+});
+
+describe("les droits d'un NAS", () => {
+  it("les actions suivent le protocole du NAS", () => {
+    expect(WRITE_ACTS).toEqual([
+      "access.close",
+      "access.open",
+      "containers.restart",
+      "packages.update",
+      "dsm.update",
+      "rights.change",
+    ]);
+  });
+
+  it("le hub dit ceux qui attendent, et si le poids des dossiers se lit", () => {
+    const of = (deposit: Record<string, unknown>) =>
+      depositState({ nas: [{ id: "3f9a2c10", deposit }] }, "3f9a2c10");
+    const at = "2026-12-24T09:00:00+00:00";
+    const state = of({
+      allow: ["rights.change"],
+      folders: true,
+      rights_pending: [
+        { right: "access.close", from: at },
+        { right: "new.right", from: at },
+        { right: "dsm.update" },
+      ],
+    });
+    expect(state?.rightsPending).toEqual([{ right: "access.close", from: at }]);
+    expect(state?.folders).toBe(true);
+    // Un hub d'avant n'en dit rien.
+    expect(of({})?.rightsPending).toEqual([]);
+    expect(of({})?.folders).toBe(false);
+  });
+
+  it("un changement : ce qui s'ajoute, ce qui s'en va, ce qui s'annule", () => {
+    const now = ["access.close", "rights.change"] as const;
+    expect(
+      rightsChange(now, ["dsm.update"], ["rights.change", "folders.read"]),
+    ).toEqual({
+      added: ["folders.read"],
+      removed: ["access.close"],
+      cancelled: ["dsm.update"],
+    });
+    // Un droit qui attend déjà n'est pas demandé une seconde fois.
+    expect(rightsChange(now, ["dsm.update"], [...now, "dsm.update"])).toEqual({
+      added: [],
+      removed: [],
+      cancelled: [],
+    });
   });
 });

@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from nas_agent.licence import Licence
+from nas_agent.releveur.protocol import ACTS
 from nas_agent.releveur.signing import sign_program, sign_update, version_number
 from nas_agent.setup import write_private
 
@@ -26,7 +27,7 @@ def b64(data: bytes) -> str:
 
 
 KEYS = {"P1": b64(RELEASE.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}
-PROGRAM = b'# the actions program\nACTS=("access.close","access.open")\n'
+PROGRAM = f"# the actions program\nACTS={json.dumps(ACTS)}\n".encode()
 
 
 def token(members, nb=NOW - 60, na=NOW + 14 * 86400) -> dict:
@@ -46,6 +47,7 @@ class FakeRelay:
         # Le dépôt par le relais (conception 2026-12-13-depot-par-le-relais), en mémoire.
         self.boxes: list[str] = []
         self.envelopes: list[dict] = []
+        self.now: int | None = None
         self.drop_answers: dict[str, list[dict]] = {}
         self.drop_record: dict | None = None
         self.drop_programs: dict[str, bytes] = {}
@@ -76,7 +78,11 @@ class FakeRelay:
             self.drop_record = body
             return 204, None
         if path == "/v1/drop" and method == "GET":
-            return 200, {"envelopes": list(self.envelopes)}
+            answer = {"envelopes": list(self.envelopes)}
+            # Le relais dit son heure depuis le 2026-12-24 ; `now` à None joue un relais d'avant.
+            if self.now is not None:
+                answer["now"] = self.now
+            return 200, answer
         if path == "/v1/drop/ack" and method == "POST":
             self.envelopes = [e for e in self.envelopes if e["id"] not in body["ids"]]
             return 204, None

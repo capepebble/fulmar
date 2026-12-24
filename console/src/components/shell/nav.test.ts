@@ -32,9 +32,10 @@ describe("navigation de la console", () => {
     expect(issueHref("abc", null)).toBe("/nas/abc");
   });
 
-  test("les réglages : général, sécurité, actions, groupes", () => {
+  test("les réglages : général, alertes, sécurité, actions, groupes", () => {
     expect(SETTINGS_PAGES.map((p) => p.slug)).toEqual([
       "",
+      "alerts",
       "security",
       "actions",
       "groups",

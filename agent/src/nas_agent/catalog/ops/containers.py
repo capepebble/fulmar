@@ -6,6 +6,7 @@ tourne et ce qu'il consomme (conception 2026-11-26-meilleur-produit, section 3.2
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
@@ -25,8 +26,15 @@ _STATES = ("running", "exited", "restarting", "paused", "dead", "created", "remo
 _HEALTH = ("healthy", "unhealthy", "starting")
 
 
+# Les images de Fulmar, quel que soit le registre : ses conteneurs ne se redémarrent pas d'ici
+# (`OWN` du programme des actions).
+OWN_IMAGES = ("nas-agent", "nas-console")
+
+
 class Container(BaseModel):
     name: str
+    id: str | None = Field(description="Docker identifier; a recreated container gets a new one.")
+    own: bool = Field(description="Part of Fulmar itself (the hub or its console).")
     image: str | None
     project: str | None = Field(description="Compose project (Container Manager project).")
     state: str | None = Field(
@@ -36,9 +44,10 @@ class Container(BaseModel):
     oom_killed: bool | None = Field(description="Killed for lack of memory.")
     health: str | None = Field(
         description='"healthy", "unhealthy" or "starting" when the image declares a health '
-        "check; missing otherwise."
+        "check; missing otherwise, or when the container is stopped."
     )
     started_at: str | None = Field(description="Last start, ISO 8601 UTC.")
+    finished_at: str | None = Field(None, description="Last stop, ISO 8601 UTC; stopped only.")
     cpu_pct: float | None = Field(description="Processor use, % of the NAS; running only.")
     memory_bytes: int | None
     memory_pct: float | None = Field(description="Memory use, % of the NAS memory.")
@@ -71,6 +80,18 @@ def _started(value) -> str | None:
     return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _own(m: dict) -> bool:
+    """Un conteneur de Fulmar, reconnu à son image (« image » perd son nom quand l'étiquette passe
+    à une image plus récente, « Image » le garde)."""
+    names = (str(m.get(k) or "").rsplit("/", 1)[-1] for k in ("image", "Image"))
+    return any(re.split(r"[:@]", name)[0] in OWN_IMAGES for name in names)
+
+
+def _cid(value) -> str | None:
+    text = as_str(value)
+    return text if text and re.fullmatch(r"[0-9a-f]{64}", text) else None
+
+
 def _round(value, digits: int) -> float | None:
     try:
         return None if value is None else round(float(value), digits)
@@ -100,13 +121,18 @@ def _containers(_ctx: OpContext, responses) -> ContainerList:
         out.append(
             Container(
                 name=name,
+                id=_cid(m.get("id")),
+                own=_own(m),
                 image=as_str(m.get("image")) or as_str(m.get("Image")),
                 project=as_str(labels.get("com.docker.compose.project")),
                 state=state if state in _STATES else None,
                 exit_code=as_int(state_map.get("ExitCode")),
                 oom_killed=as_bool(state_map.get("OOMKilled")),
-                health=health if health in _HEALTH else None,
+                # Docker garde le dernier état de santé d'un conteneur arrêté (vu sur un vrai NAS
+                # le 2026-12-24 : arrêté proprement, dit « en mauvaise santé »).
+                health=health if running and health in _HEALTH else None,
                 started_at=_started(state_map.get("StartedAt")),
+                finished_at=None if running else _started(state_map.get("FinishedAt")),
                 cpu_pct=_round(use.get("cpu"), 2) if running else None,
                 memory_bytes=as_int(use.get("memory")) if running else None,
                 memory_pct=_round(use.get("memoryPercent"), 1) if running else None,

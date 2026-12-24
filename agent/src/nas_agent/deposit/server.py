@@ -86,8 +86,19 @@ class DepositGate:
         )
         return status
 
-    def process(self, member: str, kind: str, body: bytes) -> tuple[int, dict[str, Any] | None]:
-        """Un dépôt compressé d'un NAS déjà reconnu : son statut, et la réponse à lui rendre."""
+    def process(
+        self,
+        member: str,
+        kind: str,
+        body: bytes,
+        *,
+        received: float | None = None,
+        last: bool = True,
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Un dépôt compressé d'un NAS déjà reconnu : son statut, et la réponse à lui rendre.
+        `received` : l'heure où le relais l'a reçu, quand il a attendu. `last` : faux pour un
+        dépôt que d'autres du même NAS suivent dans la même relève ; la réponse attend le dernier,
+        le seul que le NAS lira."""
         store = self.store
         if len(body) > MAX_COMPRESSED[kind]:
             return self.refused(member, kind, 413), None
@@ -103,11 +114,11 @@ class DepositGate:
             return self.refused(member, kind, 400, "too deep"), None
         except zlib.error:
             return self.refused(member, kind, 400, "gzip"), None
-        status = store.accept(member, got)
+        status = store.accept(member, got, received)
         if status == 204 and isinstance(got, Vitals):
             history = self.history_for(member)
             if history is not None:
-                now = self.clock()
+                now = self.clock() if received is None else received
                 for age, values in got.samples:
                     if values:
                         history.record(datetime.fromtimestamp(now - age, UTC), values)
@@ -115,7 +126,7 @@ class DepositGate:
             for order_id, state, code, detail in got.outcomes:
                 if store.outcome(member, order_id, state, code, detail) and self.on_outcome:
                     self.on_outcome(member, order_id, state, code, detail)
-        if status == 204:
+        if status == 204 and last:
             # Les ordres en attente partent en réponse, au releveur qui tourne le texte collé.
             orders = store.deliver(member, got.text)
             # La mise à jour proposée à ce NAS, tant qu'il ne la tourne pas (conception
@@ -124,8 +135,12 @@ class DepositGate:
             # « Revérifier maintenant » (2026-12-21) : joint aux constantes ; un relevé complet
             # arrivé entre-temps l'efface.
             again = store.take_again(member) and isinstance(got, Vitals)
-            if orders or offer or again:
+            # Le poids des dossiers (conception 2026-12-23-pour-la-0.7.0, section 8).
+            scan = store.folders.hear(member, got.folders) if isinstance(got, Vitals) else None
+            if orders or offer or again or scan:
                 answer: dict[str, Any] = {"o": orders}
+                if scan:
+                    answer["f"] = scan
                 if again:
                     answer["s"] = 1
                 if orders:

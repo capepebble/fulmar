@@ -53,6 +53,10 @@ class AuditThresholds:
     # Seuils propres à un volume, par chemin (« /volume1 ») : seule la place libre compte.
     volume_limits: Mapping[str, VolumeLimit] = field(default_factory=dict)
     certificate_min_days: int = 30
+    # Un certificat que DSM renouvelle seul (Let's Encrypt) : il ne s'en occupe que dans le dernier
+    # mois, par une tâche hebdomadaire. Avertir dès 30 jours sonnait à chaque renouvellement (lu
+    # dans DSM le 2026-12-24) ; passé trois semaines, c'est que le renouvellement échoue.
+    certificate_renewed_min_days: int = 21
     # Sans planning lisible, une tâche doit avoir réussi depuis moins de ce délai.
     backup_max_age_hours: int = 26
     integrity_max_age_days: int = 35
@@ -62,9 +66,14 @@ class AuditThresholds:
     memory_warning_pct: int = 90
     disk_temperature_warning_c: int = 50
     disk_temperature_failure_c: int = 60
+    ssd_temperature_warning_c: int = 65
+    ssd_temperature_failure_c: int = 75
     system_temperature_warning_c: int = 70
     unreachable_minutes: int = 5
     scrubbing_max_age_days: int = 180
+    # Un planning qui existe mais n'a rien nettoyé depuis plus d'un an ne nettoie pas.
+    scrubbing_scheduled_max_age_days: int = 400
+    container_stopped_days: int = 30
     password_min_length: int = 10
     login_failures_warning: int = 10
     login_burst: int = 20
@@ -176,6 +185,8 @@ class Settings:
     console_cidrs: list[str] = field(default_factory=list)
     # Langue des textes de l'agent quand la requête n'en demande pas (MCP, alertes, relais).
     language: str = "en"
+    # Le nom donné à ce NAS à l'ajout : celui de la console, donc celui des alertes et de l'appli.
+    nas_name: str = ""
     # NAS ajoutés au hub au plus (conception 2026-11-26) : une protection de la mémoire du hub,
     # pas une limite du produit ; 0 ferme l'ajout.
     fleet_max: int = 50
@@ -384,7 +395,7 @@ def _notify(raw: dict[str, Any]) -> NotifySettings:
     return NotifySettings(ntfy=ntfy, email=email, webhook=webhook)
 
 
-def _validate_notify(n: NotifySettings) -> None:
+def validate_notify(n: NotifySettings) -> None:
     from nas_agent.relay.encoding import url_allowed
 
     for name, channel in (("ntfy", n.ntfy), ("webhook", n.webhook)):
@@ -426,7 +437,7 @@ def _validate(s: Settings) -> None:
         raise ConfigError("deposit_port: between 1 and 65535.")
     if not 0 <= s.fleet_max <= 1000:
         raise ConfigError("fleet_max: between 0 and 1000.")
-    _validate_notify(s.notify)
+    validate_notify(s.notify)
     if not _is_loopback(s.bind_host) and not s.allow_non_loopback:
         raise ConfigError(
             f"The agent must listen on 127.0.0.1; {s.bind_host} requires allow_non_loopback = true."
@@ -434,7 +445,12 @@ def _validate(s: Settings) -> None:
     a = s.audit
     if not 0 < a.volume_warning_pct < a.volume_failure_pct <= 100:
         raise ConfigError("[audit]: 0 < volume_warning_pct < volume_failure_pct <= 100.")
-    days = (a.certificate_min_days, a.backup_max_age_hours, a.integrity_max_age_days)
+    days = (
+        a.certificate_min_days,
+        a.certificate_renewed_min_days,
+        a.backup_max_age_hours,
+        a.integrity_max_age_days,
+    )
     if min(*days, a.advisor_max_age_days) < 1:
         raise ConfigError("[audit]: delays are at least 1.")
     if not (0 < a.cpu_warning_pct <= 100 and 0 < a.memory_warning_pct <= 100):
@@ -443,10 +459,16 @@ def _validate(s: Settings) -> None:
         raise ConfigError(
             "[audit]: 0 < disk_temperature_warning_c < disk_temperature_failure_c <= 100."
         )
+    if not 0 < a.ssd_temperature_warning_c < a.ssd_temperature_failure_c <= 100:
+        raise ConfigError(
+            "[audit]: 0 < ssd_temperature_warning_c < ssd_temperature_failure_c <= 100."
+        )
     counts = (
         a.system_temperature_warning_c,
         a.unreachable_minutes,
         a.scrubbing_max_age_days,
+        a.scrubbing_scheduled_max_age_days,
+        a.container_stopped_days,
         a.password_min_length,
         a.login_failures_warning,
         a.login_burst,

@@ -34,6 +34,12 @@ RELAY_READER = Principal(
     scopes=frozenset({"system:read", "storage:read"}),
 )
 
+NAS_METRICS = ("cpu_pct", "memory_pct", "temperature_c", "network_rx_bps", "network_tx_bps")
+# Séries envoyées aux téléphones : celles d'avant le 2026-11-26 (l'état reste léger) ; le
+# réseau par interface, les conteneurs et les disques en détail se lisent en direct.
+PHONE_SERIES = frozenset(
+    {*NAS_METRICS, "volume_used_bytes", "volume_total_bytes", "disk_temperature_c"}
+)
 READS: dict[str, Mapping[str, Any] | None] = {
     "system.info": None,
     "network.overview": None,
@@ -43,15 +49,12 @@ READS: dict[str, Mapping[str, Any] | None] = {
     "audit.checks": None,
     "storage.overview": None,
     "backup.hyperbackup.tasks": None,
-    "metrics.history": {"tier": "20m", "hours": 24},
+    "metrics.history": {"tier": "20m", "hours": 24, "metrics": ",".join(sorted(PHONE_SERIES))},
 }
-FORECAST_READ = ("metrics.history", {"tier": "120m", "hours": 720})
-NAS_METRICS = ("cpu_pct", "memory_pct", "temperature_c", "network_rx_bps", "network_tx_bps")
-# Séries envoyées aux téléphones : celles d'avant le 2026-11-26 (l'état reste léger) ; le
-# réseau par interface, les conteneurs et les disques en détail se lisent en direct.
-PHONE_SERIES = frozenset(
-    {*NAS_METRICS, "volume_used_bytes", "volume_total_bytes", "disk_temperature_c"}
-)
+# Trente jours, pour le seul remplissage des volumes : l'état se refait chaque minute pour chaque
+# NAS, et lire toutes les courbes coûtait 300 ms à chaque fois (revue du 2026-12-23).
+FORECAST_READ = ("metrics.history", {"tier": "120m", "hours": 720, "metrics": "volume_used_bytes"})
+
 _REACHABLE = next(s for s in VITAL_SPECS if s.id == "system.reachable")
 
 DAY = 86400.0
@@ -207,7 +210,10 @@ async def build_state(
     *,
     unreachable_minutes: int = 5,
     lang: Lang = "en",
+    name: str = "",
 ) -> BuiltState:
+    """L'état d'un NAS. `name` : le nom donné à l'ajout, celui de la console ; sans lui, le nom
+    d'hôte lu dans DSM."""
     reads, unavailable, forecast_history = await _reads(engine)
     at = now()
     info = reads.get("system.info")
@@ -222,7 +228,7 @@ async def build_state(
     offset = getattr(clock, "utc_offset_minutes", None)
 
     nas = {
-        "name": getattr(network, "hostname", None),
+        "name": name or getattr(network, "hostname", None),
         "model": getattr(info, "model", None),
         "dsm": getattr(info, "dsm_version", None),
         "uptime_s": getattr(info, "uptime_s", None),
@@ -281,7 +287,8 @@ async def build_state(
         silent = _silence_check(history, at, unreachable_minutes, lang)
         # Trop tôt pour conclure (hub qui redémarre pendant qu'un NAS est muet) : ni alerte, ni
         # « rétabli », ce qui était connu le reste.
-        if silent["status"] == "ok":
+        # Jamais relié : rien à dire non plus.
+        if silent["status"] in ("ok", "unknown"):
             idle.add(silent["id"])
         # Un NAS éteint exprès (« En ligne » ignoré) se tait, même sans rapport pour le dire.
         mark = engine.aside.of(

@@ -55,7 +55,7 @@ async function Updates({ lang }: { lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const fleet = await getFleet(lang);
   const now = new Date();
-  const withAgent = fleet.filter((n) => n.agent.kind !== "none");
+  const withAgent = fleet.filter((n) => n.agent.kind !== "unlinked");
   // Un NAS qui n'a pas été lu ne dit rien de ses mises à jour : il ne compte pas pour « à jour ».
   const read = withAgent.filter((n) => n.agent.kind === "ok");
   const unread = withAgent.filter((n) => n.agent.kind !== "ok");

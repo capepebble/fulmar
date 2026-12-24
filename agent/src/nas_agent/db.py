@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS audit (
     prev_hash TEXT NOT NULL,
     hash TEXT NOT NULL
 );
+-- La dernière entrée oubliée du journal (une ligne au plus), d'où la chaîne repart.
+CREATE TABLE IF NOT EXISTS audit_anchor (
+    seq INTEGER NOT NULL,
+    hash TEXT NOT NULL
+);
 -- Module relay : téléphones appairés, codes d'appairage, mémoire, alertes gardées.
 CREATE TABLE IF NOT EXISTS relay_devices (
     id TEXT PRIMARY KEY,

@@ -144,3 +144,38 @@ def test_size_at_equilibrium_stays_small(tmp_path):
     conn.close()
     # Mesuré le 2026-11-23 : 3,6 Mio pour ces 13 séries (61 octets par ligne).
     assert os.path.getsize(store.path) < 6 * 1024 * 1024
+
+
+def test_latest_survives_a_restart_and_a_late_sample(tmp_path):
+    """La dernière valeur se tient en mémoire (revue du 2026-12-23) : relue au démarrage, elle ne
+    recule pas quand une constante plus ancienne arrive après coup."""
+    path = tmp_path / "history.db"
+    first = HistoryStore(path)
+    first.record(T0, [("cpu_pct", "", 10.0)])
+    first.close()
+    again = HistoryStore(path)
+    assert again.latest()[("cpu_pct", "")] == (T0, 10.0)
+    again.record(T0, [("cpu_pct", "", 20.0)])
+    again.record(T0 - timedelta(minutes=5), [("cpu_pct", "", 99.0)])
+    assert again.latest()[("cpu_pct", "")] == (T0, 15.0)
+    again.prune(T0 + timedelta(hours=26))
+    assert again.latest() == {}
+    again.close()
+
+
+def test_latest_does_not_read_the_whole_day(store):
+    """À 100 courbes, relire la journée à chaque état prenait 50 ms par NAS (revue du
+    2026-12-23)."""
+    store.record(T0, [("cpu_pct", "", 10.0)])
+    seen = []
+    store._conn.set_trace_callback(seen.append)
+    assert store.latest()[("cpu_pct", "")][1] == 10.0
+    assert seen == []
+
+
+def test_read_only_the_metrics_asked(store):
+    store.record(T0, [("cpu_pct", "", 10.0), ("volume_used_bytes", "volume_1", 5.0)])
+    assert set(store.read("1m", T0, metrics=("volume_used_bytes",))) == {
+        ("volume_used_bytes", "volume_1")
+    }
+    assert store.read("1m", T0, metrics=()) == {}

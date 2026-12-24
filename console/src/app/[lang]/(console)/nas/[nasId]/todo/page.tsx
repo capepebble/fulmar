@@ -90,7 +90,7 @@ async function NasTodo({
         ·{" "}
         <Link
           href={postponed ? "/issues?show=later" : "/issues?show=ignored"}
-          className="text-[var(--accent)]"
+          className="text-[var(--accent-text)]"
         >
           {t("See", "Voir")}
         </Link>

@@ -60,6 +60,8 @@ async function Vitals({
   now: Date;
   tz: string;
 }) {
+  // Jamais relié : l'encart du haut dit comment finir, des courbes vides n'ajouteraient rien.
+  if (nas.agent.kind === "unlinked") return null;
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const period = periodOf((await search).period);
   const [day, chosen, detail] = await Promise.all([
@@ -91,9 +93,9 @@ async function Vitals({
         <Card labelledBy="charge">
           <div className="card-h">
             <div className="flex flex-wrap items-center gap-[18px]">
-              <h3 className="h2" id="charge">
+              <h2 className="h2" id="charge">
                 {t("Processor and memory", "Processeur et mémoire")}
-              </h3>
+              </h2>
               <Legend color="c1" label={t("Processor", "Processeur")} />
               <Legend color="c2" label={t("Memory", "Mémoire")} />
             </div>

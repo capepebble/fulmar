@@ -293,4 +293,4 @@ def test_an_ssh_that_would_not_close_is_critical():
     assert event["title"] == "SSH ne s'est pas refermé à l'heure"
     assert "réessaie chaque minute" in event["observed"] and "117" in event["observed"]
     refused = outcome_event("access.open", "refused", None, "action", "fr")
-    assert refused["title"] == "Ordre signé : l'ouverture de SSH refusée par le NAS"
+    assert refused["title"] == "Ordre signé refusé par le NAS : l'ouverture de SSH"

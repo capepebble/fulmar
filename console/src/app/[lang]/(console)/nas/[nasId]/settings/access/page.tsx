@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import { AccessSection } from "@/components/nas/access";
 import { nasSettingsHref, SETTINGS_LABEL } from "@/components/shell/nav";
-import { NoAgent, WithNas } from "@/components/with-nas";
+import { NotLinked, WithNas } from "@/components/with-nas";
 import type { Locale } from "@/i18n";
 import { readAccess } from "@/lib/agents/access-read";
 import { consoleTimeZone } from "@/lib/agents/time";
@@ -23,8 +23,8 @@ export default function NasAccessPage({
   return (
     <WithNas params={params}>
       {(nas, lang) =>
-        nas.agent.kind === "none" ? (
-          <NoAgent lang={lang} />
+        nas.agent.kind === "unlinked" ? (
+          <NotLinked lang={lang} />
         ) : (
           <Access nas={nas} lang={lang} />
         )
@@ -47,7 +47,7 @@ async function Access({ nas, lang }: { nas: Nas; lang: Locale }) {
     <div className="flex flex-col gap-4">
       <Link
         href={nasSettingsHref(nas.id)}
-        className="flex w-fit items-center gap-1 font-medium text-body text-[var(--accent)]"
+        className="hit flex w-fit items-center gap-1 font-medium text-body text-[var(--accent-text)]"
       >
         <ChevronLeft className="icon size-4" aria-hidden="true" />
         {SETTINGS_LABEL[lang]}

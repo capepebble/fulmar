@@ -41,6 +41,8 @@ KNOWN_SCOPES: frozenset[str] = frozenset(
 
 _TOKEN_RE = re.compile(r"^nag_([a-z0-9]{8})_([A-Za-z0-9_-]{43})$")
 _ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+# Le dernier usage se montre au jour près : l'écrire à chaque appel usait le disque pour rien.
+USED_EVERY = timedelta(minutes=1)
 
 
 @dataclass(frozen=True)
@@ -130,9 +132,11 @@ class TokenStore:
             return None
         if row["cidrs"] and not _ip_allowed(client_ip, row["cidrs"].split(",")):
             return None
-        self._conn.execute(
-            "UPDATE tokens SET last_used_at = ? WHERE id = ?", (now.isoformat(), token_id)
-        )
+        used = _dt(row["last_used_at"])
+        if used is None or not timedelta(0) <= now - used < USED_EVERY:
+            self._conn.execute(
+                "UPDATE tokens SET last_used_at = ? WHERE id = ?", (now.isoformat(), token_id)
+            )
         return Principal(token_id, row["label"], frozenset(row["scopes"].split(",")))
 
     def revoke(self, token_id: str) -> bool:

@@ -2,7 +2,26 @@ import type { NextConfig } from "next";
 import { MOVED } from "./src/components/shell/nav";
 import { LOCALE_HEADER, LOCALES } from "./src/i18n/locales";
 
+// Une autre page (un autre service du même NAS est « du même site » pour le navigateur, et une
+// console ouverte à une identité Tailscale n'a pas de cookie) pouvait afficher la console dans un
+// cadre invisible et y faire cliquer (revue du 2026-12-24). Pas de `script-src` : Next.js pose des
+// scripts dans la page, et un jeton par requête empêcherait de la préparer d'avance.
+const EVERYWHERE = [
+  { key: "X-Frame-Options", value: "DENY" },
+  {
+    key: "Content-Security-Policy",
+    value:
+      "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+  },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "same-origin" },
+];
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  headers() {
+    return [{ source: "/:path*", headers: EVERYWHERE }];
+  },
   // Construction autonome pour l'image de la console (console/deploy/Dockerfile).
   output: "standalone",
   // Aucune image retaillée par le serveur : sharp, seule pièce propre à un processeur, reste

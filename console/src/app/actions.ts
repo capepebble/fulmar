@@ -3,7 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { type Texts, tr } from "@/i18n";
-import { isLocale } from "@/i18n/locales";
+import { isLocale, type Locale } from "@/i18n/locales";
+import {
+  type AlertChannel,
+  alertProblem,
+  isAlertChannel,
+} from "@/lib/agents/alerts";
 import { loadAgents } from "@/lib/agents/config";
 import { forgetDeposit, rememberDeposit } from "@/lib/agents/deposit-memory";
 import type { LicenceState } from "@/lib/agents/licence";
@@ -28,11 +33,14 @@ import {
   type AddReleveurResult,
   allowFrom,
   NO_WRITER_KEY,
+  RIGHT_ORDER,
+  type Right,
   validDeposit,
   WRITE_ACTS,
 } from "@/lib/agents/releveur";
 import {
   type AiToken,
+  type AlertsWritten,
   approveProgramUpdate,
   claimLicence,
   createAiToken,
@@ -42,11 +50,15 @@ import {
   type ProgramPrepared,
   prepareOrder,
   prepareProgramUpdate,
+  removeAlertChannel,
   removeFromFleet,
   replaceText,
   revokeAiToken,
+  saveAlertChannel,
+  saveAlertLanguage,
   startLicence,
   submitOrder,
+  testAlertChannel,
 } from "@/lib/agents/setup";
 import { authStore, consoleDataDir } from "@/lib/auth";
 import { validPurpose } from "@/lib/auth/gesture";
@@ -383,6 +395,91 @@ export async function revokeAiTokenAction(
   return done.ok ? { ok: true } : { ok: false, reason: done.error[lang] };
 }
 
+// Les alertes de tout le parc (revue du 2026-12-24). Un canal reçoit ce que disent les contrôles
+// (noms de NAS, pannes) : le poser, le changer ou l'ôter demande un geste. L'essai n'en demande
+// pas : il n'écrit qu'à une adresse déjà acceptée.
+
+export type AlertsResult = { ok: true } | { ok: false; reason: string };
+
+function alertsResult(
+  r: AlertsWritten,
+  channel: AlertChannel,
+  lang: Locale,
+): AlertsResult {
+  if (!r.ok) return { ok: false, reason: r.error[lang] };
+  return r.problem
+    ? { ok: false, reason: alertProblem(r.problem, channel)[lang] }
+    : { ok: true };
+}
+
+const invalidAlerts = (lang: Locale): AlertsResult => ({
+  ok: false,
+  reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
+});
+
+/** Pose un canal : le hub envoie d'abord un message d'essai, et ne garde que ce qui part. Les
+ * champs sont vérifiés au hub, qui les écrit. */
+export async function setAlertChannelAction(
+  channel: AlertChannel,
+  body: Record<string, unknown>,
+  locale?: string,
+  proof?: unknown,
+): Promise<AlertsResult> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  if (!isAlertChannel(channel) || typeof body !== "object" || body === null)
+    return invalidAlerts(lang);
+  const gesture = await confirmGesture(proof, `alerts.set:${channel}`);
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
+  const result = alertsResult(
+    await saveAlertChannel(channel, body),
+    channel,
+    lang,
+  );
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+export async function testAlertChannelAction(
+  channel: AlertChannel,
+  locale?: string,
+): Promise<AlertsResult> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  if (!isAlertChannel(channel)) return invalidAlerts(lang);
+  const result = alertsResult(await testAlertChannel(channel), channel, lang);
+  revalidatePath("/", "layout");
+  return result;
+}
+
+export async function removeAlertChannelAction(
+  channel: AlertChannel,
+  locale?: string,
+  proof?: unknown,
+): Promise<AlertsResult> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  if (!isAlertChannel(channel)) return invalidAlerts(lang);
+  const gesture = await confirmGesture(proof, `alerts.remove:${channel}`);
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
+  const result = alertsResult(await removeAlertChannel(channel), channel, lang);
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
+/** La langue des messages envoyés, pas celle de la page. */
+export async function alertLanguageAction(
+  language: string,
+  locale?: string,
+): Promise<AlertsResult> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  if (!isLocale(language)) return invalidAlerts(lang);
+  const result = alertsResult(await saveAlertLanguage(language), "email", lang);
+  if (result.ok) revalidatePath("/", "layout");
+  return result;
+}
+
 // Les groupes de NAS (conception 2026-11-26-groupes-protections-parc, section 1) : gardés dans
 // la mémoire de la console ; chaque identifiant et chaque nom reçus sont revérifiés ici.
 
@@ -560,10 +657,12 @@ export async function replaceTextAction(
       ok: false,
       error: { en: refusal(gesture, "en"), fr: refusal(gesture, "fr") },
     };
-  const result = await replaceText(
-    member.id,
-    relay ? { relay: true, allow, keys } : { deposit, allow, keys },
-  );
+  const result = await replaceText(member.id, {
+    ...(relay ? { relay: true } : { deposit }),
+    allow,
+    keys,
+    ...(form.get("folders") === "1" ? { folders: true } : {}),
+  });
   if (result.ok) {
     if (!relay) rememberDeposit(consoleDataDir(), member.id, deposit);
     revalidatePath("/", "layout");
@@ -579,6 +678,8 @@ export async function prepareOrderAction(
   opts: {
     service?: "ssh" | "telnet";
     minutes?: OpenMinutes;
+    container?: string;
+    rights?: Right[];
     ack?: string[];
   } = {},
 ): Promise<
@@ -589,6 +690,12 @@ export async function prepareOrderAction(
     !(WRITE_ACTS as readonly string[]).includes(act) ||
     (act === "access.open" &&
       !(OPEN_MINUTES as readonly unknown[]).includes(opts.minutes)) ||
+    (act === "containers.restart" && typeof opts.container !== "string") ||
+    (act === "rights.change" &&
+      !(
+        Array.isArray(opts.rights) &&
+        opts.rights.every((r) => RIGHT_ORDER.includes(r))
+      )) ||
     !Array.isArray(nas) ||
     !nas.length ||
     !nas.every((n) => typeof n === "string" && /^[0-9a-f]{8}$/.test(n))

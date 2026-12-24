@@ -61,7 +61,7 @@ export function NoDepositHelp({ t, open = false }: { t: T; open?: boolean }) {
           </li>
         ))}
       </ol>
-      <pre className="m-0 mt-2 max-w-[68ch] select-all overflow-x-auto rounded-[10px] bg-surface-2 p-3 font-mono text-small leading-[1.5]">
+      <pre className="m-0 mt-2 max-w-[68ch] select-all whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[10px] bg-surface-2 p-3 font-mono text-small leading-[1.5]">
         {TAILSCALE_OUTBOUND}
       </pre>
     </details>

@@ -186,7 +186,7 @@ async def test_scrubbing_on_a_redundant_pool(audit, settings):
     responses["SYNO.Storage.CGI.Storage.load_info"] = storage
     checks = await audit_of(audit, settings, responses)
     assert checks["storage.scrubbing"]["status"] == "warning"
-    assert checks["storage.scrubbing"]["items"] == ["reuse_1 : jamais nettoyé"]
+    assert checks["storage.scrubbing"]["items"] == ["Groupe de stockage 1 : jamais nettoyé"]
     assert checks["storage.redundancy"]["status"] == "ok"
     storage["env"]["data_scrubbing"]["sche_enabled"] = "1"
     checks = await audit_of(audit, settings, responses)

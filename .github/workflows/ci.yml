@@ -42,3 +42,7 @@ jobs:
       - run: pnpm exec tsc --noEmit
       - run: pnpm lint
       - run: pnpm test
+      # The production build catches what types and tests do not (server and client boundaries).
+      - run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1

@@ -1,4 +1,5 @@
-import { type Locale, type Texts, tr } from "@/i18n";
+import Link from "next/link";
+import { type Locale, tr } from "@/i18n";
 import { bytes } from "@/lib/agents/time";
 import { front, inBay } from "@/lib/fleet/chassis";
 import { diskSentence, diskVerdict, wearText } from "@/lib/fleet/disks";
@@ -10,29 +11,17 @@ import {
   volumeTone,
 } from "@/lib/fleet/present";
 import type { Point } from "@/lib/fleet/series";
+import { storageStatus } from "@/lib/fleet/storage-words";
 import type { Disk, Nas, Share, Volume } from "@/lib/fleet/types";
 import type { VolumeLimits } from "@/lib/fleet/volume-limits";
 import { formatPct, formatTemp } from "@/lib/format";
 import { TodoMenu } from "../fleet/todo-gestures";
+import { shareHref } from "../shell/nav";
 import { Card, CardHeader } from "../ui/card";
 import { NasFront } from "../ui/nas-front";
 import { Sparkline } from "../ui/sparkline";
 import { DataTable } from "../ui/table";
 import { VolumeLimitLine } from "./volume-limits";
-
-const STATUS_TEXT: Record<string, Texts> = {
-  normal: { en: "normal", fr: "normal" },
-  degraded: { en: "degraded", fr: "dégradé" },
-  crashed: { en: "crashed", fr: "en panne" },
-  warning: { en: "warning", fr: "à surveiller" },
-  attention: { en: "needs attention", fr: "à vérifier" },
-  // DSM met le volume et son groupe en « attention » quand le volume se remplit.
-  almost_full: { en: "volume almost full", fr: "volume presque plein" },
-};
-
-function statusText(status: string, lang: Locale): string {
-  return STATUS_TEXT[status]?.[lang] ?? status;
-}
 
 function forecastText(
   f: FillForecast | undefined,
@@ -89,7 +78,7 @@ function VolumeBlock({
           fr: "presque plein selon DSM",
         })
       : volume.status !== "normal"
-        ? statusText(volume.status, lang)
+        ? storageStatus(volume.status, lang)
         : null,
   ]
     .filter(Boolean)
@@ -352,7 +341,16 @@ function Disks({
 
 /** Les dossiers partagés, le plus lourd d'abord (2026-12-23 : « combien pèse chacun ? ») : le poids
  * que DSM tient pour chacun, et sa part de ce qui est pris sur son volume. */
-function Shares({ nas, lang }: { nas: Nas; lang: Locale }) {
+function Shares({
+  nas,
+  weighs,
+  lang,
+}: {
+  nas: Nas;
+  /** Ce NAS peut peser ses dossiers : chaque ligne y mène (2026-12-23). */
+  weighs: boolean;
+  lang: Locale;
+}) {
   if (!nas.shares.length) return null;
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const weighed = nas.shares.some((s) => s.usedBytes != null);
@@ -371,6 +369,9 @@ function Shares({ nas, lang }: { nas: Nas; lang: Locale }) {
           ...(weighed ? [{ label: t("Size", "Poids") }] : []),
           { label: t("Recycle bin", "Corbeille") },
           { label: t("Snapshots", "Instantanés") },
+          ...(weighs
+            ? [{ label: t("Folders", "Dossiers"), kind: "action" as const }]
+            : []),
         ]}
         rows={nas.shares.map((s) => ({
           key: s.name,
@@ -388,6 +389,21 @@ function Shares({ nas, lang }: { nas: Nas; lang: Locale }) {
               : []),
             s.recycleBin ? t("On", "Active") : t("Off", "Coupée"),
             s.snapshots,
+            ...(weighs
+              ? [
+                  <Link
+                    key="d"
+                    href={shareHref(nas.id, s.name)}
+                    className="btn"
+                    aria-label={t(
+                      `What takes up space in ${s.name}`,
+                      `Ce qui prend de la place dans ${s.name}`,
+                    )}
+                  >
+                    {t("See inside", "Voir dedans")}
+                  </Link>,
+                ]
+              : []),
           ],
         }))}
       />
@@ -447,12 +463,14 @@ export function StorageSection({
   forecasts,
   histories,
   limits,
+  weighs,
   now,
   tz,
 }: {
   lang: Locale;
   nas: Nas;
   limits: VolumeLimits | null;
+  weighs: boolean;
   forecasts: Map<string, FillForecast>;
   histories: Map<string, Point[]>;
   now: Date;
@@ -494,7 +512,7 @@ export function StorageSection({
               <span className="text-fg-2">
                 {p.raid} ·{" "}
                 {p.activity ? (
-                  <span className="text-[var(--accent)]">
+                  <span className="text-[var(--accent-text)]">
                     {p.activity.label}
                     {p.activity.pct !== null
                       ? ` ${formatPct(p.activity.pct, lang, 1)}`
@@ -507,14 +525,14 @@ export function StorageSection({
                       : ""}
                   </span>
                 ) : (
-                  statusText(p.status, lang)
+                  storageStatus(p.status, lang)
                 )}
               </span>
             </div>
           ))}
         </Card>
       ) : null}
-      <Shares nas={nas} lang={lang} />
+      <Shares nas={nas} weighs={weighs} lang={lang} />
     </>
   );
 }

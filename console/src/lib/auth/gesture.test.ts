@@ -78,6 +78,8 @@ describe("les actions couvertes", () => {
       "nas.text:5481b0bd",
       "ai.token:5481b0bd",
       "phone.pair:atelier",
+      "alerts.set:email",
+      "alerts.remove:ntfy",
       "phone.forget:5481b0bd:Ab-3_x",
       "lock.off",
       "passkey.add",
@@ -91,6 +93,8 @@ describe("les actions couvertes", () => {
       "rm -rf",
       "lock.on",
       "nas.add:x",
+      "alerts.set:sms",
+      "alerts.set",
       "passkey.create",
     ])
       expect(validPurpose(no)).toBe(false);

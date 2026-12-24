@@ -183,6 +183,8 @@ export interface ServicesList {
 export interface ContainersList {
   containers?: {
     name: string;
+    id?: string | null;
+    own?: boolean | null;
     image?: string | null;
     project?: string | null;
     state?: string | null;

@@ -38,13 +38,13 @@ export function WithNas({
   );
 }
 
-/** Onglet d'un NAS sans agent : seuls la vue d'ensemble, le stockage et le système existent. */
-export function NoAgent({ lang }: { lang: Locale }) {
+/** Un onglet d'un NAS jamais relié : rien à montrer encore. */
+export function NotLinked({ lang }: { lang: Locale }) {
   return (
     <div className="card px-[18px] py-4 text-fg-2">
       {tr(lang, {
-        en: "This NAS has no agent: no checks, no backups, no logs.",
-        fr: "Ce NAS n'a pas d'agent : ni contrôles, ni sauvegardes, ni journaux.",
+        en: "Nothing here before the first reading of this NAS.",
+        fr: "Rien ici avant le premier relevé de ce NAS.",
       })}
     </div>
   );

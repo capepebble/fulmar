@@ -113,6 +113,6 @@ describe("les titres du parc de démonstration", () => {
     expect(fr).toContain("Pare-feu coupé");
     expect(fr).toContain("1 sauvegarde sur 2 en retard");
     expect(fr).toContain("Volume 1 rempli à 83 %, 2,7 To libres");
-    expect(fr).toContain("Un certificat expire dans 21 jours");
+    expect(fr).toContain("Un certificat expire dans 14 jours");
   });
 });

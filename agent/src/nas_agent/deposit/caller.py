@@ -12,6 +12,7 @@ from nas_agent.deposit.model import Read, Survey
 from nas_agent.dsm.gateway import (
     DsmError,
     DsmFirstReading,
+    DsmNeverLinked,
     DsmNoAnswer,
     DsmNotKept,
     DsmUnreachable,
@@ -139,6 +140,8 @@ class DepositCaller:
         if got is None:
             if self._first_reading():
                 raise DsmFirstReading("The first full reading of this NAS is on its way")
+            if self._seen is not None and self._seen() is None:
+                raise DsmNeverLinked("This NAS was added, its text has never run")
             raise DsmUnreachable("No deposit from this NAS yet")
         received_at, survey = got
         age = self._clock() - received_at
@@ -160,7 +163,9 @@ class DepositCaller:
             if not min_version <= read.version <= max_version:
                 continue
             if read.ok:
-                answer = Answer(read.data if isinstance(read.data, dict) else {})
+                # Le catalogue lit des objets : une liste nue (les prises réseau) s'y range.
+                data = {"items": read.data} if isinstance(read.data, list) else read.data
+                answer = Answer(data if isinstance(data, dict) else {})
                 answer.read_at = datetime.fromtimestamp(received_at, UTC)
                 return answer
             if read.data == -1:

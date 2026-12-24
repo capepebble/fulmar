@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from nas_agent.db import transaction
+from nas_agent.deposit.folders import FolderScans
 from nas_agent.deposit.model import Read, Survey, Vitals
 from nas_agent.releveur.reads import SLOW_CALLS
 
@@ -43,7 +44,8 @@ CREATE TABLE IF NOT EXISTS member (
     allow TEXT, keys TEXT, text_active TEXT,
     program_n INTEGER, program_r TEXT,
     upd TEXT, upd_refused TEXT, upd_at REAL,
-    box TEXT
+    box TEXT,
+    folders_pending INTEGER, folders INTEGER, rights TEXT
 );
 CREATE TABLE IF NOT EXISTS revoked_key (
     raw TEXT PRIMARY KEY,
@@ -84,8 +86,10 @@ AGAIN_EVERY_S = 300
 TOKEN_TTL_S = 24 * 3600
 
 # Plus fréquent que cela, un dépôt est refusé (429) : le releveur envoie toutes les 30 secondes
-# et toutes les 10 minutes.
-MIN_INTERVAL = {"survey": 60.0, "vitals": 10.0}
+# et toutes les 10 minutes. Un relevé suit aussi un ordre exécuté, parfois quelques secondes après
+# le précédent : à une minute d'écart, il était refusé, et la console gardait l'état d'avant
+# l'ordre jusqu'à dix minutes (essai réel du 2026-12-24).
+MIN_INTERVAL = {"survey": 10.0, "vitals": 10.0}
 
 OK, REFUSED, REVOKED, STALE, TOO_SOON = 204, 401, 403, 409, 429
 
@@ -147,6 +151,11 @@ class DepositStore:
             # Le numéro de la marche du programme du NAS (revue du 2026-12-16) : un dépôt d'une
             # marche passée ne revient pas.
             ("epoch", "INTEGER"),
+            # Lire le poids des dossiers (ligne `S` du texte), et les droits que le NAS dit
+            # appliquer (conception 2026-12-23-pour-la-0.7.0).
+            ("folders_pending", "INTEGER"),
+            ("folders", "INTEGER"),
+            ("rights", "TEXT"),
         ):
             if column not in columns:
                 self._conn.execute(f"ALTER TABLE member ADD COLUMN {column} {kind}")
@@ -162,6 +171,7 @@ class DepositStore:
         self._again: dict[str, float] = {}
         self._again_asked: dict[str, float] = {}
         self._cache: dict[str, tuple[float, Survey]] = {}
+        self.folders = FolderScans(self._conn, self._lock, clock)
 
     @property
     def transient(self) -> frozenset[str]:
@@ -173,7 +183,14 @@ class DepositStore:
         with self._lock:
             self._conn.close()
 
-    def issue(self, member_id: str, allow: str = "", keys: str = "", text_fp: str = "") -> str:
+    def issue(
+        self,
+        member_id: str,
+        allow: str = "",
+        keys: str = "",
+        text_fp: str = "",
+        folders: bool = False,
+    ) -> str:
         """Un jeton à usage unique pour un nouveau texte de ce NAS. Le secret en place vaut
         jusqu'à ce que ce jeton serve : afficher un texte ne coupe pas le releveur en marche. Les
         actions permises, les clés (lignes `A` et `K`) et l'empreinte de ce texte attendent elles
@@ -182,14 +199,15 @@ class DepositStore:
         with self._lock, transaction(self._conn):
             self._conn.execute(
                 "INSERT INTO member (id, token_hash, issued_at, allow_pending, keys_pending, "
-                "text_pending) VALUES (?, ?, ?, ?, ?, ?) "
+                "text_pending, folders_pending) VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, "
                 "issued_at = excluded.issued_at, revoked_at = NULL, "
                 "allow_pending = excluded.allow_pending, keys_pending = excluded.keys_pending, "
                 "text_pending = excluded.text_pending, "
+                "folders_pending = excluded.folders_pending, "
                 # Un NAS retiré puis remis ne reprend pas son ancien secret sans le nouveau texte.
                 "secret_hash = CASE WHEN member.revoked_at IS NULL THEN member.secret_hash END",
-                (member_id, _hash(token), self._clock(), allow, keys, text_fp),
+                (member_id, _hash(token), self._clock(), allow, keys, text_fp, int(folders)),
             )
         return token
 
@@ -228,10 +246,12 @@ class DepositStore:
                     "UPDATE member SET secret_hash = ?, enrolled_at = ?, epoch = NULL WHERE id = ?",
                     (hashed, self._clock(), invited[0]),
                 )
-            # Le jeton sert : le texte qui le portait est collé, ses actions et ses clés valent.
+            # Le jeton sert : le texte qui le portait est collé, ses actions et ses clés valent, et
+            # les droits changés depuis l'ancien texte ne valent plus.
             self._conn.execute(
                 "UPDATE member SET token_hash = NULL, allow = allow_pending, keys = keys_pending, "
-                "text_active = text_pending WHERE id = ?",
+                "text_active = text_pending, folders = folders_pending, rights = NULL "
+                "WHERE id = ?",
                 (invited[0],),
             )
         if replaced is not None:
@@ -240,8 +260,49 @@ class DepositStore:
         return invited[0], OK
 
     def writer(self, member_id: str) -> tuple[frozenset[str], list] | None:
+        """Les actions que ce NAS exécute aujourd'hui et ses clés, ou None s'il n'en exécute
+        aucune : celles de son texte, tant qu'aucun ordre signé ne les a changées (conception
+        2026-12-23-pour-la-0.7.0, section 7)."""
+        from nas_agent.releveur.protocol import ACTS
+
+        text = self.text_writer(member_id)
+        said = self._said_rights(member_id)
+        if text is None or said is None:
+            return text
+        allow = frozenset(said[0]) & frozenset(ACTS)
+        return (allow, text[1]) if allow else None
+
+    def _said_rights(self, member_id: str) -> tuple[list[str], dict[str, int]] | None:
+        """Les droits que le NAS a dits à ses dernières constantes : (en vigueur, en attente)."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT rights FROM member WHERE id = ? AND revoked_at IS NULL", (member_id,)
+            ).fetchone()
+        if not row or not row[0]:
+            return None
+        said = json.loads(row[0])
+        return said["s"], said["w"]
+
+    def rights(self, member_id: str) -> tuple[frozenset[str], dict[str, int]]:
+        """Tous les droits de ce NAS, lecture du poids des dossiers comprise : ceux qui valent, et
+        ceux qui attendent, avec leur heure."""
+        from nas_agent.releveur.protocol import FOLDERS
+
+        said = self._said_rights(member_id)
+        if said is not None:
+            return frozenset(said[0]), said[1]
+        writer = self.text_writer(member_id)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT folders FROM member WHERE id = ? AND revoked_at IS NULL", (member_id,)
+            ).fetchone()
+        folders = {FOLDERS} if row and row[0] else set()
+        return (writer[0] if writer else frozenset()) | folders, {}
+
+    def text_writer(self, member_id: str) -> tuple[frozenset[str], list] | None:
         """Les actions permises et les clés admises du texte réellement collé sur ce NAS, ou
-        None s'il est en lecture seule (conception 2026-12-11-ecritures-ordre-signe, section 5)."""
+        None s'il est en lecture seule (conception 2026-12-11-ecritures-ordre-signe, section 5) :
+        c'est lui qui dit quel programme ce NAS tourne, et qui accepte ses mises à jour."""
         from nas_agent.releveur.protocol import ACTS, parse_keys
 
         with self._lock:
@@ -334,27 +395,38 @@ class DepositStore:
             return self._queued(member_id, now, limit)
 
     def _queued(self, member_id: str, now: float, limit: int) -> list[tuple[str, str, str]]:
-        from nas_agent.releveur.protocol import SKEW
-
         rows = self._conn.execute(
             "SELECT o.id, o.body, o.asr FROM orders o JOIN order_target t "
             "ON t.order_id = o.id WHERE t.member_id = ? AND t.state = 'queued' "
-            "AND o.na + ? >= ? "
+            "AND o.na >= ? "
             "AND (o.key IS NULL OR o.key NOT IN (SELECT raw FROM revoked_key)) "
             "ORDER BY o.created LIMIT ?",
-            (member_id, SKEW, now, limit),
+            (member_id, now, limit),
         ).fetchall()
         return [(r[0], r[1], r[2]) for r in rows]
 
     # Un ordre parti sans réponse du NAS au-delà de sa fin et d'un quart d'heure : sans suite.
     EXPIRE_AFTER_S = 900
+    # Un ordre en cours sans nouvelle depuis un jour : plus long que toute action.
+    RUNNING_FOR_S = 86400
 
     def _expire(self, now: float) -> None:
         with transaction(self._conn):
+            # Jamais pris par le NAS : fini à son heure, écrite par ce hub à sa propre horloge.
             self._conn.execute(
-                "UPDATE order_target SET state = 'expired', updated = ? WHERE state IN "
-                "('queued', 'sent') AND order_id IN (SELECT id FROM orders WHERE na + ? < ?)",
+                "UPDATE order_target SET state = 'expired', updated = ? WHERE state = 'queued' "
+                "AND order_id IN (SELECT id FROM orders WHERE na < ?)",
+                (now, now),
+            )
+            self._conn.execute(
+                "UPDATE order_target SET state = 'expired', updated = ? WHERE state = 'sent' "
+                "AND order_id IN (SELECT id FROM orders WHERE na + ? < ?)",
                 (now, self.EXPIRE_AFTER_S, now),
+            )
+            self._conn.execute(
+                "UPDATE order_target SET state = 'expired', updated = ? "
+                "WHERE state = 'running' AND updated + ? < ?",
+                (now, self.RUNNING_FOR_S, now),
             )
 
     def deliver(self, member_id: str, text: str, limit: int = 8) -> list[dict]:
@@ -543,27 +615,37 @@ class DepositStore:
                 (self._clock(), member_id),
             )
             self._conn.execute("DELETE FROM survey WHERE id = ?", (member_id,))
+        self.folders.forget(member_id)
         self._cache.pop(member_id, None)
 
-    def ready(self, member_id: str, kind: str) -> int:
-        """Avant de lire le corps : un dépôt trop rapproché est refusé sans rien décoder."""
+    def ready(self, member_id: str, kind: str, received: float | None = None) -> int:
+        """Avant de lire le corps : un dépôt trop rapproché est refusé sans rien décoder.
+        `received` : l'heure où le relais l'a reçu, si elle est plus ancienne."""
+        now = self._clock() if received is None else received
         with self._lock:
             row = self._conn.execute(
                 f"SELECT {kind}_at FROM member WHERE id = ?",  # noqa: S608 - deux noms fixes
                 (member_id,),
             ).fetchone()
         at = row[0] if row else None
-        return TOO_SOON if at is not None and self._clock() - at < MIN_INTERVAL[kind] else OK
+        return TOO_SOON if at is not None and now - at < MIN_INTERVAL[kind] else OK
 
-    def accept(self, member_id: str, deposit: Survey | Vitals) -> int:
+    def accept(
+        self, member_id: str, deposit: Survey | Vitals, received: float | None = None
+    ) -> int:
+        """Garde un dépôt. `received` : l'heure où le relais l'a reçu (sinon, maintenant)."""
         kind = "survey" if isinstance(deposit, Survey) else "vitals"
-        now = self._clock()
+        now = self._clock() if received is None else received
         with self._lock, transaction(self._conn):
-            boot, seq, at, epoch = self._conn.execute(
-                f"SELECT {kind}_boot, {kind}_seq, {kind}_at, epoch "  # noqa: S608
+            boot, seq, at, epoch, revoked = self._conn.execute(
+                f"SELECT {kind}_boot, {kind}_seq, {kind}_at, epoch, revoked_at "  # noqa: S608
                 "FROM member WHERE id = ?",
                 (member_id,),
             ).fetchone()
+            # Retiré du parc pendant que son dépôt arrivait (corps lent, relève du relais) : rien
+            # de lui ne revient (revue de sécurité automatique du 2026-12-24).
+            if revoked is not None:
+                return REVOKED
             # Une marche passée du programme ne revient pas : le NAS numérote ses marches, et ce
             # numéro est dans le dépôt, que seul le NAS écrit (scellé, par le relais). Qui garde
             # d'anciens dépôts ne peut ni les rejouer après un redémarrage, ni faire passer un
@@ -598,6 +680,14 @@ class DepositStore:
                 self._conn.execute(
                     "UPDATE member SET program_n = ?, program_r = ? WHERE id = ?",
                     (deposit.program[0], deposit.program[1], member_id),
+                )
+            # Un dépôt sans constantes ne fait qu'annoncer un NAS qui démarre : ses droits suivent,
+            # avec les premières ; d'ici là, ceux qu'il a dits restent.
+            if isinstance(deposit, Vitals) and (deposit.rights or deposit.samples):
+                said = deposit.rights
+                self._conn.execute(
+                    "UPDATE member SET rights = ? WHERE id = ?",
+                    (json.dumps({"s": said[0], "w": said[1]}) if said else None, member_id),
                 )
             refusal = deposit.update_refusal if isinstance(deposit, Vitals) else None
             if refusal is not None:

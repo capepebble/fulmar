@@ -44,7 +44,15 @@ async function Actions({ lang }: { lang: Locale }) {
       </p>
     );
   const [licence, ready] = await Promise.all([licenceStatus(), hubReadiness()]);
-  if (!ready) return null;
+  if (!ready)
+    return (
+      <p className="group-note m-0">
+        {t(
+          "The hub does not answer yet: your plan will show here as soon as it does.",
+          "Le hub ne répond pas encore : votre abonnement s'affichera ici dès qu'il répondra.",
+        )}
+      </p>
+    );
   return (
     <>
       <PlanHero ready={ready} lang={lang} />

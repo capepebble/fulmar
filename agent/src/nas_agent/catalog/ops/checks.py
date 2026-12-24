@@ -26,6 +26,7 @@ from nas_agent.catalog.ops.checks_base import (
     ItemAside,
     SetAside,
     UnavailableRead,
+    pool_name,
 )
 from nas_agent.catalog.ops.checks_base import Reads as _Reads
 from nas_agent.catalog.ops.checks_base import Spec as _Spec
@@ -160,6 +161,15 @@ _ENFORCED_UNKNOWN = Text(
 
 def _admin_two_factor(a, r: _Reads) -> _Verdict:
     active_admins = [x for x in a.accounts if x.admin and x.disabled is False]
+    # Un NAS a toujours un administrateur actif : n'en lire aucun, c'est n'avoir rien lu.
+    if not active_admins:
+        return _Verdict(
+            "unknown",
+            r.say(
+                fr="Aucun administrateur actif lu dans la réponse de DSM.",
+                en="No active administrator read in DSM's answer.",
+            ),
+        )
     missing = [x for x in active_admins if x.two_factor is not True]
     settings = r.get("security.settings")
     enforced = settings.two_factor_enforced if settings else None
@@ -276,7 +286,9 @@ def _firewall(s, r: _Reads) -> _Verdict:
                 fr=f"Pare-feu actif, profil « {profile} ».", en=f"Firewall on, profile “{profile}”."
             ),
         ),
-        _Verdict("failed", r.say(fr="Pare-feu coupé.", en="Firewall off.")),
+        # DSM le livre coupé, et derrière une box il ne filtre que le réseau local ; Synology ne
+        # le reproche que sur une interface à IP publique, au niveau « info » (`firewallDenyCheck`).
+        _Verdict("warning", r.say(fr="Pare-feu coupé.", en="Firewall off.")),
         Text(fr="du pare-feu", en="Firewall"),
     )
 
@@ -350,6 +362,7 @@ def _certificates(c, r: _Reads) -> _Verdict:
     items, statuses = [], []
     expired: list[int | None] = []
     soon: list[int] = []
+    stuck = unread = 0
     for cert in in_use:
         name = cert.common_name or cert.description or cert.id or "?"
         days = cert.expires_in_days
@@ -362,12 +375,25 @@ def _certificates(c, r: _Reads) -> _Verdict:
                     en=f"{name}: expired" + (f" {-days} days ago" if days else ""),
                 )
             )
-        elif days is not None and days < limit:
+        elif days is None:
+            unread += 1
+        elif days < (r.limits.certificate_renewed_min_days if cert.renewable else limit):
+            stuck += bool(cert.renewable)
             statuses.append("warning")
             soon.append(days)
             items.append(
                 r.say(fr=f"{name} : expire dans {days} jours", en=f"{name}: expires in {days} days")
             )
+    if not items and (unread or not in_use):
+        return _Verdict(
+            "unknown",
+            r.say(
+                fr="Date d'expiration d'un certificat illisible.",
+                en="Expiry date of a certificate unreadable.",
+            )
+            if unread
+            else r.say(fr="Aucun certificat en service lu.", en="No certificate in use read."),
+        )
     if not items:
         count = len(in_use)
         observed = r.say(
@@ -377,7 +403,17 @@ def _certificates(c, r: _Reads) -> _Verdict:
         )
         return _Verdict("ok", observed)
     headline = _certificate_headline(r, expired, soon)
-    return _Verdict(_worst(statuses), headline, tuple(items), levels=tuple(statuses))
+    advice = None
+    if stuck and stuck == len(items):
+        advice = r.say(
+            fr="DSM aurait déjà dû le renouveler seul. Vérifier que le port 80 de la box arrive au "
+            "NAS (inutile pour un nom en synology.me) et que le nom de domaine pointe encore vers "
+            "elle, puis le renouveler à la main (Panneau de configuration, Sécurité, Certificat).",
+            en="DSM should have renewed it on its own by now. Check that port 80 on the router "
+            "reaches the NAS (not needed for a synology.me name) and that the domain name still "
+            "points to it, then renew it by hand (Control Panel, Security, Certificate).",
+        )
+    return _Verdict(_worst(statuses), headline, tuple(items), advice, levels=tuple(statuses))
 
 
 # Hyper Backup -------------------------------------------------------------------------------
@@ -519,13 +555,27 @@ def _recent_success(b, r: _Reads) -> _Verdict:
 def _last_result(b, r: _Reads) -> _Verdict:
     if not b.tasks:
         return _no_task(r.lang)
-    failed = [t for t in b.tasks if t.failed]
+    # « partial » : des fichiers ont manqué, le reste est sauvegardé ; ce n'est pas un échec.
+    failed = [t for t in b.tasks if t.failed and t.last_result != "partial"]
+    partial = [t for t in b.tasks if t.failed and t.last_result == "partial"]
     items = tuple(
         r.say(fr=f"{name} : {t.last_result}", en=f"{name}: {t.last_result}")
-        for t in failed
+        for t in failed + partial
         for name in (_task_name(t, r.lang),)
     )
+    levels = ("failed",) * len(failed) + ("warning",) * len(partial)
     total = len(b.tasks)
+    if partial and not failed:
+        n = len(partial)
+        observed = (
+            r.say(fr="La dernière sauvegarde est incomplète.", en="The last backup is incomplete.")
+            if total == 1
+            else r.say(
+                fr=f"{_n(n, 'sauvegarde', 'sauvegardes')} sur {total} {_agree(n, 'incomplète')}.",
+                en=f"{_n(n, 'backup', 'backups')} out of {total} incomplete.",
+            )
+        )
+        return _Verdict("warning", observed, items, levels=levels)
     if failed:
         n = len(failed)
         observed = (
@@ -536,7 +586,7 @@ def _last_result(b, r: _Reads) -> _Verdict:
                 en=f"{_n(n, 'backup', 'backups')} out of {total} failed.",
             )
         )
-        return _Verdict("failed", observed, items)
+        return _Verdict("failed", observed, items, levels=levels)
     return _Verdict(
         "ok",
         r.say(fr=f"Aucune tâche en erreur sur {total}.", en=f"No task in error out of {total}."),
@@ -646,6 +696,8 @@ def _volume_headline(volume, r: _Reads) -> str:
 
 
 def _volume_usage(s, r: _Reads) -> _Verdict:
+    if not any(v.used_pct is not None for v in s.volumes):
+        return _Verdict("unknown", r.say(fr="Aucun volume lu.", en="No volume read."))
     items, statuses, short = [], [], []
     for volume in s.volumes:
         level = _volume_level(volume, r.limits)
@@ -708,6 +760,25 @@ def _disks(s, r: _Reads) -> _Verdict:
 # (opération planifiée, vue le 2026-12-21 sur un DS1821+, classée à tort en échec). Une
 # réparation, une dégradation ou une panne restent hors de cette liste.
 _HEALTHY = frozenset({"normal", "background_scrubbing"})
+_BROKEN = re.compile(r"degrad|crash|error|missing|read_only|fail")
+_REPAIR = re.compile(r"repair|rebuild|resync")
+
+
+_STATES = {
+    "degrade": Text(fr="dégradé", en="degraded"),
+    "crash": Text(fr="en panne", en="crashed"),
+    "attention": Text(fr="à vérifier", en="needs attention"),
+    "repair": Text(fr="en réparation", en="being repaired"),
+    "rebuild": Text(fr="en réparation", en="being repaired"),
+    "read_only": Text(fr="en lecture seule", en="read-only"),
+    "missing": Text(fr="disques manquants", en="missing disks"),
+}
+
+
+def _state(r: _Reads, x) -> str:
+    """L'état d'un groupe ou d'un volume en mots ; un code inconnu reste tel que DSM l'écrit."""
+    found = next((t for k, t in _STATES.items() if k in (x.status or "")), None)
+    return found(r.lang) if found else x.status or "?"
 
 
 def _pools_headline(r: _Reads, pools: list[str], volumes: list[str]) -> str:
@@ -727,14 +798,43 @@ def _pools(s, r: _Reads) -> _Verdict:
     # Un « attention » de DSM qui ne tient qu'au remplissage d'un volume n'est pas une
     # dégradation : `storage.volume_usage` le signale déjà, avec ses propres seuils (vu le
     # 2026-12-11 sur un DS1821+ plein à 87,5 %, classé à tort en échec grave ici).
-    pools = [p for p in s.pools if p.status not in _HEALTHY and not p.status_from_space]
-    volumes = [v for v in s.volumes if v.status not in _HEALTHY and not v.status_from_space]
+    if not s.pools and not s.volumes:
+        return _Verdict(
+            "unknown", r.say(fr="Aucun groupe de stockage lu.", en="No storage pool read.")
+        )
+    odd = [
+        x for x in (*s.pools, *s.volumes) if x.status not in _HEALTHY and not x.status_from_space
+    ]
+    # Un agrandissement ou une conversion se fait exprès (`is_actioning` de DSM) : ce n'est pas une
+    # panne. Une réparation non plus, mais d'ici sa fin le groupe a une marge de moins.
+    busy = [x for x in odd if x.busy and not _BROKEN.search(x.status or "")]
+    repairs = [x for x in busy if _REPAIR.search(x.status or "")]
+    pools = [p for p in s.pools if p in odd and p not in busy]
+    volumes = [v for v in s.volumes if v in odd and v not in busy]
+    if repairs and not pools and not volumes:
+        n = sum(p in repairs for p in s.pools) or 1
+        return _Verdict(
+            "warning",
+            r.say(
+                fr=f"{_n(n, 'groupe de stockage', 'groupes de stockage')} en réparation. D'ici la "
+                "fin, il supporte un disque en panne de moins.",
+                en=f"{_n(n, 'storage pool', 'storage pools')} being repaired. Until it is done, it "
+                "withstands one fewer failed disk.",
+            ),
+            tuple(_pair(r, pool_name(r, p), _state(r, p)) for p in s.pools if p in repairs),
+            r.say(
+                fr="Laisser la réparation finir, sans éteindre le NAS ni retirer de disque ; "
+                "Gestionnaire de stockage en donne l'avancée.",
+                en="Let the repair finish, without turning the NAS off or pulling a disk; Storage "
+                "Manager shows its progress.",
+            ),
+        )
     if pools or volumes:
         return _Verdict(
             "failed",
             _pools_headline(r, [str(p.status) for p in pools], [str(v.status) for v in volumes]),
-            tuple(_pair(r, p.id, p.status) for p in pools)
-            + tuple(_pair(r, v.path or v.id, v.status) for v in volumes),
+            tuple(_pair(r, pool_name(r, p), _state(r, p)) for p in pools)
+            + tuple(_pair(r, v.path or v.id, _state(r, v)) for v in volumes),
         )
     p, v = len(s.pools), len(s.volumes)
     full = sum(v.status_from_space for v in s.volumes)
@@ -756,9 +856,10 @@ def _pools(s, r: _Reads) -> _Verdict:
         "ok",
         r.say(
             fr=f"{_n(p, 'groupe de stockage', 'groupes de stockage')} et "
-            f"{_n(v, 'volume', 'volumes')} en état normal.",
+            f"{_n(v, 'volume', 'volumes')} en état normal"
+            + (", une opération en cours." if busy else "."),
             en=f"{_n(p, 'storage pool', 'storage pools')} and {_n(v, 'volume', 'volumes')} "
-            "in normal state.",
+            "in normal state" + (", work in progress." if busy else "."),
         ),
     )
 
@@ -808,6 +909,11 @@ def _ups(u, r: _Reads) -> _Verdict:
 
 _CRITICAL = ("danger", "risk")  # en rouge dans Security Advisor
 _WARNING = ("warning", "out_of_date")  # en orange
+# Les mises à jour ont leurs contrôles (`updates.dsm`, `updates.packages`), lus du jour : le
+# Conseiller les redit d'après sa dernière analyse, parfois vieille d'une semaine.
+_SAID_ELSEWHERE = frozenset(
+    {"ruleDB.Update.DSM.check_latest_dsm", "ruleDB.Update.Package.check_latest_pkg"}
+)
 
 
 def _advisor(a, r: _Reads) -> _Verdict:
@@ -823,7 +929,7 @@ def _advisor(a, r: _Reads) -> _Verdict:
     hours = _hours(r.read_at("security.advisor"), a.last_scan_at) or 0.0
     days = round(hours / 24)
     critical = [x for x in a.failed_rules if x.severity in _CRITICAL]
-    warnings = [x for x in a.failed_rules if x.severity in _WARNING]
+    warnings = [x for x in a.failed_rules if x.severity in _WARNING and x.id not in _SAID_ELSEWHERE]
     c, w = len(critical), len(warnings)
     stale = hours / 24 > r.limits.advisor_max_age_days
     if critical:
@@ -1136,8 +1242,10 @@ _BASE_SPECS = (
         ("certificates.list",),
         lambda t, lang: say(
             lang,
-            fr=f"Certificats utilisés valides plus de {t.certificate_min_days} jours.",
-            en=f"Certificates in use valid for more than {t.certificate_min_days} days.",
+            fr=f"Certificats utilisés valides plus de {t.certificate_min_days} jours "
+            f"({t.certificate_renewed_min_days} pour ceux que DSM renouvelle seul).",
+            en=f"Certificates in use valid for more than {t.certificate_min_days} days "
+            f"({t.certificate_renewed_min_days} for those DSM renews on its own).",
         ),
         Text(
             fr="Renouveler le certificat, ou laisser DSM le renouveler (Let's Encrypt), et "

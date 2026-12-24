@@ -2,13 +2,15 @@
 
 import type { Locale } from "@/i18n";
 import {
+  FOLDERS,
   NO_WRITER_KEY,
+  RIGHT_LABEL,
   toggleAct,
   WRITE_ACT_LABEL,
   WRITE_ACT_ORDER,
   type WriteAct,
 } from "@/lib/agents/releveur";
-import { cn } from "@/lib/format";
+import { Switch } from "../ui/switch";
 
 // Les actions qu'un texte permet sur ordre signé (conception 2026-12-11-ecritures-ordre-signe,
 // section 9) : toutes éteintes par défaut ; éteintes, le NAS reste en lecture seule. Chaque ordre
@@ -41,32 +43,18 @@ export function AllowSwitches({
       {ORDER.map((act) => {
         const on = value.includes(act);
         return (
-          <label
+          <div
             key={act}
             className="flex items-center justify-between gap-3 text-body"
           >
             <span>{LABELS[act][lang]}</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={on}
-              aria-label={LABELS[act][lang]}
+            <Switch
+              on={on}
+              label={LABELS[act][lang]}
               disabled={!licensed}
-              onClick={() => onChange(toggleAct(value, act))}
-              className={cn(
-                "relative h-[22px] w-[38px] flex-none rounded-full transition-colors duration-200 disabled:opacity-40",
-                on ? "bg-[var(--accent)]" : "bg-[var(--segmented)]",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "absolute top-[2px] left-[2px] size-[18px] rounded-full bg-white shadow-[0_2px_4px_rgb(0_0_0/0.2)] transition-transform duration-300 [transition-timing-function:var(--spring)]",
-                  on && "translate-x-4",
-                )}
-              />
-            </button>
-          </label>
+              onToggle={() => onChange(toggleAct(value, act))}
+            />
+          </div>
         );
       })}
       {licensed ? null : (
@@ -98,5 +86,35 @@ export function AllowSwitches({
         </p>
       ) : null}
     </fieldset>
+  );
+}
+
+/** Lire le poids des dossiers partagés (conception 2026-12-23-pour-la-0.7.0, section 8) : une
+ * lecture que ce texte permet ou non, gratuite, éteinte par défaut. */
+export function FoldersSwitch({
+  on,
+  onChange,
+  lang,
+}: {
+  on: boolean;
+  onChange: (next: boolean) => void;
+  lang: Locale;
+}) {
+  return (
+    <div className="flex flex-col gap-1 text-body">
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-semibold">{RIGHT_LABEL[FOLDERS][lang]}</span>
+        <Switch
+          on={on}
+          label={RIGHT_LABEL[FOLDERS][lang]}
+          onToggle={() => onChange(!on)}
+        />
+      </div>
+      <p className="meta m-0">
+        {lang === "fr"
+          ? "Pour voir ce qui prend de la place dans un dossier partagé, quand vous le demandez. Le NAS envoie à ce hub le nom et la taille des dossiers, et le nom des 50 plus gros fichiers si vous le demandez ; Fulmar n'ouvre aucun fichier."
+          : "To see what takes up space in a shared folder, when you ask for it. The NAS sends this hub the names and sizes of folders, and the names of the 50 largest files if you ask; Fulmar opens no file."}
+      </p>
+    </div>
   );
 }

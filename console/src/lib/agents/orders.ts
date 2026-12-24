@@ -8,8 +8,10 @@ import { formatClock } from "./time";
 export type OrderAct =
   | "access.close"
   | "access.open"
+  | "containers.restart"
   | "packages.update"
-  | "dsm.update";
+  | "dsm.update"
+  | "rights.change";
 
 /** Combien de temps SSH s'ouvre, en minutes (conception 2026-12-22-ouvrir-ssh) : les seules
  * durées que le NAS accepte (`OPEN_MINUTES` de `nas_agent/releveur/protocol.py`). */
@@ -103,6 +105,10 @@ export const ORDER_REASONS: Record<string, Texts> = {
     en: "The installed version is not the ordered one",
     fr: "La version installée n'est pas celle de l'ordre",
   },
+  no_reboot: {
+    en: "The NAS did not restart within six hours of the start of the update",
+    fr: "Le NAS n'a pas redémarré six heures après le début de la mise à jour",
+  },
   still_open: {
     en: "Access is still open after the order",
     fr: "L'accès est toujours ouvert après l'ordre",
@@ -114,6 +120,18 @@ export const ORDER_REASONS: Record<string, Texts> = {
   still_closed: {
     en: "SSH is still closed after the order",
     fr: "SSH est toujours fermé après l'ordre",
+  },
+  container_gone: {
+    en: "This container is gone, or was recreated since the last reading",
+    fr: "Ce conteneur n'existe plus, ou a été recréé depuis le dernier relevé",
+  },
+  own_container: {
+    en: "This container is part of Fulmar, which does not restart itself",
+    fr: "Ce conteneur fait partie de Fulmar, qui ne se redémarre pas lui-même",
+  },
+  not_running: {
+    en: "The container is not running a minute after its restart",
+    fr: "Le conteneur ne tourne pas une minute après son redémarrage",
   },
   dsm: { en: "DSM refused the call", fr: "DSM a refusé l'appel" },
   download: {
@@ -141,12 +159,12 @@ export const ORDER_REASONS: Record<string, Texts> = {
     fr: "Ce hub ne suit pas ce NAS",
   },
   not_writer: {
-    en: "This NAS's text is read only: replace it to allow actions",
-    fr: "Le texte de ce NAS est en lecture seule : remplacez-le pour permettre des actions",
+    en: "This NAS is read only: allow actions in this NAS's Settings",
+    fr: "Ce NAS est en lecture seule : permettez les actions dans les Réglages de ce NAS",
   },
   not_allowed: {
-    en: "This NAS's text does not allow this action: replace it",
-    fr: "Le texte de ce NAS ne permet pas cette action : remplacez-le",
+    en: "This NAS does not allow this action yet: allow it in this NAS's Settings",
+    fr: "Ce NAS ne permet pas encore cette action : permettez-la dans les Réglages de ce NAS",
   },
   nothing_to_do: {
     en: "Nothing to do on this NAS",
@@ -270,6 +288,7 @@ export function outcomeText(
       "Closed early: the Fulmar program stopped or restarted",
       "Refermé avant l'heure : le programme de Fulmar s'est arrêté ou a redémarré",
     );
+  if (row.act === "containers.restart") return t("Running again", "Relancé");
   if (row.detail === "closed")
     return row.act === "access.open"
       ? t("Closed again", "Refermé")

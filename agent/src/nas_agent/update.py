@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import secrets
+from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -107,41 +108,50 @@ class UpdateBody(BaseModel):
     asr: Assertion | None = None
 
 
-def free_signature(sha: str) -> dict[str, Any] | None:
-    """La signature de mise à jour du programme libre `sha`, vérifiée avec les clés de
-    publication admises ; rien pour un programme qui n'a pas été publié (essais, construction)."""
+def _signatures() -> dict[str, dict[str, Any]]:
+    """Les signatures de mise à jour des programmes libres publiés, vérifiées avec les clés de
+    publication admises. Le parc les demande à chaque affichage et à chaque contrôle : le fichier
+    se relit, ses signatures ne se revérifient que s'il change."""
     path = SIGNATURES
     given = os.environ.get("FULMAR_UPDATE_SIGNATURES", "").strip()
     if given:
         log.warning("Update signatures replaced by FULMAR_UPDATE_SIGNATURES: for tests only.")
         path = Path(given)
     try:
-        meta = json.loads(path.read_text()).get(sha)
-    except (OSError, ValueError, AttributeError):
-        return None
-    if not isinstance(meta, dict):
-        return None
-    number, key_id, sig = meta.get("n"), meta.get("k"), meta.get("s")
-    if type(number) is not int or not isinstance(key_id, str) or not isinstance(sig, str):
-        return None
-    if not verify_update(number, sha, sig, key_id, release_keys()):
-        return None
-    return {"version": str(meta.get("version", "")), "n": number, "k": key_id, "s": sig}
+        text = path.read_text()
+    except (OSError, ValueError):
+        return {}
+    return _verified(text, tuple(sorted(release_keys().items())))
+
+
+@lru_cache(maxsize=4)
+def _verified(text: str, keys: tuple[tuple[str, str], ...]) -> dict[str, dict[str, Any]]:
+    try:
+        listed = json.loads(text)
+    except ValueError:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for sha, meta in listed.items() if isinstance(listed, dict) else ():
+        if not isinstance(meta, dict):
+            continue
+        number, key_id, sig = meta.get("n"), meta.get("k"), meta.get("s")
+        if type(number) is not int or not isinstance(key_id, str) or not isinstance(sig, str):
+            continue
+        if verify_update(number, sha, sig, key_id, dict(keys)):
+            out[sha] = {"version": str(meta.get("version", "")), "n": number, "k": key_id, "s": sig}
+    return out
+
+
+def free_signature(sha: str) -> dict[str, Any] | None:
+    """La signature de mise à jour du programme libre `sha` ; rien pour un programme qui n'a pas
+    été publié (essais, construction)."""
+    found = _signatures().get(sha)
+    return dict(found) if found else None
 
 
 def signed_free_programs() -> list[str]:
     """Les empreintes des programmes libres publiés dont la signature de mise à jour se vérifie."""
-    path = SIGNATURES
-    given = os.environ.get("FULMAR_UPDATE_SIGNATURES", "").strip()
-    if given:
-        path = Path(given)
-    try:
-        listed = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return []
-    if not isinstance(listed, dict):
-        return []
-    return [sha for sha in listed if isinstance(sha, str) and free_signature(sha) is not None]
+    return list(_signatures())
 
 
 def target(fleet: Fleet, member_id: str) -> dict[str, Any] | None:
@@ -150,7 +160,7 @@ def target(fleet: Fleet, member_id: str) -> dict[str, Any] | None:
     from nas_agent.releveur.text import program_fingerprint
 
     store = fleet.deposits
-    writer = store.writer(member_id) if store is not None else None
+    writer = store.text_writer(member_id) if store is not None else None
     if writer is not None and writer[0]:
         current = fleet.licence.current_program() if fleet.licence is not None else None
         if current is None:
@@ -181,7 +191,7 @@ def status(fleet: Fleet) -> dict[str, Any]:
             word = "unknown"
         else:
             word = "behind" if want is not None else "current"
-        writer = store.writer(member_id) if store is not None else None
+        writer = store.text_writer(member_id) if store is not None else None
         out.append(
             {
                 "nas": member_id,
@@ -210,7 +220,7 @@ def _plan(fleet: Fleet, members: list[str]) -> tuple[dict, list[str], list[dict[
             refused.append({"nas": nas, "reason": "no_update"})
             continue
         targets[nas] = want
-        writer = store.writer(nas)
+        writer = store.text_writer(nas)
         if writer is not None and writer[1]:
             keyed.append(nas)
     return targets, keyed, refused
@@ -265,7 +275,7 @@ def approve(
             if raw is None or asr is None:
                 refused.append({"nas": nas, "reason": "order_required"})
                 continue
-            _allow, keys = store.writer(nas)
+            _allow, keys = store.text_writer(nas)
             reason, order, key = protocol.check_order(
                 raw, asr, nas, {protocol.UPDATE}, keys, now, set()
             )

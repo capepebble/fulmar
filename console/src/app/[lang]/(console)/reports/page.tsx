@@ -62,7 +62,9 @@ async function Reports({
     ? (search.month as string)
     : months[0].value;
   const monthLabel = months.find((m) => m.value === month)?.label ?? month;
-  const fleet = (await getFleet(lang)).filter((n) => n.agent.kind !== "none");
+  const fleet = (await getFleet(lang)).filter(
+    (n) => n.agent.kind !== "unlinked",
+  );
   const folders = [
     ...new Map(
       fleet.flatMap((n) =>

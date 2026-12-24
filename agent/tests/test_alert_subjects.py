@@ -127,8 +127,10 @@ async def test_a_second_failed_disk_rings_even_minutes_after_the_first(follow):
 
 async def test_a_worn_disk_that_gets_worse_rings_though_another_was_red(follow):
     """Le disque 2 n'avait que des erreurs de câble ; il a maintenant des secteurs illisibles."""
-    before = with_disks("normal", "normal", smart=[{"pending": 8}, {"crc": 4}])
-    after = with_disks("normal", "normal", smart=[{"pending": 8}, {"crc": 4, "uncorrectable": 2}])
+    before = with_disks("normal", "normal", smart=[{"pending": 8}, {"reallocated": 4}])
+    after = with_disks(
+        "normal", "normal", smart=[{"pending": 8}, {"reallocated": 4, "uncorrectable": 2}]
+    )
     assert await follow(before, after) == [("storage.disk_wear", "critical", True)]
 
 
@@ -144,7 +146,7 @@ async def test_a_disk_replaced_while_another_stays_red_does_not_ring(follow):
 async def test_one_disk_replaced_while_another_weakens_is_not_a_recovery(follow):
     """Le contrôle passe du rouge au jaune, mais pour un disque dont personne n'a parlé."""
     before = with_disks("normal", "normal", smart=[{"pending": 8}, {}])
-    after = with_disks("normal", "normal", smart=[{}, {"crc": 4}])
+    after = with_disks("normal", "normal", smart=[{}, {"reallocated": 4}])
     assert await follow(before, after) == [("storage.disk_wear", "warning", True)]
 
 
@@ -195,8 +197,10 @@ async def test_a_check_that_starts_to_apply_rings(state_of):
 async def test_a_pause_ends_when_a_known_disk_gets_worse(state_of, audit, settings):
     """« Plus tard » vaut pour la situation vue : un disque qui passe de faible à mauvais en est
     une autre, même si le contrôle était déjà rouge."""
-    before = with_disks("normal", "normal", smart=[{"pending": 8}, {"crc": 4}])
-    after = with_disks("normal", "normal", smart=[{"pending": 8}, {"crc": 4, "uncorrectable": 2}])
+    before = with_disks("normal", "normal", smart=[{"pending": 8}, {"reallocated": 4}])
+    after = with_disks(
+        "normal", "normal", smart=[{"pending": 8}, {"reallocated": 4, "uncorrectable": 2}]
+    )
     engine = Engine(build_catalog(), FakeDsm(before), audit, settings, wall_clock=lambda: READ_AT)
     report, _ = await engine.read_internal("audit.checks", None, ASIDE_READER, "en")
     check = next(c for c in report.checks if c.id == "storage.disk_wear")
@@ -241,7 +245,7 @@ def ignoring(wear):
     return rules
 
 
-TWO = [{"pending": 8, "reallocated": 3}, {"crc": 4}]
+TWO = [{"pending": 8, "reallocated": 3}, {"reallocated": 4}]
 
 
 async def test_an_ignored_disk_leaves_the_verdict_to_the_others(wear, ignoring):
@@ -249,7 +253,7 @@ async def test_an_ignored_disk_leaves_the_verdict_to_the_others(wear, ignoring):
     before = await wear(responses)
     assert (before.status, len(before.items)) == ("failed", 2)
     after = await wear(responses, await ignoring(responses, "Drive 1"))
-    assert (after.status, after.items) == ("warning", ["Drive 2: 4 cable errors"])
+    assert (after.status, after.items) == ("warning", ["Drive 2: 4 reallocated sectors"])
     assert after.observed == "1 disk shows signs of wear. 1 other is set aside."
     assert [(i.name, i.kind) for i in after.items_aside] == [("Drive 1", "ignored")]
     assert after.aside is None
@@ -268,7 +272,9 @@ async def test_every_disk_ignored_sets_the_check_aside(wear, ignoring):
 @pytest.mark.parametrize("lang", ["en", "fr"])
 async def test_an_ignored_disk_comes_back_when_a_counter_rises(wear, ignoring, lang):
     before = with_disks("normal", "normal", smart=TWO)
-    after = with_disks("normal", "normal", smart=[{"pending": 8, "reallocated": 5}, {"crc": 4}])
+    after = with_disks(
+        "normal", "normal", smart=[{"pending": 8, "reallocated": 5}, {"reallocated": 4}]
+    )
     check = await wear(after, await ignoring(before, "Drive 1", "Drive 2"), lang)
     assert (check.status, check.aside) == ("failed", None)
     assert len(check.items) == 1
@@ -289,7 +295,9 @@ async def test_a_new_disk_in_the_same_bay_inherits_nothing(wear, ignoring):
 
 async def test_ignoring_a_disk_is_not_a_recovery_and_its_return_rings(state_of, ignoring):
     before = with_disks("normal", "normal", smart=TWO)
-    after = with_disks("normal", "normal", smart=[{"pending": 9, "reallocated": 3}, {"crc": 4}])
+    after = with_disks(
+        "normal", "normal", smart=[{"pending": 9, "reallocated": 3}, {"reallocated": 4}]
+    )
     rules = await ignoring(before, "Drive 1")
     memory = Memory()
     detect(await state_of(before), memory, READ_AT)
@@ -303,7 +311,9 @@ async def test_ignoring_a_disk_is_not_a_recovery_and_its_return_rings(state_of, 
     # Ignoré de nouveau, puis pire encore : il sonne de nouveau.
     again = await ignoring(after, "Drive 1")
     assert detect(await state_of(after, again), memory, LATER + 3 * FLAP_WINDOW) == []
-    worse = with_disks("normal", "normal", smart=[{"pending": 12, "reallocated": 3}, {"crc": 4}])
+    worse = with_disks(
+        "normal", "normal", smart=[{"pending": 12, "reallocated": 3}, {"reallocated": 4}]
+    )
     assert len(detect(await state_of(worse, again), memory, LATER + 4 * FLAP_WINDOW)) == 1
 
 
@@ -320,7 +330,7 @@ async def test_following_a_disk_again_does_not_ring(state_of, ignoring):
 
 async def test_another_disk_that_weakens_rings_while_one_is_ignored(state_of, ignoring):
     before = with_disks("normal", "normal", smart=[{"pending": 8}, {}])
-    after = with_disks("normal", "normal", smart=[{"pending": 8}, {"crc": 4}])
+    after = with_disks("normal", "normal", smart=[{"pending": 8}, {"reallocated": 4}])
     rules = await ignoring(before, "Drive 1")
     memory = Memory()
     detect(await state_of(before, rules), memory, READ_AT)

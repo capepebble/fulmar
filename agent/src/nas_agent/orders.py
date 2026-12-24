@@ -45,11 +45,24 @@ class PrepareBody(BaseModel):
     qui ont une mise à jour, sinon), les avertissements de DSM acceptés."""
 
     model_config = ConfigDict(extra="forbid")
-    act: Literal["access.close", "access.open", "packages.update", "dsm.update"]
+    act: Literal[
+        "access.close",
+        "access.open",
+        "containers.restart",
+        "packages.update",
+        "dsm.update",
+        "rights.change",
+    ]
     nas: list[Annotated[str, Field(pattern=_NAS)]] = Field(min_length=1, max_length=64)
     service: Literal["ssh", "telnet"] | None = None
     # Combien de temps SSH reste ouvert (conception 2026-12-22-ouvrir-ssh) : `rv.OPEN_MINUTES`.
     minutes: Literal[15, 60, 240] | None = None
+    # Le conteneur à redémarrer (conception 2026-12-23-pour-la-0.7.0) : son nom, tel que lu.
+    container: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")] | None = None
+    # Tous les droits voulus sur ce NAS (section 7) : ce qui n'y est pas est retiré.
+    rights: list[Annotated[str, Field(max_length=32)]] | None = Field(
+        default=None, max_length=len(rv.RIGHTS)
+    )
     packages: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(
         default=None, max_length=64
     )
@@ -103,6 +116,18 @@ async def _args(fleet: Fleet, member_id: str, body: PrepareBody) -> Any:
             # Ouvert dans DSM : le NAS refuserait, ce n'est pas à lui de le refermer.
             raise _Refused("already_open")
         return ["ssh", body.minutes]
+    if body.act == "containers.restart":
+        rows = (await read("containers.list")).get("containers") or []
+        found = next((c for c in rows if c.get("name") == body.container), None)
+        if found is None or not found.get("id"):
+            raise _Refused("container_gone")
+        if found.get("own"):
+            raise _Refused("own_container")
+        return [found["id"], found["name"]]
+    if body.act == "rights.change":
+        have, waiting = fleet.deposits.rights(member_id)
+        wanted = [r for r in rv.RIGHTS if r in (body.rights or [])]
+        return None if set(wanted) == have | set(waiting) else wanted
     if body.act == "dsm.update":
         # La mise à jour dans la même version majeure, celle que Synology propose au NAS ; une
         # nouvelle version majeure n'est pas une action de la v1.
@@ -134,6 +159,19 @@ async def prepare(fleet: Fleet, body: PrepareBody, now: float) -> dict[str, Any]
             raise OpError("minutes_required", 400, "Say for how long: 15, 60 or 240 minutes.")
         if len(set(body.nas)) != 1:
             raise OpError("one_nas", 400, "SSH opens on a single NAS per order.")
+    if body.act == "containers.restart":
+        if body.container is None:
+            raise OpError("container_required", 400, "Say which container to restart.")
+        if len(set(body.nas)) != 1:
+            raise OpError("one_nas", 400, "A container restarts on a single NAS per order.")
+    if body.act == "rights.change":
+        wanted = [r for r in rv.RIGHTS if r in (body.rights or [])]
+        if body.rights is None or len(wanted) != len(body.rights):
+            raise OpError("rights_required", 400, "Say every right this NAS should have, once.")
+        if "access.open" in wanted and "access.close" not in wanted:
+            raise OpError("open_needs_close", 400, "Opening SSH comes with closing it.")
+        if len(set(body.nas)) != 1:
+            raise OpError("one_nas", 400, "Rights change on a single NAS per order.")
     store = fleet.deposits
     args: dict[str, Any] = {}
     refused: list[dict[str, str]] = []
@@ -255,6 +293,8 @@ def recent(fleet: Fleet, limit: int = 50) -> list[dict[str, Any]]:
 ACT_NAMES = {
     "access.close": ("la fermeture d'un accès", "closing access"),
     "access.open": ("l'ouverture de SSH", "opening SSH"),
+    "containers.restart": ("le redémarrage d'un conteneur", "the container restart"),
+    "rights.change": ("le changement des droits", "the change of rights"),
     "packages.update": ("la mise à jour des paquets", "the package update"),
     "dsm.update": ("la mise à jour de DSM", "the DSM update"),
 }
@@ -302,6 +342,10 @@ REASONS: dict[str, tuple[str, str]] = {
         "la version installée n'est pas celle de l'ordre",
         "the installed version is not the ordered one",
     ),
+    "no_reboot": (
+        "le NAS n'a pas redémarré six heures après le début de la mise à jour",
+        "the NAS did not restart within six hours of the start of the update",
+    ),
     "still_open": (
         "l'accès est toujours ouvert après l'ordre",
         "access is still open after the order",
@@ -313,6 +357,18 @@ REASONS: dict[str, tuple[str, str]] = {
     "still_closed": (
         "SSH est toujours fermé après l'ordre",
         "SSH is still closed after the order",
+    ),
+    "container_gone": (
+        "ce conteneur n'existe plus, ou a été recréé depuis le dernier relevé",
+        "this container is gone, or was recreated since the last reading",
+    ),
+    "own_container": (
+        "ce conteneur fait partie de Fulmar, qui ne se redémarre pas lui-même",
+        "this container is part of Fulmar, which does not restart itself",
+    ),
+    "not_running": (
+        "le conteneur ne tourne pas une minute après son redémarrage",
+        "the container is not running a minute after its restart",
     ),
     "dsm": ("DSM a refusé l'appel", "DSM refused the call"),
     "reread": (
@@ -398,6 +454,56 @@ def _opened_event(detail: str, lang: Lang, now: float) -> dict[str, Any] | None:
     }
 
 
+# Ce que chaque droit permet, dit à qui reçoit l'alerte.
+RIGHT_NAMES: dict[str, tuple[str, str]] = {
+    "access.close": ("fermer SSH ou Telnet", "turn SSH or Telnet off"),
+    "access.open": ("ouvrir SSH pour un temps", "open SSH for a while"),
+    "containers.restart": ("redémarrer un conteneur", "restart a container"),
+    "packages.update": ("mettre à jour les paquets", "update packages"),
+    "dsm.update": ("mettre à jour DSM", "update DSM"),
+    "rights.change": ("changer les droits de ce NAS", "change the rights of this NAS"),
+    "folders.read": ("lire le poids des dossiers", "read folder sizes"),
+}
+_ADDED = re.compile(r"^rights:([0-9]{1,11}):([a-z.,]{1,180})$")
+
+
+def _rights_event(detail: str, lang: Lang, now: float) -> dict[str, Any] | None:
+    """Un droit de plus se dit, même à qui l'a demandé, un jour avant de valoir ; retirer un droit
+    ne se dit pas."""
+    said = _ADDED.match(detail)
+    if said is None:
+        return None
+    hours = max(1, round((int(said.group(1)) - now) / 3600))
+    index = 0 if lang == "fr" else 1
+    names = ", ".join(RIGHT_NAMES[r][index] for r in said.group(2).split(",") if r in RIGHT_NAMES)
+    return {
+        "key": "order:rights.change",
+        "kind": "order",
+        "id": "order",
+        "title": say(
+            lang,
+            fr=f"Des droits de plus sur ce NAS dans {hours} h",
+            en=f"More rights on this NAS in {hours} h",
+        ),
+        "from": "sent",
+        "to": "done",
+        "level": "warning",
+        "ring": True,
+        "observed": say(
+            lang,
+            fr=f"Demandé par un ordre signé : {names}.",
+            en=f"Asked by a signed order: {names}.",
+        ),
+        "advice": say(
+            lang,
+            fr="Ce n'est pas vous ? Annulez dans les réglages de ce NAS, ou désactivez la tâche "
+            "« Fulmar » dans le Planificateur de tâches de DSM.",
+            en="Not you? Cancel it in the settings of this NAS, or disable the “Fulmar” task in "
+            "DSM's Task Scheduler.",
+        ),
+    }
+
+
 def outcome_event(
     act: str, state: str, code: int | None, detail: str, lang: Lang, now: float | None = None
 ) -> dict[str, Any] | None:
@@ -405,6 +511,8 @@ def outcome_event(
     SSH qui s'ouvre ; rien pour une autre action en cours ou faite."""
     if act == "access.open" and state == "done":
         return _opened_event(detail, lang, time.time() if now is None else now)
+    if act == "rights.change" and state == "done":
+        return _rights_event(detail, lang, time.time() if now is None else now)
     if state not in ("failed", "refused"):
         return None
     fr_act, en_act = ACT_NAMES.get(act, (act, act))
@@ -412,10 +520,10 @@ def outcome_event(
         lang,
         fr=f"Ordre signé : {fr_act} a échoué"
         if state == "failed"
-        else f"Ordre signé : {fr_act} refusée par le NAS",
+        else f"Ordre signé refusé par le NAS : {fr_act}",
         en=f"Signed order: {en_act} failed"
         if state == "failed"
-        else f"Signed order: {en_act} refused by the NAS",
+        else f"Signed order refused by the NAS: {en_act}",
     )
     observed = reason_text(detail, lang) if detail else ""
     if act == "access.open" and detail == "still_open":

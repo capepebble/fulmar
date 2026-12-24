@@ -66,16 +66,22 @@ export async function verifyPassword(
 export function passwordProblem(
   password: string,
   confirm: string,
-): Texts | null {
+): { error: Texts; field: "password" | "confirm" } | null {
   if ([...password].length < MIN_PASSWORD)
     return {
-      en: `The password needs at least ${MIN_PASSWORD} characters.`,
-      fr: `Le mot de passe fait au moins ${MIN_PASSWORD} caractères.`,
+      error: {
+        en: `The password needs at least ${MIN_PASSWORD} characters.`,
+        fr: `Le mot de passe fait au moins ${MIN_PASSWORD} caractères.`,
+      },
+      field: "password",
     };
   if (password !== confirm)
     return {
-      en: "The two entries are not the same.",
-      fr: "Les deux saisies ne sont pas identiques.",
+      error: {
+        en: "The two entries are not the same.",
+        fr: "Les deux saisies ne sont pas identiques.",
+      },
+      field: "confirm",
     };
   return null;
 }

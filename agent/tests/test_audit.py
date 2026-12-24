@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from nas_agent.audit import AuditLog
@@ -104,3 +106,54 @@ def test_two_connections_do_not_collide(tmp_path):
             channel="cli", op="x", token_id=None, client_ip=None, outcome="ok"
         )
     assert a.verify().ok and a.verify().checked == 20
+
+
+def _days(log, *days):
+    for d in days:
+        log.clock = lambda d=d: datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=d)
+        _fill(log)
+
+
+def test_calls_older_than_a_year_are_forgotten_and_the_chain_still_verifies(conn):
+    """Les adresses de ceux qui appellent ne se gardent pas sans fin (revue du 2026-12-23)."""
+    log = AuditLog(conn)
+    _days(log, 0, 200, 400)
+    assert log.verify().ok
+    log.prune(datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=400))
+    assert [e.seq for e in log.tail()] == [9, 8, 7, 6, 5, 4]
+    assert log.verify().ok and log.verify().checked == 6
+    assert log.verify(incremental=True).ok
+    # Un autre processus (la ligne de commande) repart de la même ancre.
+    assert AuditLog(conn).verify().ok
+    conn.execute("DELETE FROM audit WHERE seq = 4")
+    assert AuditLog(conn).verify().broken_at == 5
+
+
+def test_the_chain_goes_on_when_every_call_was_forgotten(conn):
+    log = AuditLog(conn)
+    _days(log, 0)
+    log.prune(datetime(2028, 1, 1, tzinfo=UTC))
+    assert log.tail() == [] and log.verify().ok
+    _days(log, 800)
+    assert [e.seq for e in log.tail()] == [6, 5, 4]
+    assert log.verify().ok and AuditLog(conn).verify().ok
+
+
+def test_forgetting_does_not_hide_a_broken_chain(conn):
+    """Une chaîne déjà rompue ne se répare pas en oubliant sa partie rompue."""
+    log = AuditLog(conn)
+    _days(log, 0, 400)
+    conn.execute("UPDATE audit SET op = 'autre' WHERE seq = 2")
+    log.prune(datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=400))
+    assert len(log.tail()) == 6
+    assert not log.verify().ok
+
+
+def test_calls_dated_by_a_late_clock_do_not_take_recent_ones_with_them(conn):
+    """L'horloge du hub en retard un moment (un NAS sans pile, avant NTP) : ces lignes mal datées
+    suivent des lignes récentes, qui restent."""
+    log = AuditLog(conn)
+    _days(log, 0, 390, -9000, 400)
+    log.prune(datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=400))
+    assert [e.seq for e in log.tail()] == [12, 11, 10, 9, 8, 7, 6, 5, 4]
+    assert log.verify().ok

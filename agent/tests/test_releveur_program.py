@@ -8,7 +8,9 @@ import datetime as dt
 import gzip
 import hashlib
 import json
+import os
 import ssl
+import stat
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -635,6 +637,8 @@ def loop(tmp_path, monkeypatch):
             self.target()
 
     monkeypatch.setattr(rv.threading, "Thread", Now)
+    # Le fil qui regarde la tâche quand la boucle attend a ses propres essais.
+    monkeypatch.setattr(rv, "guard", lambda: None, raising=False)
     stopped = []
     monkeypatch.setattr(rv, "stop", lambda gone: stopped.append(gone))
     return stopped
@@ -1331,3 +1335,133 @@ def test_an_asked_survey_starts_at_once_but_at_most_every_two_minutes(monkeypatc
     rv.AGAIN[0] = 1
     st["run"] = 1
     assert rv.force(st, 1500.0) is False
+
+
+def test_a_survey_refused_for_coming_too_soon_is_done_again_once():
+    """Un hub d'avant la 0.7.0 refuse deux relevés à moins d'une minute : celui qui suit un ordre
+    se perdait, et le suivant attendait dix minutes, six heures quand les disques dorment."""
+    st = {"last": 1000.0, "ext": 0, "late": 0}
+    rv.too_soon(st, 429)
+    # Le relevé part quand 600 secondes ont passé depuis `last` : ici, 65 secondes après l'autre.
+    assert st["last"] + 600 == 1065.0 and st["ext"] == 1
+    # Refusé encore : le rythme ordinaire reprend, un hub qui refuse toujours ne fait pas relire
+    # DSM sans fin.
+    st.update(last=1065.0, ext=0)
+    rv.too_soon(st, 429)
+    assert (st["last"], st["ext"]) == (1065.0, 0)
+    # Accepté : la fois suivante aura droit à son nouvel essai.
+    rv.too_soon(st, 204)
+    rv.too_soon(st, 429)
+    assert st["last"] + 600 == 1130.0 and st["ext"] == 1
+
+
+# --- Revue complète du 2026-12-23 ---
+
+
+def test_what_the_hub_cannot_read_does_not_leave_again(loop, monkeypatch):
+    """Un dépôt refusé pour sa forme (400) repartait tel quel, refusé pour toujours : le NAS
+    devenait muet pour un nom ou une date. Il est jeté, et le suivant repart neuf."""
+    monkeypatch.setattr(rv, "mine", lambda: 1)
+    monkeypatch.setattr(rv, "api", lambda a, m, v, p, g=None: (1, {"SYNO.X": {"maxVersion": 1}}))
+    waiting = [["a" * 64, "done", None, "x"]]
+    monkeypatch.setattr(rv, "outcomes", lambda: list(waiting))
+    monkeypatch.setattr(rv, "settled", lambda told: [waiting.remove(o) for o in told])
+    sizes = []
+
+    def send(k, body, sec, enroll):
+        if k != "vitals" or not body.get("s"):
+            return 204, b""
+        sizes.append(len(body["s"]))
+        return (400 if body.get("o") else 204), b""
+
+    monkeypatch.setattr(rv, "send", send)
+    with pytest.raises(RunAway):
+        rv.main()
+    assert waiting == [] and set(sizes) == {6}
+
+
+def test_a_nas_with_many_disks_still_deposits(tmp_path, monkeypatch):
+    """Trois valeurs par disque : au-delà de 80 disques (châssis d'extension), le hub refusait."""
+    from nas_agent.deposit.model import MAX_VALUES
+
+    proc = tmp_path / "proc"
+    (proc / "net").mkdir(parents=True)
+    monkeypatch.setattr(rv, "PROC", str(proc) + "/")
+    (proc / "meminfo").write_text("MemTotal: 100 kB\nMemFree: 50 kB\n")
+    (proc / "loadavg").write_text("0.1 0.2 0.3 1/2 3\n")
+
+    def turn(n):
+        (proc / "stat").write_text(f"cpu {n} 0 0 {n} 0 0 0 0\n")
+        (proc / "net/dev").write_text(f"a\nb\n eth0: {n} 0 0 0 0 0 0 0 {n} 0\n")
+        (proc / "diskstats").write_text(
+            "".join(f"8 {i} sata{i} 0 0 {n} 0 0 0 {n} 0 0 {n} 0\n" for i in range(1, 181))
+        )
+
+    turn(1)
+    _, state = rv.vitals(None)
+    turn(2)
+    values, _ = rv.vitals((state[0] - 5, state[1]))
+    names = {v[0] for v in values}
+    assert len(values) <= MAX_VALUES
+    assert {"cpu_pct", "network_rx_bps", "disk_util_pct"} <= names
+
+
+class _Left(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("seen, gone", [(0, False), (-1, True)])
+def test_a_hub_that_never_ends_its_answer_does_not_hide_the_task(monkeypatch, seen, gone):
+    """La boucle attend un hub qui répond octet par octet : un fil à part regarde quand même la
+    tâche, et arrête tout quand elle est désactivée ou supprimée."""
+    clock = {"t": 0.0}
+    monkeypatch.setattr(rv.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(rv.time, "sleep", lambda s: clock.update(t=clock["t"] + s))
+    monkeypatch.setattr(rv, "mine", lambda: seen)
+    offs, stopped = [], []
+    monkeypatch.setattr(rv, "off", lambda: offs.append(clock["t"]))
+    monkeypatch.setattr(rv, "stop", stopped.append)
+
+    def leave(code):
+        raise _Left(code)
+
+    monkeypatch.setattr(rv.os, "_exit", leave)
+    rv.WATCH.update(at=0.0, misses=0)
+    with pytest.raises(_Left) as left:
+        rv.guard()
+    assert left.value.args == (0,) and stopped == [gone]
+    # Un droit qui attend est oublié au premier regard, bien avant les cinq minutes que dit le
+    # Journal de DSM.
+    assert offs[0] <= 120 and clock["t"] <= 300
+
+
+def test_the_guard_leaves_the_loop_alone_when_it_runs(monkeypatch):
+    clock = {"t": 0.0}
+    monkeypatch.setattr(rv.time, "monotonic", lambda: clock["t"])
+    asked = []
+    monkeypatch.setattr(rv, "mine", lambda: asked.append(1) or 1)
+
+    def sleep(s):
+        clock["t"] += s
+        rv.WATCH["at"] = clock["t"] - 60
+        if clock["t"] > 3600:
+            raise _Left()
+
+    monkeypatch.setattr(rv.time, "sleep", sleep)
+    rv.WATCH.update(at=0.0, misses=0)
+    with pytest.raises(_Left):
+        rv.guard()
+    assert asked == []
+
+
+def test_a_private_file_survives_a_power_cut(tmp_path, monkeypatch):
+    """Le fichier et le dossier synchronisés : sans le dossier, l'ancien nom peut revenir après
+    une coupure (un droit retiré, un ordre déjà servi)."""
+    monkeypatch.setattr(rv, "K", str(tmp_path) + "/")
+    synced = []
+    real = rv.os.fsync
+    monkeypatch.setattr(
+        rv.os, "fsync", lambda fd: synced.append(stat.S_ISDIR(os.fstat(fd).st_mode)) or real(fd)
+    )
+    rv.write_private(rv.K + "rights", b"x")
+    assert synced == [False, True]

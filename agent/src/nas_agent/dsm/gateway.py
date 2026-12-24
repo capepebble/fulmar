@@ -40,6 +40,11 @@ class DsmFirstReading(DsmUnreachable):
     encore en route (une minute environ) : il n'est pas hors ligne (vu le 2026-12-17)."""
 
 
+class DsmNeverLinked(DsmUnreachable):
+    """Un NAS ajouté au hub, dont le texte n'a encore jamais tourné : il n'est pas en panne, il
+    reste à relier (revue du 2026-12-24)."""
+
+
 class DsmNoAnswer(DsmUnreachable):
     """Une lecture restée sans réponse sur le NAS : un paquet qui s'éveille, pas forcément DSM
     muet."""

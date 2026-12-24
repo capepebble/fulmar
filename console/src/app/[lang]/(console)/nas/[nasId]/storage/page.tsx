@@ -45,6 +45,7 @@ async function Storage({ nas, lang }: { nas: Nas; lang: Locale }) {
         )
       }
       limits={limits}
+      weighs={member || !nas.live}
       histories={new Map(forecasts.map(([k, h]) => [k, h.points]))}
       now={now}
       tz={consoleTimeZone()}

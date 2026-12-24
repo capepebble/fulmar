@@ -3,6 +3,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Texts } from "@/i18n";
+import { safeNext } from "@/lib/access";
 import { authStore, loginAttempts, passwordMode } from "@/lib/auth";
 import {
   checkSignIn,
@@ -24,6 +25,8 @@ import {
 
 export interface FormState {
   error?: Texts;
+  /** Le champ à corriger : la page y mène. */
+  field?: "code" | "password" | "confirm";
 }
 
 const NO_SIGN_IN: Texts = {
@@ -53,16 +56,6 @@ async function openSession(): Promise<void> {
   );
 }
 
-/** Une page de la console, jamais une adresse d'un autre site. */
-function safeNext(value: FormDataEntryValue | null): string {
-  return typeof value === "string" &&
-    value.startsWith("/") &&
-    !value.startsWith("//") &&
-    !value.startsWith("/\\")
-    ? value
-    : "/";
-}
-
 // Par appareil ou tous appareils confondus (LoginAttempts) ; redémarrer la console efface les
 // compteurs, si le propriétaire est bloqué par les essais d'un autre appareil.
 const TOO_MANY: Texts = {
@@ -79,23 +72,24 @@ export async function welcome(
   if (store.hasAccount()) redirect("/sign-in");
   const password = String(form.get("password") ?? "");
   const problem = passwordProblem(password, String(form.get("confirm") ?? ""));
-  if (problem) return { error: problem };
+  if (problem) return problem;
   const key = await clientKey();
   const attempts = loginAttempts();
   const ticket = attempts.begin(key);
   if (ticket === null) return { error: TOO_MANY };
   if (!store.consumeInstallCode(String(form.get("code") ?? ""))) {
-    console.warn(`Bienvenue : code d'installation faux, depuis ${key}.`);
+    console.warn(`Welcome: wrong install code, from ${key}.`);
     return {
       error: {
         en: "That is not the install code. Read it again in the console log.",
         fr: "Ce n'est pas le code d'installation. Relisez-le dans le journal de la console.",
       },
+      field: "code",
     };
   }
   attempts.success(key, ticket);
   await store.createAccount(password);
-  console.log(`Console : mot de passe choisi, depuis ${key}.`);
+  console.log(`Console password chosen, from ${key}.`);
   await openSession();
   redirect("/");
 }
@@ -118,8 +112,11 @@ export async function signIn(
   const ticket = attempts.begin(key);
   if (ticket === null) return { error: TOO_MANY };
   if (!(await authStore().checkPassword(String(form.get("password") ?? "")))) {
-    console.warn(`Connexion refusée : mot de passe faux, depuis ${key}.`);
-    return { error: { en: "Wrong password.", fr: "Mot de passe faux." } };
+    console.warn(`Sign-in refused: wrong password, from ${key}.`);
+    return {
+      error: { en: "Wrong password.", fr: "Mot de passe faux." },
+      field: "password",
+    };
   }
   attempts.success(key, ticket);
   await openSession();
@@ -143,7 +140,7 @@ export async function passkeySignIn(
   if (!passwordMode()) return { error: NO_SIGN_IN };
   const ctx = await gestureContext();
   if (!checkSignIn(proof as Proof | undefined, ctx)) {
-    console.warn(`Connexion refusée : clé d'accès, depuis ${ctx.client}.`);
+    console.warn(`Sign-in refused: passkey, from ${ctx.client}.`);
     return {
       error: {
         en: "That passkey did not sign you in. Try again, or use the password.",
@@ -151,9 +148,9 @@ export async function passkeySignIn(
       },
     };
   }
-  console.log(`Connexion par clé d'accès, depuis ${ctx.client}.`);
+  console.log(`Signed in with a passkey, from ${ctx.client}.`);
   await openSession();
-  redirect(safeNext(typeof next === "string" ? next : null));
+  redirect(safeNext(next));
 }
 
 /** Se déconnecter partout : un seul compte, une seule clé ; la changer fait tomber toutes les

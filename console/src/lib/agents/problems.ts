@@ -16,6 +16,8 @@ const FRENCH: Record<string, string> = {
   dsm_unreachable: "DSM ne répond pas",
   // Un NAS qu'on vient de relier : ses constantes arrivent, son premier relevé suit (2026-12-17).
   first_reading: "premier relevé en route",
+  // Ajouté au hub, son texte pas encore collé dans DSM (revue du 2026-12-24).
+  never_linked: "pas encore relié",
   dsm_certificate: "le certificat de DSM a changé",
   dsm_error: "refus de DSM",
   internal: "erreur interne de l'agent",

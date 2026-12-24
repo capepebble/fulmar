@@ -5,7 +5,7 @@
 # n'écrit rien dans DSM, seulement ses propres fichiers dans /root/.fulmar/. Le programme des
 # actions (conception 2026-12-12-actions-payantes, section 3) est celui-ci, complété à la ligne
 # #@actions.
-import base64,gzip,hashlib,http.client,json,os,re,secrets,sqlite3,ssl,subprocess,sys,threading,time
+import base64,gzip,hashlib,heapq,http.client,json,os,re,secrets,sqlite3,ssl,stat,subprocess,sys,threading,time
 D="/run/fulmar/"
 K="/root/.fulmar/"
 B="/usr/syno/bin/synowebapi"
@@ -37,13 +37,14 @@ MAX_ANSWER=65536
 # au plus un toutes les deux minutes (2026-12-21).
 AGAIN=[0]
 def load(x):
-    # Les valeurs de tête du texte collé (texte 0.4.0 : H, P, T, I, A, K, M, B, R), et son
-    # empreinte sans les huit valeurs propres au NAS ou au hub : la même sur tous les NAS d'une
-    # version.
+    # Les valeurs de tête du texte collé (texte 0.4.0 : H, P, T, I, A, K, M, B, R ; S depuis la
+    # 0.7.0, facultative), et son empreinte sans les huit valeurs propres au NAS ou au hub, ni la
+    # ligne S : la même sur tous les NAS d'une version.
     global X,C,F,ME
     X=x
-    C=dict(re.findall(r"^([HPTIAKMBR])='([^']*)'$",x,re.M))
-    F=hashlib.sha256(re.sub(r"^([HPTIAKMB])='[^']*'$",r"\1=''",x,flags=re.M).encode()).hexdigest()
+    C=dict(re.findall(r"^([HPTIAKMBRS])='([^']*)'$",x,re.M))
+    y=re.sub(r"^S='folder-sizes'\n(?=exec >/dev/null)","",x,count=1,flags=re.M)
+    F=hashlib.sha256(re.sub(r"^([HPTIAKMB])='[^']*'$",r"\1=''",y,flags=re.M).encode()).hexdigest()
     ME=C.get("I","")
     on_load()
 
@@ -146,10 +147,13 @@ def vitals(prev):
             r=r.split()
             if re.match(r"(eth|bond)\d+$",n):
                 cur["n"+n]=(int(r[0]),int(r[8]))
+    left=64
     with open(PROC+"diskstats") as f:
         for l in f:
             r=l.split()
-            if re.match(r"(sata\d+|sd[a-z]+|nvme\d+n\d+)$",r[2]):
+            # Les 64 premiers disques, comme le reste du relevé : le hub refuse une trop longue liste.
+            if left and re.match(r"(sata\d+|sd[a-z]+|nvme\d+n\d+)$",r[2]):
+                left-=1
                 cur["d"+r[2]]=(int(r[5])*512,int(r[9])*512,int(r[12]))
     if prev:
         dt=t-prev[0]
@@ -533,6 +537,12 @@ def write_private(path,data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(path+".new",path)
+    # Le dossier aussi : sans lui, l'ancien nom peut revenir après une coupure.
+    d=os.open(K,os.O_RDONLY)
+    try:
+        os.fsync(d)
+    finally:
+        os.close(d)
 
 
 def install(u,get):
@@ -644,6 +654,307 @@ def drop_open_answer(m,box,key,a):
         return None
 
 
+# Le poids des dossiers d'un partage (conception 2026-12-23-pour-la-0.7.0, section 8) : demandé par
+# le hub (`f` dans sa réponse aux constantes), et seulement si ce NAS le permet. Une lecture : aucun
+# fichier ouvert, aucun lien suivi, rien d'écrit ; en priorité basse, avec autant de repos que de
+# travail. Le résultat part en tranches, jointes aux constantes suivantes.
+FS_KEEP=3000
+FS_LOW=100<<20
+FS_CHUNK=48000
+FS_SLICE=0.05
+FS_LONGEST=12*3600
+FS_LINKS=500000
+FS_DEPTH=200
+FS_FILES=50
+
+
+class FsStop(Exception):
+    pass
+
+
+def fs_state():
+    # s : le parcours en cours, ou son résultat que le hub n'a pas encore confirmé.
+    return {"s":None,"at":-1e9}
+
+
+FS=fs_state()
+
+
+def fs_new(i,share,files):
+    now=time.monotonic()
+    return {"id":i,"share":share,"files":files,"n":0,"b":0,"d":0,"no":0,"cut":0,"start":now,"t":now,"md":-1e9,"slow":False,"stop":"","why":"","sec":0,"parts":None,"next":0}
+
+
+def fs_calm():
+    # Ce fil passe après tous les autres : processeur au plus bas, disque seulement quand personne
+    # d'autre ne s'en sert (ioprio_set, classe « idle »).
+    try:
+        os.setpriority(os.PRIO_PROCESS,0,19)
+        import ctypes
+        n={"x86_64":251,"aarch64":30}.get(os.uname().machine)
+        if n:
+            ctypes.CDLL(None).syscall(n,1,0,3<<13)
+    except Exception:
+        pass
+
+
+def fs_checking():
+    # Une vérification ou une reconstruction des disques est en cours.
+    try:
+        with open(PROC+"mdstat") as f:
+            return bool(re.search(r"(resync|recovery|reshape|check)\s*=\s*\d",f.read()))
+    except OSError:
+        return False
+
+
+def fs_breath(s):
+    now=time.monotonic()
+    worked=now-s["t"]
+    if worked<FS_SLICE:
+        return
+    if s["stop"] or not folders_allowed():
+        raise FsStop(s["stop"] or "not_allowed")
+    if now-s["start"]>=FS_LONGEST:
+        s["cut"]=1
+    if now-s["md"]>=60:
+        s.update(md=now,slow=fs_checking())
+    time.sleep(min(2,worked*(4 if s["slow"] else 1)))
+    s["t"]=time.monotonic()
+
+
+def fs_plain(name):
+    return re.sub("[\x00-\x1f\x7f]","\ufffd",os.fsencode(name).decode("utf-8","replace"))[:255]
+
+
+def fs_walk(path,s):
+    # Un dossier : [parent, nom, poids, fichiers, poids de ses propres fichiers, date du plus récent,
+    # profondeur]. En profondeur d'abord, un seul dossier ouvert par niveau, et seulement les plus
+    # lourds gardés : la mémoire reste bornée, quel que soit le partage.
+    fl=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|getattr(os,"O_NOATIME",0)
+    fd=os.open(path,fl)
+    root=[None,"",0,0,0,0,0]
+    stack=[]
+    kept=[]
+    big=[]
+    seen=set()
+    low=0
+    last=time.time()+86400
+    try:
+        dev=os.fstat(fd).st_dev
+        stack.append((root,fd,os.scandir(fd)))
+        while stack:
+            d,fd,it=stack[-1]
+            sub=None
+            try:
+                for e in it:
+                    fs_breath(s)
+                    if s["cut"]:
+                        break
+                    try:
+                        x=e.stat(follow_symlinks=False)
+                    except OSError:
+                        s["no"]+=1
+                        continue
+                    if stat.S_ISDIR(x.st_mode):
+                        # Un autre système de fichiers (instantané, montage) n'est pas ce partage.
+                        if x.st_dev!=dev or d is root and e.name=="#snapshot":
+                            continue
+                        if len(stack)>=FS_DEPTH:
+                            s["no"]+=1
+                            continue
+                        try:
+                            sub=os.open(e.name,fl,dir_fd=fd)
+                        except OSError:
+                            s["no"]+=1
+                            continue
+                        name=e.name
+                        break
+                    w=x.st_blocks*512
+                    if x.st_nlink>1:
+                        if x.st_ino in seen:
+                            continue
+                        if len(seen)<FS_LINKS:
+                            seen.add(x.st_ino)
+                        else:
+                            # Trop de liens à retenir : chaque nom pour sa part, jamais le tout.
+                            w//=x.st_nlink
+                    # Une date absurde (avant 1970, ou à venir) n'est pas une date.
+                    at=int(x.st_mtime)
+                    at=at if 0<at<last else 0
+                    d[2]+=w
+                    d[3]+=1
+                    d[4]+=w
+                    d[5]=max(d[5],at)
+                    s["n"]+=1
+                    s["b"]+=w
+                    if s["files"] and w and (len(big)<FS_FILES or w>big[0][0]):
+                        heapq.heappush(big,(w,s["n"],fs_plain(e.name),d,at))
+                        if len(big)>FS_FILES:
+                            heapq.heappop(big)
+            except OSError:
+                s["no"]+=1
+            if sub is not None:
+                try:
+                    stack.append(([d,fs_plain(name),0,0,0,0,d[6]+1],sub,os.scandir(sub)))
+                    s["d"]+=1
+                except OSError:
+                    os.close(sub)
+                    s["no"]+=1
+                continue
+            stack.pop()
+            it.close()
+            os.close(fd)
+            p=d[0]
+            if p is not None:
+                p[2]+=d[2]
+                p[3]+=d[3]
+                p[5]=max(p[5],d[5])
+            if d[2]>=low:
+                kept.append(d)
+                if len(kept)>2*FS_KEEP:
+                    # À poids égal, le parent d'abord : un dossier gardé garde les siens.
+                    kept.sort(key=lambda d:(-d[2],d[6]))
+                    del kept[FS_KEEP:]
+                    low=kept[-1][2]
+    finally:
+        for _,fd,it in stack:
+            it.close()
+            os.close(fd)
+    return root,kept,big
+
+
+def fs_rows(root,kept,big):
+    # Les plus lourds, chacun après son parent : [rang du parent, nom, poids, fichiers, poids de ses
+    # propres fichiers, date]. Puis les plus gros fichiers : [dossier, nom, poids, date].
+    low=min(FS_LOW,root[2]//500)
+    kept=sorted((d for d in kept if d[2]>=low),key=lambda d:(-d[2],d[6]))[:FS_KEEP]
+    at={id(d):i for i,d in enumerate(kept)}
+    rows=[[at[id(d[0])] if d[0] else -1]+d[1:6] for d in kept]
+    for w,_,name,d,t in sorted(big,reverse=True):
+        p=[]
+        while d[0] is not None:
+            p.append(d[1])
+            d=d[0]
+        rows.append(["/".join(reversed(p))[-1024:],name,w,t])
+    return rows
+
+
+def fs_slices(rows):
+    out=[[]]
+    size=0
+    for r in rows:
+        k=len(json.dumps(r,separators=(",",":")))+1
+        if out[-1] and size+k>FS_CHUNK:
+            out.append([])
+            size=0
+        out[-1].append(r)
+        size+=k
+    return out
+
+
+def fs_run(s):
+    try:
+        fs_calm()
+        # Le nom demandé, cherché dans la liste de DSM : jamais un chemin venu du hub.
+        ok,l=api("Core.Share","list",1,{"additional":["encryption"]})
+        l=l.get("shares") if ok and isinstance(l,dict) else None
+        if not isinstance(l,list):
+            raise FsStop("dsm")
+        x=[i for i in l if isinstance(i,dict) and i.get("name")==s["share"] and isinstance(i.get("vol_path"),str)]
+        if not x:
+            raise FsStop("gone")
+        if x[0].get("encryption")==1:
+            raise FsStop("locked")
+        path=x[0]["vol_path"]
+        rows=fs_rows(*fs_walk(path if x[0].get("is_usb_share") else path+"/"+s["share"],s))
+        s["sec"]=int(time.monotonic()-s["start"])
+        s["parts"]=fs_slices(rows)
+    except FsStop as e:
+        s["why"]=str(e)
+    except OSError:
+        s["why"]="unreadable"
+    except Exception:
+        s["why"]="error"
+
+
+def fs_ask(data):
+    # La réponse du hub : `f` demande un parcours, dit quelle tranche lui manque (`k`), ou qu'il
+    # n'attend plus rien (`ok`).
+    try:
+        f=json.loads(data)["f"]
+        i=f["id"]
+        if not re.fullmatch("[0-9a-f]{16}",i):
+            return
+    except Exception:
+        return
+    s=FS["s"]
+    if f.get("ok")==1:
+        if s and s["id"]==i:
+            fs_drop()
+        return
+    if s and s["id"]==i:
+        k=f.get("k")
+        if s["parts"] and s["next"]>=len(s["parts"]) and type(k) is int and 0<=k<len(s["parts"]):
+            s["next"]=k
+        return
+    share=f.get("share")
+    if not good(share,True) or "/" in share:
+        return
+    # Un parcours à la fois, et au plus un départ par minute, quoi que demande le hub.
+    now=time.monotonic()
+    if now-FS["at"]<60:
+        return
+    fs_drop()
+    s=fs_new(i,share,1 if f.get("files")==1 else 0)
+    FS.update(s=s,at=now)
+    if folders_allowed():
+        threading.Thread(target=fs_run,args=(s,),name="fs-"+i,daemon=True).start()
+    else:
+        s["why"]="not_allowed"
+
+
+def fs_drop():
+    if FS["s"]:
+        FS["s"]["stop"]="stopped"
+        FS["s"]=None
+
+
+def fs_busy():
+    s=FS["s"]
+    return bool(s and s["parts"] is None and not s["why"])
+
+
+def fs_waiting():
+    # Une tranche attend de partir : les constantes n'attendent pas leur demi-minute.
+    s=FS["s"]
+    return bool(s and s["parts"] and s["next"]<len(s["parts"]))
+
+
+def fs_said():
+    # Joint aux constantes tant que le hub n'a pas tout : l'avancement, l'échec, ou une tranche.
+    s=FS["s"]
+    if not s:
+        return {}
+    if not folders_allowed():
+        # Le droit retiré depuis : ce qui attendait de partir ne part plus.
+        s.update(stop="not_allowed",why="not_allowed",parts=None)
+    if s["why"]:
+        return {"f":{"i":s["id"],"x":s["why"]}}
+    p=s["parts"]
+    f={"i":s["id"],"n":s["n"],"b":s["b"],"d":s["d"],"no":s["no"],"c":s["cut"],"t":int(time.monotonic()-s["start"]) if p is None else s["sec"]}
+    if p is not None:
+        f["of"]=len(p)
+        if s["next"]<len(p):
+            f.update(k=s["next"],r=p[s["next"]])
+    return {"f":f}
+
+
+def fs_sent(f):
+    s=FS["s"]
+    if s and f and s["id"]==f["i"] and "k" in f:
+        s["next"]=f["k"]+1
+
+
 # Les crochets du programme des actions : inertes ici. Le programme des actions les remplace à la
 # ligne #@actions ; celui-ci ne lit jamais un ordre.
 def on_load():
@@ -666,6 +977,17 @@ def settled(told):
     pass
 
 
+def extra():
+    # Ce que le programme des actions ajoute aux constantes.
+    return {}
+
+
+def folders_allowed():
+    # Lire le poids des dossiers : permis par la ligne S du texte, absente par défaut (conception
+    # 2026-12-23-pour-la-0.7.0, section 8).
+    return C.get("S")=="folder-sizes"
+
+
 def asked(data):
     # La réponse du hub demande-t-elle un relevé complet tout de suite ? Seulement « "s": 1 ».
     try:
@@ -673,6 +995,11 @@ def asked(data):
         return isinstance(d,dict) and type(d.get("s")) is int and d["s"]==1
     except Exception:
         return False
+
+
+def off():
+    # La tâche vient d'être vue désactivée, changée ou supprimée ; l'arrêt, lui, attend trois tours.
+    pass
 
 
 def force(st,now):
@@ -687,7 +1014,52 @@ def force(st,now):
     return False
 
 
+def too_soon(st,code):
+    # Un relevé refusé pour être venu trop tôt (429) après le précédent, comme celui qui suit un
+    # ordre : refait une fois, 65 secondes après son départ, au lieu d'attendre dix minutes, ou le
+    # réveil des disques (essai du 2026-12-24). Refusé encore : le rythme ordinaire.
+    if code!=429:
+        st["late"]=0
+    elif not st["late"]:
+        st.update(late=1,last=st["last"]-535,ext=1)
+
+
 #@actions
+
+
+# Ma tâche, regardée chaque minute par la boucle, ou par un fil à part quand la boucle attend : un
+# hub ou un relais qui n'en finit pas de répondre ne cache pas une tâche désactivée ou supprimée.
+WATCH={"at":-1e9,"misses":0}
+WATCHING=threading.Lock()
+
+
+def look(now):
+    # Vrai : trois regards sans la tâche, tout est arrêté.
+    with WATCHING:
+        if now-WATCH["at"]<60:
+            return False
+        WATCH["at"]=now
+        r=mine()
+        if r<2:
+            WATCH["misses"]=0 if r==1 else WATCH["misses"]+1
+            if WATCH["misses"]:
+                off()
+        if WATCH["misses"]>=3:
+            stop(r<0)
+            return True
+    return False
+
+
+def guard():
+    while True:
+        time.sleep(15)
+        try:
+            now=time.monotonic()
+            gone=now-WATCH["at"]>=75 and look(now)
+        except Exception:
+            gone=False
+        if gone:
+            os._exit(0)
 
 
 def main():
@@ -699,7 +1071,7 @@ def main():
     sec=secret()
     EPOCH=epoch()
     on_start()
-    st={"e":1,"info":{},"run":0,"last":-1e9,"slow":-1e9,"no":None,"ext":1,"own":0,"done":-1e9,"z":0,"a":0,"p":0,"go":0,"up":None,"told":None,"forced":-1e9}
+    st={"e":1,"info":{},"run":0,"last":-1e9,"slow":-1e9,"no":None,"ext":1,"own":0,"done":-1e9,"z":0,"a":0,"p":0,"go":0,"up":None,"told":None,"forced":-1e9,"late":0}
     rot=spinning()
 
     def answer(code):
@@ -725,6 +1097,7 @@ def main():
                 st["go"]=1
             if asked(data):
                 AGAIN[0]=1
+            fs_ask(data)
             on_answer(data)
         return code
 
@@ -743,37 +1116,33 @@ def main():
             code=deposit("survey",{"r":survey(st["info"],slow)},st["e"])
             if code//100==2 and slow:
                 st["slow"]=time.monotonic()
+            too_soon(st,code)
         finally:
             # DSM écrit pendant le relevé et jusqu'à 40 s après (mesuré) : pas un réveil d'ailleurs.
             st["own"]=time.monotonic()+120
             st["run"]=0
 
+    WATCH.update(at=-1e9,misses=0)
+    threading.Thread(target=guard,daemon=True).start()
     # Premier geste : s'enrôler, pour que le jeton du texte ne puisse servir qu'à ce NAS.
     deposit("vitals",{"s":[]},1)
     v=None
     batch=[]
-    check=-1e9
-    misses=0
     while True:
         now=time.monotonic()
         try:
             if st["go"] and not st["run"] and idle():
                 # Mise à jour installée : le chargeur relancé en place, qui la vérifie et la lance.
                 os.execv(sys.executable,[sys.executable,"-I",D+"l.py"])
-            if now-check>=60:
-                check=now
-                r=mine()
-                if r<2:
-                    misses=0 if r==1 else misses+1
-                if misses>=3:
-                    stop(r<0)
-                    return
+            if look(now):
+                return
             if st["no"]:
                 # Refusé par le hub : ne rien lire, ne rien effacer, redemander une fois par heure.
                 # Le hub ne peut pas désinstaller un releveur : seule la suppression de sa tâche
                 # dans DSM le retire (plus haut).
                 v=None
                 batch=[]
+                fs_drop()
                 if now-st["no"]>=3600:
                     st["no"]=now
                     deposit("vitals",{"s":[]},1)
@@ -807,6 +1176,8 @@ def main():
                     # qu'il vienne : une fenêtre calée sur le relevé se trompait (essais des
                     # 2026-12-09 et 2026-12-10).
                     a=all(asleep(n) for n in rot)
+                    if fs_busy():
+                        st["own"]=now+120
                     if now>st["own"] and not st["run"]:
                         # Réveil : décidé tout de suite ; accès, disques éveillés : dans 2 minutes.
                         if not a and not st["p"] and (st["a"] or w and any(v[1].get("d"+n,())[:2]!=w[1].get("d"+n,())[:2] for n in rot)):
@@ -817,18 +1188,27 @@ def main():
                     st["a"]=a
                 except Exception:
                     v=None
-                if len(batch)>=vitals_batch():
+                if len(batch)>=((7 if relay_mode() else 3) if fs_waiting() else vitals_batch()):
                     told=outcomes()
                     body={"s":[[round(time.monotonic()-t,1),x] for t,x in batch],"z":st["z"]}
                     if told:
                         body["o"]=told
+                    body.update(extra())
+                    f=fs_said()
+                    body.update(f)
                     up=st["up"]
                     if up:
                         body["u"]=up
                     code=deposit("vitals",body,st["e"])
                     if code//100==2:
+                        fs_sent(f.get("f"))
+                    if code//100==2 or code in (400,413):
+                        # Reçu, ou illisible pour ce hub : jamais renvoyé tel quel, il serait refusé
+                        # sans fin.
                         batch=[]
                         settled(told)
+                        if code//100!=2:
+                            fs_drop()
                         if up:
                             st["told"],st["up"]=up,None
         except Exception:
