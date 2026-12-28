@@ -4,6 +4,9 @@ Toutes les dix minutes, l'agent lit ses propres contrôles et note chaque change
 (contrôle, état, état d'avant, heure) dans `agent.db`, gardé 400 jours. Un état inconnu (une
 lecture ratée) n'est pas un changement. Au premier passage d'un nouveau mois, l'état de fin du
 mois précédent est figé : le bilan d'un mois passé dit où il s'est fini.
+
+Au même passage, il lit depuis quand le NAS tourne : un compteur reparti de zéro est un
+redémarrage, noté lui aussi. Un fait, pas un contrôle : un redémarrage peut être voulu.
 """
 
 from __future__ import annotations
@@ -25,10 +28,12 @@ log = logging.getLogger(__name__)
 
 LOOP_S = 600.0
 KEEP = timedelta(days=400)
+# Ce qu'un relevé peut mettre à arriver : en deçà, un démarrage qui « bouge » est le même.
+BOOT_MARGIN = timedelta(minutes=5)
 READER = Principal(
     token_id="verdicts",  # noqa: S106 - un nom, pas un secret
     label="monthly report",
-    scopes=frozenset({"audit:checks"}),
+    scopes=frozenset({"audit:checks", "system:read"}),
 )
 
 
@@ -38,6 +43,12 @@ class Event:
     check_id: str
     status: str
     previous: str | None
+
+
+@dataclass(frozen=True)
+class Restart:
+    at: str
+    last_read_at: str
 
 
 def month_of(at: datetime) -> str:
@@ -126,6 +137,51 @@ class VerdictLog:
             )
         return changed
 
+    def observe_uptime(self, uptime_s: int | None, read_at: datetime) -> bool:
+        """Note un redémarrage ; vrai s'il y en a un depuis la dernière lecture.
+
+        Démarré plus tard qu'on ne le croyait ne suffit pas : un relevé retenu en route le fait
+        croire. Il faut aussi que ce démarrage tombe après la dernière lecture.
+        """
+        if uptime_s is None:
+            return False
+        read = read_at.astimezone(UTC)
+        boot = read - timedelta(seconds=uptime_s)
+        with transaction(self._conn):
+            row = self._conn.execute(
+                "SELECT value FROM relay_kv WHERE key = 'uptime_last'"
+            ).fetchone()
+            known = json.loads(row["value"]) if row else None
+            again = False
+            if known is not None:
+                last_boot = datetime.fromisoformat(known["boot"])
+                last_read = datetime.fromisoformat(known["read"])
+                again = boot > last_boot + BOOT_MARGIN and boot > last_read - BOOT_MARGIN
+                if again:
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO nas_restarts (at, last_read_at) VALUES (?, ?)",
+                        (boot.isoformat(), known["read"]),
+                    )
+                    self._conn.execute(
+                        "DELETE FROM nas_restarts WHERE at < ?", ((read - KEEP).isoformat(),)
+                    )
+                else:
+                    # Le plus tôt des deux : un relevé en retard ne déplace pas le démarrage.
+                    boot = min(boot, last_boot)
+            self._conn.execute(
+                "INSERT INTO relay_kv (key, value) VALUES ('uptime_last', ?)"
+                " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (json.dumps({"boot": boot.isoformat(), "read": read.isoformat()}),),
+            )
+        return again
+
+    def restarts(self, start: datetime, end: datetime) -> list[Restart]:
+        rows = self._conn.execute(
+            "SELECT at, last_read_at FROM nas_restarts WHERE at >= ? AND at < ? ORDER BY at",
+            (start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat()),
+        ).fetchall()
+        return [Restart(r["at"], r["last_read_at"]) for r in rows]
+
     def events(self, start: datetime, end: datetime) -> list[Event]:
         rows = self._conn.execute(
             "SELECT at, check_id, status, previous FROM verdict_events"
@@ -160,6 +216,8 @@ class VerdictLog:
                     datetime.now(UTC),
                     {c.id: c.aside.kind for c in report.checks if c.aside},
                 )
+                info, read_at = await engine.read_internal("system.info", None, READER)
+                self.observe_uptime(info.uptime_s, read_at)
             except DsmUnreachable as exc:
                 # Un NAS qui ne répond pas, ou dont le releveur n'a encore rien déposé : rien à
                 # noter, et pas de trace au journal à chaque passage.

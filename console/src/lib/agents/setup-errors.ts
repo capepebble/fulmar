@@ -33,6 +33,16 @@ export function setupProblem(reply: SetupReply): Texts {
         en: "This hub does not follow this NAS.",
         fr: "Ce hub ne suit pas ce NAS.",
       };
+    case "no_nas":
+      return {
+        en: "Link a first NAS: the phone will follow.",
+        fr: "Reliez d'abord un NAS : le téléphone suivra.",
+      };
+    case "not_configured":
+      return {
+        en: "No phone could reach this hub: give it a relay ([relay] url) or an https address phones can open.",
+        fr: "Aucun téléphone ne pourrait joindre ce hub : donnez-lui un relais ([relay] url), ou une adresse https qu'un téléphone peut ouvrir.",
+      };
     case "set_in_file":
       return {
         en: "This channel is written in the hub's config.toml: change it there.",

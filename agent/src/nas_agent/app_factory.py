@@ -40,7 +40,9 @@ from nas_agent.licence import Licence
 from nas_agent.mcp_server import McpEndpoint
 from nas_agent.notify.service import NotifyService, build_channels
 from nas_agent.ratelimit import Lockout
+from nas_agent.relay.blackbox import BlackBox
 from nas_agent.relay.client import Transport
+from nas_agent.relay.months import Months
 from nas_agent.relay.state import StateCache, build_state
 from nas_agent.relay.store import RelayStore
 from nas_agent.sampler import SAMPLED_OPS, Sampler
@@ -213,6 +215,8 @@ def build_runtime(
         )
     # L'état des téléphones et des alertes du moteur, gardé 30 secondes : un seul jeu de lectures
     # DSM pour les deux.
+    months = Months(engine)
+    black_box = BlackBox(RelayStore(conn), history)
     state = StateCache(
         lambda: build_state(
             engine,
@@ -220,6 +224,8 @@ def build_runtime(
             # Lue au moteur : la console peut la changer sans redémarrer.
             lang=engine.settings.language,  # type: ignore[arg-type]
             name=settings.nas_name,
+            months=months,
+            black_box=black_box,
         )
     )
     # Le relais (téléphones) n'est là qu'avec PyNaCl et son code : le moteur publié avant le
@@ -325,6 +331,7 @@ def build_runtime(
             tasks.append(asyncio.create_task(verdicts.run(engine)))
         if fleet is not None and fleet.licence is not None:
             tasks.append(asyncio.create_task(_licence_loop(fleet)))
+            tasks.append(asyncio.create_task(fleet.phones.run()))
             if deposits is not None and gate is not None:
                 # Le dépôt par le relais (conception 2026-12-13-depot-par-le-relais).
                 from nas_agent.relaypull import RelayDrop

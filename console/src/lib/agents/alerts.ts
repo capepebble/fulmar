@@ -1,4 +1,4 @@
-import type { Locale, Texts } from "@/i18n";
+import { type Locale, type Texts, tr } from "@/i18n";
 
 // Les alertes réglées depuis la console (revue du 2026-12-24) : courriel, ntfy, webhook, pour
 // tout le parc. Avant, il fallait écrire un fichier à la main dans un volume de Docker. Le hub
@@ -39,18 +39,64 @@ export interface UrlChannel extends Common {
 export interface Alerts {
   language: Locale;
   channels: { email?: EmailChannel; ntfy?: UrlChannel; webhook?: UrlChannel };
-  /** Les téléphones appairés à l'appli, sur tous les NAS : ils reçoivent déjà les alertes. */
+  /** Les téléphones appairés à l'appli, sur tous les NAS. */
   phones: number;
+  /** Combien de téléphones sonnent vraiment ; null : le relais ne l'a pas encore dit. Absent d'un
+   * hub d'avant. */
+  ringing?: number | null;
 }
 
-/** Ce que le parc doit dire des alertes : personne n'est prévenu, ou un canal ne part plus. */
+/** Ce que le parc doit dire des alertes : personne n'est prévenu (`quiet` : un téléphone est là,
+ * mais ne sonne pas), ou un canal ne part plus. */
 export function alertsGap(
   a: Alerts | null,
-): { kind: "none" } | { kind: "failing"; channel: AlertChannel } | null {
+):
+  | { kind: "none" | "quiet" }
+  | { kind: "failing"; channel: AlertChannel }
+  | null {
   if (!a) return null;
   const broken = ALERT_CHANNELS.find((c) => a.channels[c]?.failing);
   if (broken) return { kind: "failing", channel: broken };
-  return Object.keys(a.channels).length || a.phones ? null : { kind: "none" };
+  if (Object.keys(a.channels).length) return null;
+  if (!a.phones) return { kind: "none" };
+  return a.ringing === 0 ? { kind: "quiet" } : null;
+}
+
+// Chaque langue, nommée dans une phrase de l'autre.
+const SPOKEN: Record<Locale, Texts> = {
+  en: { en: "English", fr: "anglais" },
+  fr: { en: "French", fr: "français" },
+};
+
+/** Le hub écrit ses messages, et ce que montrent les téléphones, dans sa propre langue : la dire
+ * quand ce n'est pas celle de la console, avec le geste qui l'accorde. */
+export function languageGap(
+  hub: Locale,
+  lang: Locale,
+  phones: number,
+): { title: string; detail: string; action: string } | null {
+  if (hub === lang) return null;
+  const its = SPOKEN[hub][lang];
+  const mine = SPOKEN[lang][lang];
+  return {
+    title: phones
+      ? tr(lang, {
+          en: `Your alerts and your phones are in ${its}`,
+          fr: `Vos alertes et vos téléphones parlent ${its}`,
+        })
+      : tr(lang, {
+          en: `Your alerts are in ${its}`,
+          fr: `Vos alertes parlent ${its}`,
+        }),
+    detail: tr(lang, {
+      en: `This console is in ${mine}.`,
+      fr: `Cette console est en ${mine}.`,
+    }),
+    action: tr(lang, {
+      en: `Switch to ${mine}`,
+      fr: `Passer en ${mine}`,
+    }),
+  };
 }
 
 export const CHANNEL_NAME: Record<AlertChannel, Texts> = {

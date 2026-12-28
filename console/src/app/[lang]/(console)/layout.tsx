@@ -8,13 +8,17 @@ import {
   type IssueEntry,
   Shortcuts,
 } from "@/components/console-provider";
+import { PhoneProvider } from "@/components/phones/phone-sheet";
 import type { PlanSummary } from "@/components/rights/plan";
 import { MobileBars, MobileBarsSkeleton } from "@/components/shell/mobile-bar";
 import { Sidebar, SidebarSkeleton } from "@/components/shell/sidebar";
 import type { Locale } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import type { HubPhones } from "@/lib/agents/hub-phones";
 import { hubReadiness } from "@/lib/agents/rights";
 import { hubLine } from "@/lib/agents/rights-words";
+import { readHubPhones } from "@/lib/agents/setup";
+import { consoleTimeZone } from "@/lib/agents/time";
 import { passwordMode } from "@/lib/auth";
 import { getFleet, type Nas } from "@/lib/fleet";
 import { fleetIssues } from "@/lib/fleet/issues";
@@ -39,6 +43,12 @@ async function MobileSlot() {
 async function planSummary(): Promise<PlanSummary | null> {
   const ready = await hubReadiness();
   return ready ? { tier: ready.tier, line: hubLine(ready) } : null;
+}
+
+/** Les téléphones du hub, pour le bouton « Téléphone » ; null : ce moteur n'en a pas. */
+async function phoneEntries(lang: Locale): Promise<HubPhones | null> {
+  await connection();
+  return readHubPhones(lang);
 }
 
 /** Le parc pour la barre latérale et la palette : lu sans bloquer la coque de la page. */
@@ -91,25 +101,27 @@ export default async function ConsoleLayout({
       issues={issueEntries(fleet, lang)}
     >
       <GestureProvider>
-        <div className="flex min-h-dvh">
-          <Suspense fallback={<SidebarSkeleton />}>
-            <SidebarSlot />
-          </Suspense>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <Suspense fallback={<MobileBarsSkeleton />}>
-              <MobileSlot />
+        <PhoneProvider phones={phoneEntries(lang)} tz={consoleTimeZone()}>
+          <div className="flex min-h-dvh">
+            <Suspense fallback={<SidebarSkeleton />}>
+              <SidebarSlot />
             </Suspense>
-            <main className="flex-1 px-4 pt-5 pb-28 md:px-[clamp(16px,3vw,40px)] md:pt-7 md:pb-14">
-              <div className="mx-auto flex max-w-[1180px] flex-col gap-6">
-                {children}
-              </div>
-            </main>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <Suspense fallback={<MobileBarsSkeleton />}>
+                <MobileSlot />
+              </Suspense>
+              <main className="flex-1 px-4 pt-5 pb-28 md:px-[clamp(16px,3vw,40px)] md:pt-7 md:pb-14">
+                <div className="mx-auto flex max-w-[1180px] flex-col gap-6">
+                  {children}
+                </div>
+              </main>
+            </div>
           </div>
-        </div>
-        <Suspense fallback={null}>
-          <CommandPalette />
-          <Shortcuts />
-        </Suspense>
+          <Suspense fallback={null}>
+            <CommandPalette />
+            <Shortcuts />
+          </Suspense>
+        </PhoneProvider>
       </GestureProvider>
     </ConsoleProvider>
   );

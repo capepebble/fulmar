@@ -53,7 +53,7 @@ def test_a_channel_is_saved_once_a_trial_message_left(hub, sent):  # noqa: F811
         h = headers(project)
         member_id = add(c, project).json()["nas"]["id"]
         before = c.get("/v1/fleet/notify", headers=h).json()
-        assert before == {"language": project.language, "channels": {}, "phones": 0}
+        assert before == {"language": project.language, "channels": {}, "phones": 0, "ringing": 0}
 
         sent["refuse"] = "smtp_auth"
         r = c.put("/v1/fleet/notify/email", json=EMAIL, headers=h)

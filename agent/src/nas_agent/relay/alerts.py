@@ -59,6 +59,8 @@ class Memory:
     # Ce qui n'a pas sonné et contredit le dernier message envoyé, par clé : se dit à la fin des
     # 30 minutes si c'est toujours vrai. Ni titre, ni constat : ils se relisent à ce moment-là.
     held: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Ce qui a sonné en critique et reste vrai, par clé : l'escalade du relais s'y arrête.
+    grave: dict[str, dict[str, str]] = field(default_factory=dict)
     started: bool = False
 
     @classmethod
@@ -72,6 +74,7 @@ class Memory:
             alarms=dict(raw.get("alarms") or {}),
             recoveries=dict(raw.get("recoveries") or {}),
             held=dict(raw.get("held") or {}),
+            grave=dict(raw.get("grave") or {}),
             started=bool(raw.get("started")),
         )
 
@@ -83,6 +86,7 @@ class Memory:
             "alarms": self.alarms,
             "recoveries": self.recoveries,
             "held": self.held,
+            "grave": self.grave,
             "started": self.started,
         }
 
@@ -209,6 +213,15 @@ def _still_true(built: BuiltState, held: Mapping[str, str]) -> bool | None:
     return status == held["to"]
 
 
+def _grave(built: BuiltState, memory: Memory, events: list[dict[str, Any]]) -> None:
+    """Tient la liste de ce qui a sonné en critique et n'est pas réglé. Réparé, ou mis de côté
+    dans la console, il en sort ; pas lu cette fois, il y reste."""
+    for e in events:
+        if e["level"] == "critical" and e["ring"]:
+            memory.grave[e["key"]] = {"kind": e["kind"], "id": e["id"], "to": "failed"}
+    memory.grave = {k: g for k, g in memory.grave.items() if _still_true(built, g) is not False}
+
+
 def _due(built: BuiltState, memory: Memory, now: datetime, lang: Lang) -> list[dict[str, Any]]:
     """Les alertes retenues dont la demi-heure est passée, si elles sont toujours vraies."""
     events = []
@@ -292,6 +305,7 @@ def detect(
         events.append(event)
     if not first:
         events += _due(built, memory, now, lang)
+    _grave(built, memory, events)
     memory.started = True
     _forget(memory, now)
     return events

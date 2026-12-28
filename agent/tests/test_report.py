@@ -45,6 +45,68 @@ def test_the_month_end_is_frozen_at_the_first_pass_of_the_next_month(conn):
     assert log.month_end("2026-12") is None
 
 
+def test_a_restart_is_noted_once(conn):
+    log = VerdictLog(conn)
+    at = NOV + timedelta(days=11)
+    day = 86400
+    # Première lecture : on apprend l'heure du démarrage, ce n'est pas un redémarrage.
+    assert log.observe_uptime(20 * day, at) is False
+    # Dix minutes plus tard, à une minute près : le relevé met un moment à arriver.
+    assert log.observe_uptime(20 * day + 540, at + timedelta(minutes=10)) is False
+    assert log.observe_uptime(None, at + timedelta(minutes=20)) is False
+    # Compteur reparti de zéro : redémarré il y a deux minutes.
+    assert log.observe_uptime(120, at + timedelta(minutes=30)) is True
+    assert log.observe_uptime(780, at + timedelta(minutes=40)) is False
+    [r] = log.restarts(NOV, NOV + timedelta(days=30))
+    assert r.at == (at + timedelta(minutes=28)).isoformat()
+    assert r.last_read_at == (at + timedelta(minutes=10)).isoformat()
+    assert log.restarts(NOV - timedelta(days=30), NOV) == []
+
+
+def test_a_late_reading_is_not_a_restart(conn):
+    """Un relevé retenu en route fait croire à un démarrage plus tardif."""
+    log = VerdictLog(conn)
+    at = NOV + timedelta(days=11)
+    log.observe_uptime(20 * 86400, at)
+    # Reçu une heure après avoir été lu.
+    assert log.observe_uptime(20 * 86400 + 600, at + timedelta(minutes=70)) is False
+    assert log.restarts(NOV, NOV + timedelta(days=30)) == []
+
+
+async def test_the_month_says_restarts_and_what_was_changed_on_the_nas(audit, settings, conn):
+    log = VerdictLog(conn)
+    log.observe_uptime(20 * 86400, NOV + timedelta(days=4))
+    log.observe_uptime(60, NOV + timedelta(days=5))
+    engine = Engine(
+        build_catalog(),
+        FakeDsm({}),
+        audit,
+        settings,
+        wall_clock=lambda: NOV + timedelta(days=26),
+    )
+    engine.verdicts = log
+    asked = []
+
+    def done(start, end):
+        asked.append((start, end))
+        return {"packages.update": 2, "containers.restart": 1}
+
+    engine.orders_done = done
+    env = await engine.run(
+        "report.month",
+        {"month": "2026-11"},
+        principal("audit:checks"),
+        channel="rest",
+        client_ip=None,
+    )
+    assert [r["at"][:10] for r in env.data["restarts"]] == ["2026-11-05"]
+    assert env.data["fulmar"]["orders"] == [
+        {"op": "containers.restart", "count": 1},
+        {"op": "packages.update", "count": 2},
+    ]
+    assert asked == [(NOV, datetime(2026, 12, 1, tzinfo=UTC))]
+
+
 def history_with_november(tmp_path):
     h = HistoryStore(tmp_path / "history.db")
     start = NOV + timedelta(days=1)

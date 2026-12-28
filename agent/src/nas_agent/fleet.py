@@ -68,6 +68,7 @@ from nas_agent.notify.console import (
 from nas_agent.notify.messages import trial_message
 from nas_agent.notify.service import build_channels
 from nas_agent.orders import PrepareBody, SubmitBody, prepare, recent, submit
+from nas_agent.phones import HubPhones, add_phone_routes, relays, ringing
 from nas_agent.releveur.protocol import FOLDERS
 from nas_agent.setup import CONSOLE_LABEL, MEMBER_SCOPES, ensure_console_token, write_private
 from nas_agent.tokens import Principal
@@ -388,6 +389,8 @@ class Fleet:
         self._mounts: dict[str, Mount] = {}
         self._tasks: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
         self._lock = asyncio.Lock()
+        # Les téléphones du hub entier, pour les NAS à l'arrêt et pour le relais.
+        self.phones = HubPhones(self)
 
     # Le disque
 
@@ -505,6 +508,10 @@ class Fleet:
         if caller is None:
             raise RuntimeError("This engine has no deposit address")
         runtime = self.build(settings, caller)
+        if (store := self.deposits) is not None:
+            runtime.engine.orders_done = lambda start, end: store.orders_done(
+                member.id, start.timestamp(), end.timestamp()
+            )
         try:
             ensure_console_token(
                 runtime.tokens,
@@ -515,6 +522,11 @@ class Fleet:
         except BaseException:
             runtime.close()
             raise
+        if runtime.relay is not None:
+            runtime.relay.siblings = lambda: relays(self).values()
+            runtime.relay.on_gone = self.phones.note_removed
+            # Avant son premier dépôt : un téléphone retiré pendant son arrêt n'y lit plus rien.
+            self.phones.starting(runtime.relay)
         # Chaque NAS vit dans sa propre tâche : son serveur MCP tient des portées d'annulation
         # (anyio) qui doivent s'ouvrir et se fermer dans la même tâche, alors qu'un ajout naît
         # dans la tâche d'une requête et l'arrêt dans celle du hub.
@@ -591,6 +603,8 @@ class Fleet:
                 raise
             self.members[member.id] = member
             self.write_manifest()
+            if (phones := relays(self).get(member.id)) is not None:
+                phones.join_hub()
         self.audit.record(
             channel="rest",
             op="agent.fleet.add",
@@ -959,11 +973,18 @@ class Fleet:
             channel["failing"] = (
                 {"error": first["error"], "since": first["since"]} if first else None
             )
-        # Un téléphone appairé reçoit déjà les alertes : la console ne réclame alors aucun canal.
+        # Un téléphone qui sonne reçoit déjà les alertes : la console ne réclame alors aucun canal.
+        # `ringing` : combien sonnent, None tant que le relais ne l'a pas dit.
         phones = sum(
             len(r.relay.store.devices()) for r in self._runtimes.values() if r.relay is not None
         )
-        return {"language": console.language(), "channels": channels, "phones": phones}
+        rings = list(ringing(self).values())
+        return {
+            "language": console.language(),
+            "channels": channels,
+            "phones": phones,
+            "ringing": None if None in rings and True not in rings else rings.count(True),
+        }
 
     def _apply_alerts(self, changed: str | None = None) -> None:
         for member_id, runtime in self._runtimes.items():
@@ -1448,6 +1469,8 @@ def add_fleet_routes(
         if not is_console(principal):
             raise OpError("forbidden", 403, "Only the console may do this.")
         return principal, ip
+
+    add_phone_routes(app, fleet, console)
 
     @app.post("/v1/orders/prepare", include_in_schema=False)
     async def prepare_order(request: Request, body: PrepareBody) -> dict[str, Any]:

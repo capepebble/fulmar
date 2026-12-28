@@ -12,12 +12,15 @@ import {
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { LanguageGap } from "@/components/settings/language-gap";
 import { LanguageChoice, ThemeChoice } from "@/components/shell/sidebar";
 import { Glyph, Group, Row } from "@/components/ui/settings";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
+import { isHub } from "@/lib/agents/config";
 import { hubReadiness } from "@/lib/agents/rights";
 import { hubLine, TIER_LABEL } from "@/lib/agents/rights-words";
+import { readAlerts } from "@/lib/agents/setup";
 import { PRODUCT_NAME, PRODUCT_VERSION, SOURCE_URL } from "@/lib/product";
 
 type Props = { params: Promise<{ lang: string }> };
@@ -79,6 +82,15 @@ async function PlanGroup({ lang }: { lang: Locale }) {
   );
 }
 
+/** Sous la langue de la console, celle du hub quand elle en diffère. */
+async function HubLanguage() {
+  await connection();
+  const alerts = isHub() ? await readAlerts() : null;
+  return alerts ? (
+    <LanguageGap hub={alerts.language} phones={alerts.phones} />
+  ) : null;
+}
+
 /** Réglages › Général : l'apparence, la langue, les raccourcis, et ce qu'est cette version. */
 export default async function GeneralSettings({ params }: Props) {
   const lang = await pageLocale(params);
@@ -122,6 +134,9 @@ export default async function GeneralSettings({ params }: Props) {
         >
           <LanguageChoice labels />
         </Row>
+        <Suspense fallback={null}>
+          <HubLanguage />
+        </Suspense>
       </Group>
 
       <Group

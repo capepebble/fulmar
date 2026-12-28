@@ -500,6 +500,8 @@ class Snapshot:
     feed_read_at: str | None = None
     models_read_at: str | None = None
     error: str | None = None
+    # Avis du flux jamais lus encore : tant qu'il en reste, « aucune faille » serait trop tôt.
+    waiting: int = 0
 
 
 def _advisory_from(d: dict[str, Any]) -> Advisory:
@@ -587,6 +589,7 @@ class SynologyFeed:
             feed_read_at=_iso(self._feed_read_at),
             models_read_at=_iso(self._models_read_at),
             error=self._error,
+            waiting=sum(1 for i in self._recent() if i.id not in self._advisories),
         )
 
     def _due(self, last: datetime | None, every: timedelta) -> bool:
@@ -595,12 +598,13 @@ class SynologyFeed:
             return False
         return last is None or now - last >= every
 
+    def _recent(self) -> list[FeedItem]:
+        return [i for i in self._feed if int(i.id[12:14]) >= FIRST_YEAR]
+
     def _wanted(self) -> list[FeedItem]:
         now = self._clock()
         wanted = []
-        for item in self._feed:
-            if int(item.id[12:14]) < FIRST_YEAR:
-                continue
+        for item in self._recent():
             known = self._advisories.get(item.id)
             read_at = _dt(known.read_at) if known else None
             if known is None or (
@@ -610,32 +614,47 @@ class SynologyFeed:
         return wanted
 
     async def refresh(self) -> None:
-        """Fait ce qui est dû : le flux, les pages nouvelles ou en cours, le statut des modèles."""
-        try:
-            if self._due(self._feed_read_at, FEED_EVERY):
-                self._feed = parse_feed(await self._fetch(FEED_URL))
-                self._feed_read_at = self._clock()
-                self._save_advisories()
-            for item in self._wanted():
-                advisory = parse_advisory(await self._fetch(item.url), item)
-                self._advisories[item.id] = replace(advisory, read_at=_iso(self._clock()))
-                self._save_advisories()
-                await asyncio.sleep(self._pause_s)
-            if self._due(self._models_read_at, MODELS_EVERY):
-                self._models = parse_models(await self._fetch(STATUS_URL))
-                self._models_read_at = self._clock()
-                self._save(
-                    "models.json",
-                    {
-                        "read_at": _iso(self._models_read_at),
-                        "models": [asdict(m) for m in self._models.values()],
-                    },
-                )
-            self._error, self._failed_at = None, None
-        except (FetchError, ValueError, ParseError) as exc:
-            self._error = f"{type(exc).__name__}: {exc}"[:200]
-            self._failed_at = self._clock()
-            log.warning("Synology: %s", self._error)
+        """Fait ce qui est dû : le flux, le statut des modèles, les pages nouvelles ou en cours.
+
+        Le statut des modèles d'abord : une seule page, quand un hub neuf lit des dizaines d'avis
+        à deux secondes l'un. Chacun peut échouer sans priver de l'autre.
+        """
+        failed: str | None = None
+        for step in (self._read_feed, self._read_models, self._read_advisories):
+            try:
+                await step()
+            except (FetchError, ValueError, ParseError) as exc:
+                failed = failed or f"{type(exc).__name__}: {exc}"[:200]
+                log.warning("Synology: %s: %s", type(exc).__name__, exc)
+                # Le flux lui-même est illisible : rien d'autre ne le sera, on revient plus tard.
+                if step == self._read_feed:
+                    break
+        self._error, self._failed_at = failed, self._clock() if failed else None
+
+    async def _read_feed(self) -> None:
+        if self._due(self._feed_read_at, FEED_EVERY):
+            self._feed = parse_feed(await self._fetch(FEED_URL))
+            self._feed_read_at = self._clock()
+            self._save_advisories()
+
+    async def _read_advisories(self) -> None:
+        for item in self._wanted():
+            advisory = parse_advisory(await self._fetch(item.url), item)
+            self._advisories[item.id] = replace(advisory, read_at=_iso(self._clock()))
+            self._save_advisories()
+            await asyncio.sleep(self._pause_s)
+
+    async def _read_models(self) -> None:
+        if self._due(self._models_read_at, MODELS_EVERY):
+            self._models = parse_models(await self._fetch(STATUS_URL))
+            self._models_read_at = self._clock()
+            self._save(
+                "models.json",
+                {
+                    "read_at": _iso(self._models_read_at),
+                    "models": [asdict(m) for m in self._models.values()],
+                },
+            )
 
     async def run(self, every_s: float = 600.0) -> None:
         while True:

@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   Settings,
+  Smartphone,
   Sun,
 } from "lucide-react";
 import Link from "next/link";
@@ -27,6 +28,7 @@ import {
   useFleet,
   useIssues,
 } from "../console-provider";
+import { useConnectPhone } from "../phones/phone-sheet";
 import { PlanCard, type PlanSummary } from "../rights/plan";
 import { Dot } from "../ui/dot";
 import { LegalLine } from "./legal-line";
@@ -60,6 +62,7 @@ export function Sidebar({
   const issues = useIssues();
   const pathname = usePathname();
   const { setPaletteOpen } = useConsole();
+  const connectPhone = useConnectPhone();
   const lang = useLocale();
   // Des titres de groupe dès qu'un NAS est rangé ; sinon la liste reste d'un seul tenant.
   const sectioned = fleet.some((nas) => nas.folder);
@@ -86,6 +89,19 @@ export function Sidebar({
         </span>
         <span className="kbd">⌘K</span>
       </button>
+      {connectPhone ? (
+        <button
+          type="button"
+          className="btn -mt-1.5 w-full justify-start"
+          onClick={connectPhone}
+        >
+          <Smartphone
+            className="icon text-[var(--accent-text)]"
+            aria-hidden="true"
+          />
+          {tr(lang, { en: "Phone", fr: "Téléphone" })}
+        </button>
+      ) : null}
       <nav
         className="flex flex-col gap-0.5"
         aria-label={tr(lang, { en: "Fleet pages", fr: "Pages du parc" })}

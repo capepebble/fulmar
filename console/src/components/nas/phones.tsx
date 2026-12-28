@@ -7,50 +7,20 @@ import { useGesture } from "@/components/auth/gesture";
 import { type Locale, tr } from "@/i18n";
 import { useLocale } from "@/i18n/client";
 import type { PairingOffer, PhonesOk, PhonesView } from "@/lib/agents/phones";
-import { qrPath } from "@/lib/agents/phones";
 import { formatClock, formatDate, formatDateTime } from "@/lib/agents/time";
 import { plural } from "@/lib/format";
+import { useConnectPhone } from "../phones/phone-sheet";
+import { Qr } from "../phones/qr";
 import { ToneBadge } from "../ui/badge";
 import { Card, CardHeader } from "../ui/card";
 
 const POLL_MS = 3_000;
-const MARGIN = 4;
-
-/** Le QR code, sombre sur clair dans les deux thèmes : c'est ce que lisent les appareils photo.
- * Seule exception aux jetons de couleur de la console. */
-function Qr({ modules }: { modules: string[] }) {
-  const size = modules.length + 2 * MARGIN;
-  const lang = useLocale();
-  return (
-    <svg
-      viewBox={`0 0 ${size} ${size}`}
-      width={232}
-      height={232}
-      role="img"
-      aria-label={tr(lang, {
-        en: "Pairing QR code",
-        fr: "QR code d'appairage",
-      })}
-      shapeRendering="crispEdges"
-      className="rounded-[8px] border border-[var(--border)]"
-    >
-      <rect width={size} height={size} fill="#ffffff" />
-      <path d={qrPath(modules, MARGIN)} fill="#000000" />
-    </svg>
-  );
-}
-
 function relayLine(view: PhonesOk, lang: Locale): string {
   const r = view.relay;
-  if (r.joined)
-    return tr(lang, {
-      en: `Through the relay: ${r.host ?? "joined"}.`,
-      fr: `Par le relais : ${r.host ?? "inscrit"}.`,
-    });
   if (r.configured)
     return tr(lang, {
-      en: "Relay configured but agent not joined: run nas-agent relay join on the NAS.",
-      fr: "Relais configuré mais agent non inscrit : lancer nas-agent relay join sur le NAS.",
+      en: "The relay does not answer yet: the hub tries again by itself every hour.",
+      fr: "Le relais ne répond pas encore : le hub réessaie de lui-même toutes les heures.",
     });
   return tr(lang, {
     en: "No relay: direct reading only, on the tailnet or the local network.",
@@ -58,7 +28,8 @@ function relayLine(view: PhonesOk, lang: Locale): string {
   });
 }
 
-/** Onglet Téléphones : appairer par QR code, voir et retirer les téléphones appairés. */
+/** Les téléphones d'un NAS. Le geste courant est celui du hub entier (la fenêtre « Téléphone ») ; le
+ * code d'ici n'ouvre que ce NAS, pour quelqu'un d'autre. */
 export function PhonesSection({
   nasId,
   live,
@@ -79,6 +50,7 @@ export function PhonesSection({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date(nowIso));
   const confirm = useGesture();
+  const connectPhone = useConnectPhone();
   const [pending, startTransition] = useTransition();
   const known = useRef<Set<string>>(new Set());
   const lang = useLocale();
@@ -189,11 +161,7 @@ export function PhonesSection({
       <Card labelledBy="appairer">
         <CardHeader
           id="appairer"
-          title={t("Pair a phone", "Appairer un téléphone")}
-          meta={t(
-            "10-minute code, single use",
-            "code de 10 minutes, à usage unique",
-          )}
+          title={t("Connect a phone", "Connecter un téléphone")}
         />
         <div className="flex flex-col gap-3 px-[18px] py-4">
           {offer ? (
@@ -226,25 +194,32 @@ export function PhonesSection({
           ) : (
             <>
               <p className="m-0 text-fg-2">
-                {t(
-                  "In the app, tap “Pair” and scan the QR code. Phones already paired are told of every new pairing.",
-                  "Dans l'appli, toucher « Appairer » et scanner le QR code. Les téléphones déjà appairés sont prévenus de chaque nouvel appairage.",
-                )}
-              </p>
-              <p className="meta m-0">{relayLine(view, lang)}</p>
-              <p className="meta m-0">
-                {view.relay.directUrls.length
+                {connectPhone
                   ? t(
-                      `Direct: ${view.relay.directUrls.join(", ")}`,
-                      `En direct : ${view.relay.directUrls.join(", ")}`,
+                      "One QR code connects your phone to all your NAS. For someone who should see only this one, show the code of this NAS.",
+                      "Un seul QR code connecte votre téléphone à tous vos NAS. Pour quelqu'un qui ne doit voir que celui-ci, affichez le code de ce NAS.",
                     )
                   : t(
-                      "No direct reading address.",
-                      "Aucune adresse de lecture directe.",
+                      "In the app, scan the QR code of this NAS.",
+                      "Dans l'appli, visez le QR code de ce NAS.",
                     )}
               </p>
+              {/* Le chemin ne se dit que s'il manque : inscrit au relais, tout va bien. */}
+              {view.relay.joined ? null : (
+                <p className="meta m-0">{relayLine(view, lang)}</p>
+              )}
               {live ? (
-                <div>
+                <div className="flex flex-wrap gap-2">
+                  {connectPhone ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={connectPhone}
+                    >
+                      <Smartphone className="icon" aria-hidden="true" />
+                      {t("Connect my phone", "Connecter mon téléphone")}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="btn"
@@ -252,7 +227,9 @@ export function PhonesSection({
                     disabled={pending}
                   >
                     <QrCode className="icon" aria-hidden="true" />
-                    {t("Show the QR code", "Afficher le QR code")}
+                    {connectPhone
+                      ? t("This NAS only", "Ce NAS seulement")
+                      : t("Show the QR code", "Afficher le QR code")}
                   </button>
                 </div>
               ) : (
@@ -267,11 +244,8 @@ export function PhonesSection({
           )}
           {paired ? (
             <p className="m-0 flex items-center gap-2" aria-live="polite">
-              <ToneBadge tone="ok">{t("Paired", "Appairé")}</ToneBadge>
-              {t(
-                `Phone “${paired}” paired.`,
-                `Téléphone « ${paired} » appairé.`,
-              )}
+              <ToneBadge tone="ok">{t("Connected", "Connecté")}</ToneBadge>
+              {t(`“${paired}” is connected.`, `« ${paired} » est connecté.`)}
             </p>
           ) : null}
           {error ? (
@@ -284,7 +258,7 @@ export function PhonesSection({
       <Card labelledBy="appaires">
         <CardHeader
           id="appaires"
-          title={t("Paired phones", "Téléphones appairés")}
+          title={t("Connected phones", "Téléphones connectés")}
           meta={
             lang === "en"
               ? plural(view.phones.length, "phone", "phones", lang)
@@ -293,7 +267,7 @@ export function PhonesSection({
         />
         {view.phones.length === 0 ? (
           <p className="m-0 px-[18px] py-4 text-fg-2">
-            {t("No paired phone.", "Aucun téléphone appairé.")}
+            {t("No phone connected.", "Aucun téléphone connecté.")}
           </p>
         ) : (
           view.phones.map((phone) => (

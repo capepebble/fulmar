@@ -6,6 +6,7 @@ import {
 } from "@/components/nas/nas-settings";
 import { PhonesSection } from "@/components/nas/phones";
 import { ReplaceText } from "@/components/nas/replace-text";
+import { LanguageGap } from "@/components/settings/language-gap";
 import { WithNas } from "@/components/with-nas";
 import { type Locale, tr } from "@/i18n";
 import { nasRights } from "@/lib/agents/actions-ready";
@@ -14,7 +15,7 @@ import { proposedDeposit } from "@/lib/agents/deposit-memory";
 import { readPhones } from "@/lib/agents/phones-read";
 import { type DepositState, depositAddress } from "@/lib/agents/releveur";
 import { hubReadiness } from "@/lib/agents/rights";
-import { releveurState } from "@/lib/agents/setup";
+import { readAlerts, releveurState } from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { consoleDataDir } from "@/lib/auth";
 import { tabMetadata } from "@/lib/fleet/page";
@@ -61,11 +62,12 @@ async function Settings({ nas, lang }: { nas: Nas; lang: Locale }) {
   const t = (en: string, fr: string) => tr(lang, { en, fr });
   const agent = loadAgents().find((a) => a.id === nas.id);
   const member = Boolean(agent?.member) && nas.live;
-  const [deposit, ready, phones, host] = await Promise.all([
+  const [deposit, ready, phones, host, alerts] = await Promise.all([
     !nas.live ? demoDeposit() : agent?.releveur ? releveurState(nas.id) : null,
     agent?.member ? hubReadiness() : null,
     readPhones(nas.id, nas.live, lang),
     headers().then((h) => h.get("host")),
+    agent?.member ? readAlerts() : null,
   ]);
   const now = new Date();
   const tz = consoleTimeZone();
@@ -127,6 +129,12 @@ async function Settings({ nas, lang }: { nas: Nas; lang: Locale }) {
             tz={tz}
             nowIso={now.toISOString()}
           />
+          {/* L'appli montre les contrôles dans la langue du hub, pas dans celle du téléphone. */}
+          {alerts?.phones && alerts.language !== lang ? (
+            <div className="card">
+              <LanguageGap hub={alerts.language} phones={alerts.phones} />
+            </div>
+          ) : null}
         </section>
         <TransparencyGroup nasId={nas.id} lang={lang} />
         <StopGroup nasId={nas.id} name={nas.name} member={member} lang={lang} />

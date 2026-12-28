@@ -96,6 +96,22 @@ def _advisories(s, r: Reads) -> Verdict:
         return Verdict(
             "unknown", r.say(fr="Version de DSM illisible.", en="DSM version unreadable.")
         )
+    if not s.findings and s.advisories_waiting:
+        total = s.advisories_known + s.advisories_waiting
+        why = f" ({s.error})" if s.error else ""
+        return Verdict(
+            "unknown",
+            r.say(
+                fr=f"Avis de sécurité de Synology en cours de lecture ({s.advisories_known} sur "
+                f"{total}){why}.",
+                en=f"Reading Synology's security advisories ({s.advisories_known} of {total})"
+                f"{why}.",
+            ),
+            advice=r.say(
+                fr="Rien à faire : la lecture se finit toute seule, en quelques minutes.",
+                en="Nothing to do: reading finishes on its own, within a few minutes.",
+            ),
+        )
     if not s.findings:
         return Verdict(
             "ok",

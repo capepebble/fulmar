@@ -960,7 +960,7 @@
   },
   {
     "id": "storage.smart_tests",
-    "severity": "medium",
+    "severity": "high",
     "sources": ["storage.smart"],
     "title": {
       "en": "SMART tests",

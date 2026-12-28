@@ -60,6 +60,9 @@ class SynologyStatus(BaseModel):
     feed_read_at: str | None = Field(description="Last read of the advisory feed, UTC.")
     models_read_at: str | None = Field(description="Last read of the model status, UTC.")
     advisories_known: int
+    advisories_waiting: int = Field(
+        default=0, description="Published advisories not read yet (first minutes of a hub)."
+    )
     dsm_version: str | None
     lifecycle: ModelLifecycle | None = Field(description="Missing: model status not read yet.")
     findings: list[AdvisoryFinding] = Field(
@@ -128,6 +131,7 @@ def _status(ctx: OpContext, responses: Mapping[str, object]) -> SynologyStatus:
         feed_read_at=snap.feed_read_at,
         models_read_at=snap.models_read_at,
         advisories_known=len(snap.advisories),
+        advisories_waiting=snap.waiting,
         dsm_version=version_text,
         lifecycle=_lifecycle(as_str(info.get("model")), snap),
         findings=findings,

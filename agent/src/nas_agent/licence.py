@@ -48,6 +48,7 @@ SHA = re.compile(r"^[0-9a-f]{64}$")
 _B64 = re.compile(r"^[A-Za-z0-9_-]+$")
 _KEY = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _LIC = re.compile(r"^[0-9a-f]{16}$")
+_TICKET = re.compile(r"^[A-Za-z0-9_-]{22}$")
 _VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")
 _CODE = re.compile(r"^[0-9]{8}$")
@@ -262,6 +263,33 @@ class Licence:
         if key is None:
             raise LicenceError(402, "licence_required", "This hub has no Personal or Pro licence.")
         return await self._call(method, path, body, key=key["key"])
+
+    def serial(self) -> str | None:
+        """Le numéro de la licence de ce hub, autre à chaque liaison ; None sans licence."""
+        key = self._key()
+        return str(key.get("lic")) if key is not None else None
+
+    async def phone_ticket(self) -> str:
+        """Un billet à usage unique, bon dix minutes : le téléphone qui le lit dans le QR code du
+        hub est rattaché au compte de cette licence, sans courriel à taper."""
+        status, answer = await self._keyed("POST", "/v1/licence/ticket", {})
+        ticket = answer.get("ticket") if isinstance(answer, dict) else None
+        if status != 201 or not isinstance(ticket, str) or not _TICKET.match(ticket):
+            raise self._refused(status, answer)
+        return ticket
+
+    async def tell_phones(self, phones: list[str], removed: list[str], *, closed: bool) -> bool:
+        """Dit au relais quels téléphones ce hub a, et ceux qu'il a retirés : tout autre entré dans
+        le compte par ses billets en sort. `closed` : le code est refermé, son billet tombe. Rend
+        True quand il faudra le redire : un téléphone vient d'entrer, que ce hub n'a pas encore."""
+        body = {"phones": phones, "removed": removed, "closed": closed}
+        status, answer = await self._keyed("PUT", "/v1/licence/phones", body)
+        if status == 404:
+            # Un relais d'avant les billets n'a fait entrer personne.
+            return False
+        if status != 200 or not isinstance(answer, dict):
+            raise self._refused(status, answer)
+        return bool(answer.get("recent"))
 
     async def drop_box(self) -> str:
         status, answer = await self._keyed("POST", "/v1/drop/boxes", {})

@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  Smartphone,
   Sun,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -23,6 +24,7 @@ import { sectionHref } from "@/lib/fleet/sections";
 import { NAS_STATE_LABEL } from "@/lib/fleet/state";
 import { cn } from "@/lib/format";
 import { useConsole, useFleet, useIssues } from "./console-provider";
+import { useConnectPhone } from "./phones/phone-sheet";
 import {
   issueHref,
   NAS_SECTIONS,
@@ -52,6 +54,7 @@ export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, reload } = useConsole();
   const router = useRouter();
   const pathname = usePathname();
+  const connectPhone = useConnectPhone();
   const { setTheme } = useTheme();
   const lang = useLocale();
   const t = (en: string, fr: string) => tr(lang, { en, fr });
@@ -125,6 +128,18 @@ export function CommandPalette() {
           >
             {t("Add a NAS", "Ajouter un NAS")}
           </Item>
+          {connectPhone ? (
+            <Item
+              icon={<Smartphone className="icon text-fg-3" />}
+              words={t(
+                "QR code pair app iPhone Android",
+                "QR code appairer appli iPhone Android",
+              )}
+              onSelect={() => run(connectPhone)}
+            >
+              {t("Connect a phone", "Connecter un téléphone")}
+            </Item>
+          ) : null}
         </Command.Group>
 
         <Command.Group heading={SETTINGS_LABEL[lang]} className={GROUP}>
@@ -245,16 +260,23 @@ export function CommandPalette() {
 function Item({
   icon,
   hint,
+  words = "",
   children,
   onSelect,
 }: {
   icon: ReactNode;
   hint?: string;
+  /** D'autres mots qui y mènent. */
+  words?: string;
   children: string;
   onSelect: () => void;
 }) {
   return (
-    <Command.Item value={children} onSelect={onSelect} className={ITEM}>
+    <Command.Item
+      value={`${children} ${words}`.trim()}
+      onSelect={onSelect}
+      className={ITEM}
+    >
       {icon}
       <span className="flex-1">{children}</span>
       {hint ? <span className="kbd">{hint}</span> : null}

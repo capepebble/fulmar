@@ -220,7 +220,8 @@ class Settings:
     def direct_urls(self) -> list[str]:
         if self.relay.direct_urls is not None:
             return list(self.relay.direct_urls)
-        return [f"https://{host}" for host in self.public_hosts]
+        # Un nom sans point (`agent`, celui du conteneur) ne se résout pas depuis un téléphone.
+        return [f"https://{host}" for host in self.public_hosts if "." in host]
 
 
 # Variable d'environnement -> (section, clé, type)

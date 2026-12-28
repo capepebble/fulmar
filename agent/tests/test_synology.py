@@ -222,6 +222,36 @@ async def test_feed_reads_once_then_only_what_is_due(tmp_path):
     assert len(again.snapshot().advisories) == 12
 
 
+async def test_models_come_first_and_unread_advisories_are_counted(tmp_path):
+    """Un hub neuf : le statut du modèle est une page, les avis en sont des dizaines."""
+    seen = []
+
+    class Site(FakeSite):
+        async def __call__(self, url: str) -> str:
+            seen.append((url, feed.snapshot().waiting))
+            return await super().__call__(url)
+
+    feed = SynologyFeed(tmp_path, fetch=Site(), clock=Clock(), pause_s=0)
+    await feed.refresh()
+    assert [url for url, _ in seen[:2]] == [FEED_URL, STATUS_URL]
+    # Tant que des avis restent à lire, on sait combien ; à la fin, plus aucun.
+    assert [n for _, n in seen[2:]] == list(range(12, 0, -1))
+    assert feed.snapshot().waiting == 0
+
+
+async def test_an_unread_model_page_does_not_hide_the_advisories(tmp_path):
+    class Site(FakeSite):
+        async def __call__(self, url: str) -> str:
+            if url == STATUS_URL:
+                raise FetchError("HTTP 500")
+            return await super().__call__(url)
+
+    feed = SynologyFeed(tmp_path, fetch=Site(), clock=Clock(), pause_s=0)
+    await feed.refresh()
+    snap = feed.snapshot()
+    assert len(snap.advisories) == 12 and snap.error == "FetchError: HTTP 500"
+
+
 async def test_unreachable_site_is_said_and_retried_later(tmp_path):
     site, clock = FakeSite(fail=True), Clock()
     feed = SynologyFeed(tmp_path, fetch=site, clock=clock, pause_s=0)

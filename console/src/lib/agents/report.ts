@@ -30,6 +30,8 @@ export interface MonthReport {
   };
   incidents: ReportIncident[];
   availability: { readPct: number | null; since: string | null };
+  /** Redémarrages du NAS ; null : ce hub ne les relève pas encore. */
+  restarts: string[] | null;
   vitals: {
     cpuAvg: number | null;
     cpuMax: number | null;
@@ -47,6 +49,8 @@ export interface MonthReport {
     calls: number;
     denied: number;
     writes: { op: string; count: number }[];
+    /** Actions menées à bien sur le NAS ; null : ce hub ne les compte pas encore. */
+    orders: { op: string; count: number }[] | null;
   };
 }
 
@@ -68,6 +72,13 @@ const list = (v: unknown, max = 200): unknown[] =>
   Array.isArray(v) ? v.slice(0, max) : [];
 const bad = (v: unknown): v is "warning" | "failed" =>
   v === "warning" || v === "failed";
+
+const counts = (v: unknown): { op: string; count: number }[] =>
+  list(v, 30).flatMap((raw) => {
+    const w = rec(raw);
+    const op = str(w.op, 60);
+    return op && /^[a-z_.]+$/.test(op) ? [{ op, count: count(w.count) }] : [];
+  });
 
 export function mapReport(data: unknown): MonthReport | null {
   const d = rec(data);
@@ -119,6 +130,12 @@ export function mapReport(data: unknown): MonthReport | null {
       ];
     }),
     availability: { readPct: num(av.read_pct), since: str(av.since, 40) },
+    restarts: Array.isArray(d.restarts)
+      ? list(d.restarts).flatMap((raw) => {
+          const at = str(rec(raw).at, 40);
+          return at && Number.isFinite(Date.parse(at)) ? [at] : [];
+        })
+      : null,
     vitals: vitals
       ? {
           cpuAvg: num(vitals.cpu_avg),
@@ -145,13 +162,8 @@ export function mapReport(data: unknown): MonthReport | null {
     fulmar: {
       calls: count(fulmar.calls),
       denied: count(fulmar.denied),
-      writes: list(fulmar.writes, 30).flatMap((raw) => {
-        const w = rec(raw);
-        const op = str(w.op, 60);
-        return op && /^[a-z_.]+$/.test(op)
-          ? [{ op, count: count(w.count) }]
-          : [];
-      }),
+      writes: counts(fulmar.writes),
+      orders: Array.isArray(fulmar.orders) ? counts(fulmar.orders) : null,
     },
   };
 }
@@ -306,6 +318,7 @@ export function demoReport(
       readPct: Math.round((99.2 + roll("read") * 0.8) * 10) / 10,
       since: at(1, 0),
     },
+    restarts: roll("restart") < 0.4 ? [at(day("restart-day"), 4)] : [],
     vitals: {
       cpuAvg: around(usual.cpu, usual.cpu * 0.3, "cpu"),
       cpuMax: Math.round(around(usual.cpu + 55, 20, "cpu-max")),
@@ -325,6 +338,10 @@ export function demoReport(
       calls: 40_000 + Math.floor(roll("calls") * 6_000),
       denied: 0,
       writes: roll("phone") < 0.3 ? [{ op: "devices.pair", count: 1 }] : [],
+      orders:
+        roll("orders") < 0.6
+          ? [{ op: "packages.update", count: 1 + Math.floor(roll("n") * 3) }]
+          : [],
     },
   };
 }
@@ -343,6 +360,87 @@ const WRITES: Record<
     fr: ["téléphone retiré", "téléphones retirés"],
   },
 };
+
+// Les actions signées, menées à bien par le NAS.
+const ORDERS: typeof WRITES = {
+  "dsm.update": {
+    en: ["DSM update", "DSM updates"],
+    fr: ["mise à jour de DSM", "mises à jour de DSM"],
+  },
+  "packages.update": {
+    en: ["package update", "package updates"],
+    fr: ["mise à jour de paquets", "mises à jour de paquets"],
+  },
+  "access.close": {
+    en: ["access closed", "accesses closed"],
+    fr: ["accès fermé", "accès fermés"],
+  },
+  "access.open": {
+    en: ["SSH opening", "SSH openings"],
+    fr: ["ouverture de SSH", "ouvertures de SSH"],
+  },
+  "containers.restart": {
+    en: ["container restart", "container restarts"],
+    fr: ["redémarrage de conteneur", "redémarrages de conteneur"],
+  },
+  "rights.change": {
+    en: ["change of rights", "changes of rights"],
+    fr: ["changement de droits", "changements de droits"],
+  },
+};
+
+/** Ce que Fulmar a changé sur le NAS ce mois-là ; null : ce hub ne le compte pas. */
+export function nasChanges(r: MonthReport, lang: Locale): string | null {
+  const done = r.fulmar.orders;
+  if (done === null) return null;
+  if (!done.length)
+    return tr(lang, {
+      en: "No action on the NAS.",
+      fr: "Aucune action sur le NAS.",
+    });
+  const said = done
+    .map((o) => {
+      const words = ORDERS[o.op];
+      return words
+        ? `${o.count} ${words[lang][o.count === 1 ? 0 : 1]}`
+        : `${o.op} (${o.count})`;
+    })
+    .join(", ");
+  return tr(lang, {
+    en: `Actions on the NAS: ${said}.`,
+    fr: `Actions sur le NAS : ${said}.`,
+  });
+}
+
+const RESTARTS_SHOWN = 8;
+
+/** « Redémarré 2 fois : 12 nov. à 03:04, 20 nov. à 22:10. » ; null : pas relevé par ce hub. */
+export function restartsLine(
+  r: MonthReport,
+  lang: Locale,
+  when: (iso: string) => string,
+): string | null {
+  if (r.restarts === null) return null;
+  const n = r.restarts.length;
+  if (!n)
+    return tr(lang, {
+      en: "No restart recorded.",
+      fr: "Aucun redémarrage relevé.",
+    });
+  const dates = r.restarts.slice(0, RESTARTS_SHOWN).map(when).join(", ");
+  const more = n - RESTARTS_SHOWN;
+  const rest =
+    more > 0
+      ? tr(lang, {
+          en: ` and ${more} more`,
+          fr: ` et ${more} ${more > 1 ? "autres" : "autre"}`,
+        })
+      : "";
+  return tr(lang, {
+    en: `Restarted ${n === 1 ? "once" : `${n} times`}: ${dates}${rest}.`,
+    fr: `Redémarré ${n === 1 ? "une fois" : `${n} fois`} : ${dates}${rest}.`,
+  });
+}
 
 /** Une écriture du mois, dite en mots : « 4 protections changées ». */
 export function writeWords(

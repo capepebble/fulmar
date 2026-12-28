@@ -8,6 +8,7 @@ import {
   Search,
   Server,
   Settings,
+  Smartphone,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -18,6 +19,7 @@ import { NAS_STATE_LABEL } from "@/lib/fleet/state";
 import { cn } from "@/lib/format";
 import { PRODUCT_NAME } from "@/lib/product";
 import { useConsole, useFleet, useIssues } from "../console-provider";
+import { useConnectPhone } from "../phones/phone-sheet";
 import { PlanChip, type PlanSummary } from "../rights/plan";
 import { Dot } from "../ui/dot";
 import { Logo } from "./logo";
@@ -29,6 +31,7 @@ export function MobileBars({ plan = null }: { plan?: PlanSummary | null }) {
   const issues = useIssues();
   const pathname = usePathname();
   const { reload, reading, setPaletteOpen } = useConsole();
+  const connectPhone = useConnectPhone();
   const [listOpen, setListOpen] = useState(false);
 
   // Changer de page referme la liste des NAS.
@@ -52,6 +55,19 @@ export function MobileBars({ plan = null }: { plan?: PlanSummary | null }) {
         </Link>
         <span className="flex items-center gap-1">
           {plan ? <PlanChip plan={plan} /> : null}
+          {connectPhone ? (
+            <button
+              type="button"
+              aria-label={tr(lang, {
+                en: "Connect a phone",
+                fr: "Connecter un téléphone",
+              })}
+              onClick={connectPhone}
+              className="flex size-11 items-center justify-center rounded-full text-[var(--accent-text)] transition-transform active:scale-90"
+            >
+              <Smartphone className="icon size-5" aria-hidden="true" />
+            </button>
+          ) : null}
           <Link
             href={settingsHref()}
             aria-label={SETTINGS_LABEL[lang]}

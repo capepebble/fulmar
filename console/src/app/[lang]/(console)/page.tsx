@@ -4,11 +4,17 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { AlertsNotice } from "@/components/fleet/alerts-notice";
 import { FleetBoard } from "@/components/fleet/fleet-board";
+import { PhoneInvite } from "@/components/phones/phone-sheet";
 import { PageHeader } from "@/components/shell/page-header";
 import { type Locale, tr } from "@/i18n";
 import { pageLocale } from "@/i18n/locales";
 import { ALERTS_LATER, alertProblem, alertsGap } from "@/lib/agents/alerts";
-import { localSetupStatus, readAlerts } from "@/lib/agents/setup";
+import { PHONE_LATER } from "@/lib/agents/hub-phones";
+import {
+  localSetupStatus,
+  readAlerts,
+  readHubPhones,
+} from "@/lib/agents/setup";
 import { consoleTimeZone } from "@/lib/agents/time";
 import { getFleet, type Nas } from "@/lib/fleet";
 import { boardItem } from "@/lib/fleet/board";
@@ -118,6 +124,7 @@ async function Fleet({ lang }: { lang: Locale }) {
         <>
           {setup.kind === "enrolled" ? (
             <Suspense fallback={null}>
+              <Invited lang={lang} />
               <Alerted />
             </Suspense>
           ) : null}
@@ -130,6 +137,14 @@ async function Fleet({ lang }: { lang: Locale }) {
   );
 }
 
+/** Un parc relié qu'aucun téléphone ne lit encore (2026-12-27). */
+async function Invited({ lang }: { lang: Locale }) {
+  const phones = await readHubPhones(lang);
+  if (!phones?.nas || phones.phones.length) return null;
+  if ((await cookies()).has(PHONE_LATER)) return null;
+  return <PhoneInvite nas={phones.nas} cookie={PHONE_LATER} />;
+}
+
 /** Un parc relié mais dont personne ne reçoit les alertes, ou plus (revue du 2026-12-24). */
 async function Alerted() {
   const alerts = await readAlerts();
@@ -140,7 +155,7 @@ async function Alerted() {
     return <AlertsNotice failing={alertProblem(why, gap.channel)} />;
   }
   if ((await cookies()).has(ALERTS_LATER)) return null;
-  return <AlertsNotice failing={null} />;
+  return <AlertsNotice failing={null} quiet={gap.kind === "quiet"} />;
 }
 
 /** Un hub tout neuf : aucun NAS encore, et le seul geste qui compte. */

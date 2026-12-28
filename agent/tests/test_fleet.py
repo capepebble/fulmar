@@ -97,7 +97,11 @@ def test_tokens_of_unknown_nas_are_removed(hub):  # noqa: F811
 
 def test_member_settings_keep_the_hub_settings(hub):  # noqa: F811
     project, _pin = hub
-    own_hub = replace(project, audit=AuditThresholds(volume_warning_pct=70))
+    own_hub = replace(
+        project,
+        audit=AuditThresholds(volume_warning_pct=70),
+        public_hosts=["agent", "agent.example.org"],
+    )
     with client_of(build_runtime(own_hub)) as c:
         member_id = add(c, own_hub).json()["nas"]["id"]
     own = member_settings(own_hub, own_hub.data_dir / "nas" / member_id, member_id)
@@ -105,7 +109,7 @@ def test_member_settings_keep_the_hub_settings(hub):  # noqa: F811
     # Pas de jeton de projet, pas de parc, pas de hub : ceux-là restent à la racine.
     assert own.console_token_file is None and own.hub is False
     assert own.data_dir == own_hub.data_dir / "nas" / member_id
-    assert own.direct_urls == [f"https://agent/nas/{member_id}"]
+    assert own.direct_urls == [f"https://agent.example.org/nas/{member_id}"]
 
 
 def test_nas_of_the_hub_read_its_alert_secrets(hub):  # noqa: F811

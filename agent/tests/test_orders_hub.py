@@ -17,7 +17,15 @@ from nas_agent.orders import READER
 from nas_agent.releveur import protocol as rv
 from tests.licence_fakes import FakeRelay, claimed
 from tests.orders_signer import Signer
-from tests.test_hub import CIDR, add, client_of, deposit, headers, survey_body
+from tests.test_hub import (
+    CIDR,
+    add,
+    client_of,
+    deposit,
+    headers,
+    member_headers,
+    survey_body,
+)
 from tests.test_releveur_program import _certificate
 
 UPDATE = "7.2.2-72806 Update 3"
@@ -213,6 +221,27 @@ def test_submit_queues_a_well_signed_order(hub):
             "detail": None,
             "args": "ssh",
         }
+
+
+def test_the_monthly_report_counts_the_orders_a_nas_carried_out(hub):
+    project, _pin = hub
+    signer = Signer()
+    runtime = licensed(project)
+    with client_of(runtime) as c:
+        nas = writer(c, runtime, project, signer)
+        prepared = prepare(c, project, act="access.close", nas=[nas], service="ssh").json()
+        submit(c, project, prepared["order"], signer.sign(prepared["order"].encode()))
+
+        def orders():
+            r = c.get(f"/nas/{nas}/v1/report/month", headers=member_headers(project, nas))
+            assert r.status_code == 200, r.text
+            return r.json()["data"]["fulmar"]["orders"]
+
+        assert orders() == []
+        store = runtime.fleet.deposits
+        with store._lock:
+            store._conn.execute("UPDATE order_target SET state = 'done'")
+        assert orders() == [{"op": "access.close", "count": 1}]
 
 
 def test_submit_refuses_per_nas_when_the_key_is_not_in_that_text(hub):

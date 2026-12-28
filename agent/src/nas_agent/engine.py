@@ -151,6 +151,8 @@ class Engine:
         self.access: Any = None
         # Journal des verdicts (bilan du mois) ; None : aucun incident gardé.
         self.verdicts: Any = None
+        # Actions menées à bien sur ce NAS, posé par le hub (bilan du mois).
+        self.orders_done: Any = None
 
     @property
     def aside(self) -> Aside:
@@ -371,6 +373,7 @@ class Engine:
             synology=self.synology,
             access=self.access,
             verdicts=self.verdicts,
+            orders_done=self.orders_done,
             lang=lang or self._settings.language,
         )
 

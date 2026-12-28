@@ -23,6 +23,9 @@ from nas_agent.catalog.ops.checks_vitals import SPECS as VITAL_SPECS
 from nas_agent.catalog.ops.checks_vitals import silence
 from nas_agent.config import AuditThresholds
 from nas_agent.i18n import Lang
+from nas_agent.relay.blackbox import METRICS as NAS_METRICS
+from nas_agent.relay.blackbox import BlackBox
+from nas_agent.relay.months import Months
 from nas_agent.sampler import error_code
 from nas_agent.tokens import Principal
 
@@ -34,7 +37,6 @@ RELAY_READER = Principal(
     scopes=frozenset({"system:read", "storage:read"}),
 )
 
-NAS_METRICS = ("cpu_pct", "memory_pct", "temperature_c", "network_rx_bps", "network_tx_bps")
 # Séries envoyées aux téléphones : celles d'avant le 2026-11-26 (l'état reste léger) ; le
 # réseau par interface, les conteneurs et les disques en détail se lisent en direct.
 PHONE_SERIES = frozenset(
@@ -146,10 +148,12 @@ class BuiltState:
 
     def encode_short(self) -> bytes:
         """L'état tant que personne ne lit ce NAS par le relais : tous les verdicts et les
-        constantes du moment, sans les courbes ni ce qui explique un contrôle bon."""
-        content = dict(self.content)
+        constantes du moment, sans les courbes, le bilan, la boîte noire ni ce qui explique un
+        contrôle bon."""
+        content = {k: v for k, v in self.content.items() if k not in ("months", "black_box")}
         if vitals := content.get("vitals"):
-            content["vitals"] = {**vitals, "series": []}
+            content["vitals"] = {k: v for k, v in vitals.items() if k != "minutes"}
+            content["vitals"]["series"] = []
         content["checks"] = [
             {
                 **c,
@@ -211,9 +215,12 @@ async def build_state(
     unreachable_minutes: int = 5,
     lang: Lang = "en",
     name: str = "",
+    months: Months | None = None,
+    black_box: BlackBox | None = None,
 ) -> BuiltState:
     """L'état d'un NAS. `name` : le nom donné à l'ajout, celui de la console ; sans lui, le nom
-    d'hôte lu dans DSM."""
+    d'hôte lu dans DSM. `months` : le bilan du mois, pour les téléphones ; `black_box` : ce
+    qu'il était juste avant de se taire."""
     reads, unavailable, forecast_history = await _reads(engine)
     at = now()
     info = reads.get("system.info")
@@ -402,7 +409,11 @@ async def build_state(
         "vitals": vitals,
         "unavailable": unavailable,
     }
-    return BuiltState(
+    if months is not None:
+        content["months"] = await months.get(lang)
+    if black_box is not None and (minutes := black_box.minutes(at)) is not None:
+        vitals["minutes"] = minutes
+    built = BuiltState(
         content,
         _digest(content),
         alerting,
@@ -412,6 +423,14 @@ async def build_state(
         at_fault,
         quiet,
     )
+    if black_box is not None:
+        if report is not None:
+            black_box.keep(built.encode_short(), built.digest)
+        else:
+            silent_for_good = alerting[_REACHABLE.id][0] == "failed"
+            if (box := black_box.read(vitals, silent=silent_for_good)) is not None:
+                content["black_box"] = box
+    return built
 
 
 def _print(name: str) -> str:

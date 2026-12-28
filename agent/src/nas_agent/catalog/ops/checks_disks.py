@@ -385,7 +385,8 @@ SPECS = (
     Spec(
         "storage.smart_tests",
         Text(fr="Tests SMART", en="SMART tests"),
-        "medium",
+        # Au rang des disques qui faiblissent : c'est ce test qui les voit venir (2026-12-24).
+        "high",
         ("storage.smart",),
         lambda _t, lang: say(
             lang,

@@ -93,6 +93,11 @@ CREATE TABLE IF NOT EXISTS verdict_months (
     month TEXT PRIMARY KEY,
     data TEXT NOT NULL
 );
+-- Les redémarrages du NAS, vus à son compteur de marche, et la dernière lecture d'avant.
+CREATE TABLE IF NOT EXISTS nas_restarts (
+    at TEXT PRIMARY KEY,
+    last_read_at TEXT NOT NULL
+);
 """
 
 

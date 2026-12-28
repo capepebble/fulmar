@@ -3,7 +3,7 @@ import { type ProgramRow, programRows } from "./program";
 import "server-only";
 
 import { connection } from "next/server";
-import type { Texts } from "@/i18n";
+import type { Locale, Texts } from "@/i18n";
 import type { VolumeLimit, VolumeLimits } from "@/lib/fleet/volume-limits";
 import {
   type FolderResult,
@@ -14,6 +14,12 @@ import {
 } from "@/lib/fleet/weights";
 import type { AlertChannel, Alerts } from "./alerts";
 import { agentToken, localAgent } from "./config";
+import {
+  type HubOffer,
+  type HubPhones,
+  mapHubOffer,
+  mapHubPhones,
+} from "./hub-phones";
 import {
   type OrderRow,
   orderRows,
@@ -349,6 +355,47 @@ export async function readAlerts(): Promise<Alerts | null> {
   const reply = await call("/fleet/notify");
   if ("failure" in reply || reply.status !== 200) return null;
   return reply.body as unknown as Alerts;
+}
+
+/** Les téléphones du hub entier ; null : hub muet, d'une version d'avant, ou sans téléphones. */
+export async function readHubPhones(lang: Locale): Promise<HubPhones | null> {
+  const reply = await call("/fleet/phones");
+  if ("failure" in reply || reply.status !== 200) return null;
+  return mapHubPhones(reply.body, lang);
+}
+
+/** Un QR code pour tous les NAS du hub, bon dix minutes, pour un seul téléphone. */
+export async function openHubPairing(): Promise<
+  { ok: true; offer: HubOffer } | { ok: false; error: Texts }
+> {
+  const reply = await call("/fleet/phones/pair", {});
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  if (reply.status !== 200) return { ok: false, error: refusal(reply) };
+  const offer = mapHubOffer(reply.body);
+  return offer
+    ? { ok: true, offer }
+    : {
+        ok: false,
+        error: {
+          en: "Unexpected answer from the hub.",
+          fr: "Réponse inattendue du hub.",
+        },
+      };
+}
+
+export async function removeHubPhone(
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: Texts }> {
+  const reply = await call(
+    `/fleet/phones/${encodeURIComponent(id)}`,
+    undefined,
+    10_000,
+    "DELETE",
+  );
+  if ("failure" in reply) return { ok: false, error: reply.failure };
+  return reply.status === 200
+    ? { ok: true }
+    : { ok: false, error: refusal(reply) };
 }
 
 /** Une écriture sur les alertes : `problem`, le code de l'échec d'un envoi, ou null si le message

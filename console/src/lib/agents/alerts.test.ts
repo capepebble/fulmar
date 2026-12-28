@@ -4,6 +4,7 @@ import {
   alertProblem,
   alertsGap,
   emailBody,
+  languageGap,
   mailServer,
   newTopic,
   noPasswordMail,
@@ -18,6 +19,24 @@ const common = {
 };
 const none: Alerts = { language: "en", channels: {}, phones: 0 };
 
+describe("la langue du hub, quand ce n'est pas celle de la console", () => {
+  test("la même : rien à dire", () =>
+    expect(languageGap("en", "en", 3)).toBeNull());
+
+  test("nommée dans la langue de la console, avec le geste qui l'accorde", () => {
+    expect(languageGap("en", "fr", 1)).toEqual({
+      title: "Vos alertes et vos téléphones parlent anglais",
+      detail: "Cette console est en français.",
+      action: "Passer en français",
+    });
+    expect(languageGap("fr", "en", 0)).toEqual({
+      title: "Your alerts are in French",
+      detail: "This console is in English.",
+      action: "Switch to English",
+    });
+  });
+});
+
 describe("ce que le parc dit des alertes", () => {
   test("rien n'est réglé : personne n'est prévenu", () =>
     expect(alertsGap(none)).toEqual({ kind: "none" }));
@@ -26,6 +45,21 @@ describe("ce que le parc dit des alertes", () => {
     expect(alertsGap({ ...none, phones: 1 })).toBeNull();
     const ntfy = { ...common, url: "https://ntfy.sh/a" };
     expect(alertsGap({ ...none, channels: { ntfy } })).toBeNull();
+  });
+
+  test("un téléphone qui ne sonne pas ne prévient personne", () => {
+    expect(alertsGap({ ...none, phones: 3, ringing: 0 })).toEqual({
+      kind: "quiet",
+    });
+    expect(alertsGap({ ...none, phones: 3, ringing: 1 })).toBeNull();
+    // Le relais ne l'a pas encore dit : ne pas crier au loup.
+    expect(alertsGap({ ...none, phones: 3, ringing: null })).toBeNull();
+    const ntfy = { ...common, url: "https://ntfy.sh/a" };
+    expect(
+      alertsGap({ ...none, channels: { ntfy }, phones: 3, ringing: 0 }),
+    ).toBeNull();
+    // Sans téléphone, la phrase d'avant.
+    expect(alertsGap({ ...none, ringing: 0 })).toEqual({ kind: "none" });
   });
 
   test("un canal qui ne part plus se dit, même s'il en reste un autre", () => {

@@ -4,6 +4,8 @@ import {
   demoReport,
   mapReport,
   monthsBack,
+  nasChanges,
+  restartsLine,
   writeWords,
 } from "./report";
 
@@ -83,6 +85,64 @@ describe("briefLine", () => {
     expect(briefLine(r, "en")).toBe(
       "1 incident, resolved; read 99.8% of the time; Volume 1 at 64%.",
     );
+  });
+});
+
+describe("restartsLine", () => {
+  const when = (iso: string) => iso.slice(5, 16).replace("T", " ");
+  const at = (...days: string[]) =>
+    mapReport({
+      ...REPORT,
+      restarts: [
+        ...days.map((d) => ({
+          at: `2026-11-${d}T03:04:00+00:00`,
+          last_read_at: `2026-11-${d}T02:58:00+00:00`,
+        })),
+        { at: 3 },
+      ],
+    });
+  it("dit quand le NAS a redémarré", () => {
+    const line = (r: ReturnType<typeof at>, lang: "fr" | "en") =>
+      r && restartsLine(r, lang, when);
+    expect(line(at("12"), "fr")).toBe("Redémarré une fois : 11-12 03:04.");
+    expect(line(at("12", "20"), "en")).toBe(
+      "Restarted 2 times: 11-12 03:04, 11-20 03:04.",
+    );
+    expect(line(at(), "fr")).toBe("Aucun redémarrage relevé.");
+  });
+  it("se tait quand le hub ne le relève pas encore", () => {
+    const r = mapReport(REPORT);
+    expect(r && restartsLine(r, "fr", when)).toBeNull();
+  });
+  it("n'aligne pas vingt dates", () => {
+    const many = at(...Array.from({ length: 14 }, (_, i) => String(i + 10)));
+    expect(many && restartsLine(many, "fr", when)).toMatch(
+      /^Redémarré 14 fois : (11-\d\d 03:04, ){7}11-\d\d 03:04 et 6 autres\.$/,
+    );
+  });
+});
+
+describe("nasChanges", () => {
+  const with_ = (orders: unknown) =>
+    mapReport({ ...REPORT, fulmar: { ...REPORT.fulmar, orders } });
+  it("dit ce que Fulmar a changé sur le NAS", () => {
+    const r = with_([
+      { op: "dsm.update", count: 1 },
+      { op: "containers.restart", count: 3 },
+      { op: "?", count: 1 },
+    ]);
+    expect(r && nasChanges(r, "fr")).toBe(
+      "Actions sur le NAS : 1 mise à jour de DSM, 3 redémarrages de conteneur.",
+    );
+    expect(r && nasChanges(r, "en")).toBe(
+      "Actions on the NAS: 1 DSM update, 3 container restarts.",
+    );
+  });
+  it("ne dit « aucune » que si le hub les compte", () => {
+    const none = with_([]);
+    expect(none && nasChanges(none, "fr")).toBe("Aucune action sur le NAS.");
+    const old = mapReport(REPORT);
+    expect(old && nasChanges(old, "fr")).toBeNull();
   });
 });
 

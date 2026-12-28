@@ -2,9 +2,8 @@
 
 Ce que l'agent sait d'un mois, sans rien demander à DSM : les incidents (journal des verdicts),
 la part du mois où il a lu le NAS, les volumes et les constantes (historique), et ce qu'il a
-fait lui-même (son journal). Jamais un compte ni une adresse. Les mises à jour faites par
-Fulmar sont parties avec les écritures (bloc 1 du 2026-12-08).
-Le mois se compte en UTC.
+fait lui-même (son journal), actions menées à bien sur le NAS comprises. Jamais un compte ni une
+adresse. Le mois se compte en UTC.
 """
 
 from __future__ import annotations
@@ -85,10 +84,19 @@ class WriteCount(BaseModel):
     count: int
 
 
+class Restarted(BaseModel):
+    at: str = Field(description="When the NAS started again (UTC), a few minutes at most off.")
+    last_read_at: str = Field(description="Last reading before that (UTC).")
+
+
 class FulmarMonth(BaseModel):
     calls: int
     denied: int
-    writes: list[WriteCount]
+    writes: list[WriteCount] = Field(description="Changes in Fulmar itself, never in DSM.")
+    orders: list[WriteCount] = Field(
+        default_factory=list,
+        description="Signed actions this NAS carried out, by name.",
+    )
 
 
 class MonthReport(BaseModel):
@@ -99,6 +107,9 @@ class MonthReport(BaseModel):
     end_state: EndState
     incidents: list[Incident]
     availability: Availability
+    restarts: list[Restarted] = Field(
+        default_factory=list, description="Times the NAS restarted, wanted or not."
+    )
     vitals: Vitals | None = Field(description="Null when the history is off.")
     volumes: list[VolumeMonth]
     fulmar: FulmarMonth
@@ -281,11 +292,21 @@ def _fulmar(ctx: OpContext, start: datetime, end: datetime) -> FulmarMonth:
     for op, outcome, n in rows:
         if op in WRITES and outcome == "ok":
             writes[op] = writes.get(op, 0) + n
+    done = ctx.orders_done(start, end) if ctx.orders_done is not None else {}
     return FulmarMonth(
         calls=sum(n for _op, _outcome, n in rows),
         denied=sum(n for _op, outcome, n in rows if outcome == "denied"),
         writes=[WriteCount(op=op, count=n) for op, n in sorted(writes.items())],
+        orders=[WriteCount(op=op, count=n) for op, n in sorted(done.items())],
     )
+
+
+def _restarts(ctx: OpContext, start: datetime, end: datetime) -> list[Restarted]:
+    if ctx.verdicts is None:
+        return []
+    return [
+        Restarted(at=r.at, last_read_at=r.last_read_at) for r in ctx.verdicts.restarts(start, end)
+    ]
 
 
 def _report(ctx: OpContext, _responses) -> MonthReport:
@@ -304,6 +325,7 @@ def _report(ctx: OpContext, _responses) -> MonthReport:
         end_state=_end_state(ctx, month, in_progress, titles),
         incidents=_incidents(ctx, start, end, titles),
         availability=availability,
+        restarts=_restarts(ctx, start, end),
         vitals=vitals,
         volumes=volumes,
         fulmar=_fulmar(ctx, start, end),
@@ -316,8 +338,8 @@ OPERATIONS = [
         title="Report: the month",
         description=(
             "The monthly report of this NAS, from what the agent kept: incidents (checks that "
-            "went wrong and came back), share of the month read, volumes and vitals, updates "
-            "done, and what Fulmar itself did. Month in UTC, as YYYY-MM."
+            "went wrong and came back), share of the month read, restarts, volumes and vitals, "
+            "and what Fulmar did, signed actions included. Month in UTC, as YYYY-MM."
         ),
         kind="read",
         scope="audit:checks",

@@ -11,6 +11,7 @@ import {
 } from "@/lib/agents/alerts";
 import { loadAgents } from "@/lib/agents/config";
 import { forgetDeposit, rememberDeposit } from "@/lib/agents/deposit-memory";
+import type { HubOffer, HubPhones } from "@/lib/agents/hub-phones";
 import type { LicenceState } from "@/lib/agents/licence";
 import {
   OPEN_MINUTES,
@@ -46,12 +47,15 @@ import {
   createAiToken,
   forgetLicence,
   listAiTokens,
+  openHubPairing,
   ordersOf,
   type ProgramPrepared,
   prepareOrder,
   prepareProgramUpdate,
+  readHubPhones,
   removeAlertChannel,
   removeFromFleet,
+  removeHubPhone,
   replaceText,
   revokeAiToken,
   saveAlertChannel,
@@ -91,6 +95,45 @@ import { memory } from "@/lib/store/memory";
 export async function reread(): Promise<void> {
   await requireSession();
   forgetReads();
+}
+
+/** Les téléphones du hub entier, relus quand la fenêtre « Téléphone » est ouverte. */
+export async function hubPhones(locale?: string): Promise<HubPhones | null> {
+  await requireSession();
+  return readHubPhones(isLocale(locale) ? locale : "en");
+}
+
+/** Un QR code pour tous les NAS du hub : qui le lit les verra tous, geste exigé. */
+export async function pairHubPhone(
+  locale?: string,
+  proof?: unknown,
+): Promise<{ ok: true; offer: HubOffer } | { ok: false; reason: string }> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  const gesture = await confirmGesture(proof, "phones.pair");
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
+  const result = await openHubPairing();
+  return result.ok ? result : { ok: false, reason: result.error[lang] };
+}
+
+/** Retire un téléphone de tous les NAS du hub : geste exigé. */
+export async function forgetHubPhone(
+  id: string,
+  locale?: string,
+  proof?: unknown,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  await requireSession();
+  const lang = isLocale(locale) ? locale : "en";
+  const purpose = `phones.forget:${id}`;
+  if (typeof id !== "string" || !validPurpose(purpose))
+    return {
+      ok: false,
+      reason: tr(lang, { en: "Invalid request.", fr: "Requête invalide." }),
+    };
+  const gesture = await confirmGesture(proof, purpose);
+  if (!gesture.ok) return { ok: false, reason: refusal(gesture, lang) };
+  const result = await removeHubPhone(id);
+  return result.ok ? result : { ok: false, reason: result.error[lang] };
 }
 
 /** Ouvre un code d'appairage de 10 minutes sur l'agent du NAS (devices.pair). Un téléphone

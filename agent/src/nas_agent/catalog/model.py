@@ -110,6 +110,8 @@ class OpContext:
     access: Any = None
     # Journal des verdicts (nas_agent.verdicts.VerdictLog) ; None hors de `serve`.
     verdicts: Any = None
+    # Actions menées à bien sur ce NAS entre deux dates, comptées par nom ; None : aucune.
+    orders_done: Callable[[datetime, datetime], Mapping[str, int]] | None = None
     # Langue des textes composés (verdicts) : celle de la requête, sinon celle de l'agent.
     lang: Lang = "en"
 

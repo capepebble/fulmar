@@ -2,6 +2,8 @@ import { type Locale, tr } from "@/i18n";
 import {
   briefLine,
   type MonthReport,
+  nasChanges,
+  restartsLine,
   volumeName,
   writeWords,
 } from "@/lib/agents/report";
@@ -117,6 +119,8 @@ function NasSheet({
   const failing = r?.endState.failing ?? [];
   const counted = failing.filter((f) => !f.aside);
   const aside = failing.filter((f) => f.aside);
+  const restarts = r ? restartsLine(r, lang, when) : null;
+  const changes = r ? nasChanges(r, lang) : null;
   const word = (s: "ok" | "warning" | "failed") =>
     ({
       ok: t("ok", "conforme"),
@@ -224,6 +228,9 @@ function NasSheet({
                 )
               : ""}
           </p>
+          {restarts ? (
+            <p className="mt-1 mb-0 text-small text-[#424245]">{restarts}</p>
+          ) : null}
 
           <H3>{t("Storage", "Stockage")}</H3>
           {r.volumes.length ? (
@@ -258,12 +265,13 @@ function NasSheet({
               `${number(r.fulmar.calls, 0, lang)} calls logged, ${r.fulmar.denied} refused.`,
               `${number(r.fulmar.calls, 0, lang)} appels notés au journal, ${r.fulmar.denied} refusés.`,
             )}{" "}
+            {changes}{" "}
             {r.fulmar.writes.length
               ? t(
-                  `Changes: ${r.fulmar.writes.map((w) => writeWords(w, lang)).join(", ")}.`,
-                  `Modifications : ${r.fulmar.writes.map((w) => writeWords(w, lang)).join(", ")}.`,
+                  `In Fulmar: ${r.fulmar.writes.map((w) => writeWords(w, lang)).join(", ")}.`,
+                  `Dans Fulmar : ${r.fulmar.writes.map((w) => writeWords(w, lang)).join(", ")}.`,
                 )
-              : t("No change made to the NAS.", "Aucune modification du NAS.")}
+              : null}
           </p>
         </>
       )}

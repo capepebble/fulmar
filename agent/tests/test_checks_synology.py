@@ -56,6 +56,19 @@ async def test_an_up_to_date_nas_has_no_known_flaw(audit, settings):
     )
 
 
+async def test_no_flaw_is_not_said_before_every_advisory_is_read(audit, settings):
+    checks = await checks_of(audit, settings, nas(), Pages(waiting=40))
+    assert checks["updates.advisories"]["status"] == "unknown"
+    assert checks["updates.advisories"]["observed"] == (
+        "Avis de sécurité de Synology en cours de lecture (9 sur 49)."
+    )
+    # Une faille déjà trouvée se dit tout de suite.
+    old = await checks_of(
+        audit, settings, nas(version="DSM 7.2.2-72806 Update 3"), Pages(waiting=40)
+    )
+    assert old["updates.advisories"]["status"] == "failed"
+
+
 async def test_a_ds215_plus_is_at_end_of_life_and_waits_for_a_fix(audit, settings):
     checks = await checks_of(audit, settings, nas("DS215+", "DSM 7.1.1-42962 Update 9"))
     life = checks["updates.lifecycle"]

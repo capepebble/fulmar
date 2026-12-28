@@ -547,6 +547,17 @@ class DepositStore:
                 (now, member_id),
             )
 
+    def orders_done(self, member_id: str, start: float, end: float) -> dict[str, int]:
+        """Ce que ce NAS a mené à bien entre deux dates, compté par action."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT o.act, COUNT(*) FROM order_target t JOIN orders o ON o.id = t.order_id "
+                "WHERE t.member_id = ? AND t.state = 'done' AND t.updated >= ? AND t.updated < ? "
+                "GROUP BY o.act",
+                (member_id, start, end),
+            ).fetchall()
+        return {act: n for act, n in rows}
+
     def recent_orders(self, limit: int = 50) -> list[dict]:
         with self._lock:
             self._expire(self._clock())

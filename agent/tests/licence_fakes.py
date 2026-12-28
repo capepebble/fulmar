@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -48,6 +49,10 @@ class FakeRelay:
         self.boxes: list[str] = []
         self.envelopes: list[dict] = []
         self.now: int | None = None
+        # Le billet qui rattache au compte le téléphone qui lit le QR code du hub.
+        self.ticket = "Tt" * 11
+        # Un relais lent : la liste des téléphones attend ce signal.
+        self.hold: asyncio.Event | None = None
         self.drop_answers: dict[str, list[dict]] = {}
         self.drop_record: dict | None = None
         self.drop_programs: dict[str, bytes] = {}
@@ -60,6 +65,8 @@ class FakeRelay:
     async def __call__(self, method, url, headers, body):
         path = url.removeprefix(URL)
         self.calls.append((method, path, dict(headers), body))
+        if self.hold is not None and path == "/v1/licence/phones":
+            await self.hold.wait()
         if isinstance(self.answers.get((method, path)), Exception):
             raise self.answers[(method, path)]
         if (method, path) in self.answers:
@@ -89,6 +96,10 @@ class FakeRelay:
         if path.startswith("/v1/drop/") and path.endswith("/answer") and method == "PUT":
             self.drop_answers.setdefault(path.split("/")[3], []).append(body)
             return 204, None
+        if path == "/v1/licence/ticket" and method == "POST":
+            return 201, {"ticket": self.ticket, "expires_at": NOW + 600}
+        if path == "/v1/licence/phones" and method == "PUT":
+            return 200, {"detached": 0, "recent": 0}
         if path == "/v1/licence/claim":
             return 201, {"key": "k" * 43, "lic": "0123456789abcdef", "plan": "pro", "nas_limit": 5}
         if path == "/v1/licence/token":
