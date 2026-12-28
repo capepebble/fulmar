@@ -20,7 +20,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 RUN ! find .next/standalone -type f \( -name '*.node' -o -name '*.so' -o -name '*.so.*' \) | grep .
 
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 RUN addgroup -S -g 10001 console \
     && adduser -S -D -u 10001 -G console -H -h /nonexistent console \
     && mkdir -p /data /shared /deposit && chown 10001:10001 /data /shared /deposit
